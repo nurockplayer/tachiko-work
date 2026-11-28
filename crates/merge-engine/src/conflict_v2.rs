@@ -14,6 +14,7 @@ use crate::{
 
 mod collect;
 mod display_name;
+mod field_order_selection;
 mod field_subject;
 mod selected_constraints;
 
@@ -710,22 +711,7 @@ fn apply_selected_field_orders(
             left.schemas.get(schema_id),
             right.schemas.get(schema_id),
         ) {
-            (Some(b), Some(l), Some(r)) => {
-                let (pick, other) = if order_edited(b, r) && !order_edited(b, l) {
-                    (r, l)
-                } else {
-                    (l, r)
-                };
-                // Fields the other side added follow, in that side's order.
-                pick.field_order.clone().map(|mut order| {
-                    for definition in other.ordered_fields() {
-                        if !order.contains(&definition.id) {
-                            order.push(definition.id.clone());
-                        }
-                    }
-                    order
-                })
-            }
+            (Some(b), Some(l), Some(r)) => field_order_selection::select(b, l, r),
             (_, l, r) => l.or(r).and_then(|source| source.field_order.clone()),
         };
         schema.field_order = selected;
