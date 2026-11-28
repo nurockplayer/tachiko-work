@@ -1349,58 +1349,7 @@ fn validate_semantic_expression_limits(document: &Document) -> Result<(), Format
             let Value::Formula(expression) = value else {
                 continue;
             };
-            let mut nodes = 0_usize;
-            let mut stack = vec![(expression, 1_usize)];
-            while let Some((node, depth)) = stack.pop() {
-                if depth > MAX_EXPRESSION_DEPTH {
-                    return invalid_representation(format!(
-                        "formula expression exceeds {MAX_EXPRESSION_DEPTH}-depth limit"
-                    ));
-                }
-                nodes += 1;
-                if nodes > MAX_EXPRESSION_NODES {
-                    return invalid_representation(format!(
-                        "formula expression exceeds {MAX_EXPRESSION_NODES}-node limit"
-                    ));
-                }
-                match node {
-                    Expression::Add { left, right }
-                    | Expression::Subtract { left, right }
-                    | Expression::Multiply { left, right }
-                    | Expression::Divide { left, right }
-                    | Expression::Minimum { left, right }
-                    | Expression::Maximum { left, right } => {
-                        stack.extend([right, left].map(|child| (child.as_ref(), depth + 1)));
-                    }
-                    Expression::Compare { .. }
-                    | Expression::If { .. }
-                    | Expression::And(_)
-                    | Expression::Or(_)
-                    | Expression::Not(_)
-                    | Expression::Round { .. }
-                    | Expression::IfError { .. }
-                    | Expression::Abs(_)
-                    | Expression::RoundUp { .. }
-                    | Expression::RoundDown { .. }
-                    | Expression::DatePart { .. }
-                    | Expression::Weekday { .. }
-                    | Expression::Days { .. }
-                    | Expression::IsBlank(_) => {
-                        return invalid_representation("conditional and rounding formula expressions are not representable in frozen .roproj/v1".to_owned());
-                    }
-                    Expression::Number(_)
-                    | Expression::DeletedReference {}
-                    | Expression::Reference(_)
-                    | Expression::SameRowReference(_)
-                    | Expression::AnchoredReference(_)
-                    | Expression::AnchoredSameRowReference(_)
-                    | Expression::ColumnTotal(_)
-                    | Expression::ColumnAggregate { .. } => {}
-                    Expression::Lookup { .. } | Expression::ColumnConditional { .. } => {
-                        return invalid_representation("lookups and conditional aggregates are not representable in frozen .roproj/v1; use .roproj/v3".to_owned());
-                    }
-                }
-            }
+            expression_limits::validate(expression)?;
         }
     }
     Ok(())
@@ -1474,6 +1423,8 @@ fn ensure_increasing(kind: &str, previous: Option<&str>, current: &str) -> Resul
 fn invalid_representation<T>(message: String) -> Result<T, FormatError> {
     Err(FormatError::InvalidRoProjectRepresentation { message })
 }
+
+mod expression_limits;
 
 #[cfg(any(test, feature = "issue-175-research"))]
 mod issue_175_oracle_bridge;
