@@ -109,7 +109,6 @@ args	packages/browser-client/runtime/src/native_tables_export.rs	project_sheet	6
 args	packages/browser-client/runtime/src/translate_a1.rs	<GridGeometry<'_> as A1Geometry>::aggregate	6
 args	packages/browser-client/runtime/src/translate_a1.rs	<GridGeometry<'_> as A1Geometry>::column	6
 body	crates/cli/src/commands.rs	analysis_failure_output	62
-body	crates/cli/src/commands.rs	parse_analysis_predicate	69
 body	crates/cli/src/commands.rs	schema_change_output	65
 body	crates/cli/src/main.rs	execute	121
 body	crates/diff-engine/src/canonical_delta.rs	<CanonicalDirectFact>::ordering_key	71
@@ -131,8 +130,6 @@ body	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_function	97
 body	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_reference	80
 body	crates/formula-engine/src/parser.rs	format_unbound_expression	119
 body	crates/formula-engine/src/parser.rs	push_children	89
-body	crates/merge-engine/src/lib.rs	merge_supported	88
-body	crates/semantic-core/src/address.rs	<AddressIndex>::build	97
 body	crates/semantic-core/src/model.rs	<Expression>::expression_type_with_auto	77
 body	crates/semantic-core/src/presentation.rs	<PresentationError as fmt::Display>::fmt	102
 body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_entities	83
@@ -140,7 +137,6 @@ body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issu
 body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	97
 body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value	72
 body	crates/semantic-core/src/validation.rs	validate_column_conditional	80
-body	crates/semantic-core/src/validation.rs	validate_schemas	89
 body	crates/semantic-core/src/validation.rs	validate_value	66
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	93
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	92
@@ -152,7 +148,6 @@ body	crates/storage/src/roproj/v1.rs	<ExpressionV1>::from_semantic	61
 body	crates/storage/src/roproj/v1.rs	validate_semantic_expression_limits	62
 body	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	93
 body	crates/storage/src/roproj/v2.rs	<ExpressionV2>::from_semantic	61
-body	crates/storage/src/roproj/v2.rs	validate_semantic_expression_limits	62
 body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	118
 body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	89
 body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	107
@@ -160,7 +155,6 @@ body	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	110
 body	crates/storage/src/roproj/v3.rs	write_definition	65
 body	crates/storage/src/roproj/v3.rs	write_expression	215
 body	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::prepare_analysis	76
-body	crates/workspace-engine/src/capability_discovery.rs	describe_field_capabilities	82
 body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::propose_formula_update	71
 body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_formula_reasoning	91
 body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_number_override_scenario	98
@@ -294,7 +288,6 @@ body	packages/browser-client/runtime/src/wasm.rs	export_spreadsheet	78
 body	packages/browser-client/runtime/src/wasm.rs	spreadsheet_operation	77
 body	packages/browser-client/runtime/src/wasm.rs	tachiko_designer_spreadsheet_run	75
 branches	crates/cli/src/commands.rs	analysis_failure_output	14
-branches	crates/cli/src/commands.rs	parse_analysis_predicate	19
 branches	crates/cli/src/main.rs	execute	34
 branches	crates/diff-engine/src/canonical_delta.rs	<CanonicalDirectFact>::ordering_key	27
 branches	crates/diff-engine/src/canonical_delta.rs	compare_entity	13
@@ -323,18 +316,15 @@ branches	crates/formula-engine/src/lib.rs	depth_first_finish_order	15
 branches	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	49
 branches	crates/formula-engine/src/lib.rs	pregraph_failures	50
 branches	crates/formula-engine/src/lib.rs	render_bound	30
-branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_comparison	28
 branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_conditional_arguments	17
 branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_extended_function	32
 branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_reference	27
 branches	crates/formula-engine/src/parser.rs	format_unbound_expression	32
 branches	crates/formula-engine/src/partitioned.rs	compare_entries	14
 branches	crates/merge-engine/src/conflict_v2.rs	add_field_order_conflicts	17
-branches	crates/merge-engine/src/conflict_v2.rs	apply_selected_constraints	35
 branches	crates/merge-engine/src/conflict_v2.rs	apply_selected_field_orders	15
 branches	crates/merge-engine/src/conflict_v2.rs	merge_v2	15
 branches	crates/merge-engine/src/conflict_v2.rs	upgrade_fact	22
-branches	crates/semantic-core/src/address.rs	<AddressIndex>::build	16
 branches	crates/semantic-core/src/input_classification.rs	parse_currency	13
 branches	crates/semantic-core/src/model.rs	<Expression>::expression_type_with_auto	26
 branches	crates/semantic-core/src/model.rs	<Expression>::reference_uses	20
@@ -345,7 +335,6 @@ branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="
 branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	15
 branches	crates/semantic-core/src/validation.rs	validate_column_conditional	20
 branches	crates/semantic-core/src/validation.rs	validate_field_constraint	16
-branches	crates/semantic-core/src/validation.rs	validate_schemas	15
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	26
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	24
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::validate	33
@@ -368,7 +357,6 @@ branches	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_
 branches	crates/storage/src/roproj/v2.rs	<UnorderedRoProjectV2>::prove_scoped_uniqueness	15
 branches	crates/storage/src/roproj/v2.rs	canonicalize_unordered	21
 branches	crates/storage/src/roproj/v2.rs	decode_entities	14
-branches	crates/storage/src/roproj/v2.rs	validate_semantic_expression_limits	24
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	30
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	29
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	35
@@ -548,22 +536,18 @@ depth	crates/formula-engine/src/lib.rs	cyclic_components	4
 depth	crates/formula-engine/src/lib.rs	depth_first_finish_order	4
 depth	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	7
 depth	crates/formula-engine/src/lib.rs	pregraph_failures	5
-depth	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_comparison	7
-depth	crates/merge-engine/src/conflict_v2.rs	apply_selected_constraints	5
 depth	crates/merge-engine/src/conflict_v2.rs	apply_selected_field_orders	4
 depth	crates/merge-engine/src/lib.rs	merge_entity_fields	4
 depth	crates/semantic-core/src/model.rs	<Expression>::reference_uses	4
 depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	4
 depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	4
 depth	crates/semantic-core/src/validation.rs	validate_column_conditional	4
-depth	crates/semantic-core/src/validation.rs	validate_schemas	4
 depth	crates/storage/src/lib.rs	enforce_v2_number_token_limit	5
 depth	crates/storage/src/roproj/host.rs	collect_entity_records	4
 depth	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	6
 depth	crates/storage/src/roproj/host.rs	resolve_component_path	4
 depth	crates/storage/src/roproj/v1.rs	validate_semantic_expression_limits	4
 depth	crates/storage/src/roproj/v2.rs	canonicalize_unordered	4
-depth	crates/storage/src/roproj/v2.rs	validate_semantic_expression_limits	4
 depth	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	5
 depth	crates/storage/src/roproj/v3.rs	write_constraint	4
 depth	crates/storage/src/strict_json.rs	inspect_object	4
@@ -623,20 +607,20 @@ depth	packages/browser-client/runtime/src/lib.rs	process_wire_request	4
 depth	packages/browser-client/runtime/src/native_tables_export.rs	write_formulas	5
 depth	packages/browser-client/runtime/src/wasm.rs	export_spreadsheet	4
 depth	packages/browser-client/runtime/src/wasm.rs	process_project_candidate	4
-file	crates/cli/src/commands.rs		1559
+file	crates/cli/src/commands.rs		1506
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
 file	crates/formula-engine/src/evaluation.rs		1295
 file	crates/formula-engine/src/lib.rs		3172
-file	crates/formula-engine/src/parser.rs		1298
-file	crates/merge-engine/src/conflict_v2.rs		889
-file	crates/merge-engine/src/lib.rs		1108
+file	crates/formula-engine/src/parser.rs		1287
+file	crates/merge-engine/src/conflict_v2.rs		868
+file	crates/merge-engine/src/lib.rs		1072
 file	crates/semantic-core/src/model.rs		1515
-file	crates/semantic-core/src/validation.rs		1872
+file	crates/semantic-core/src/validation.rs		1821
 file	crates/storage/src/direct_ro/v2.rs		1457
 file	crates/storage/src/portable_package/v1.rs		1153
 file	crates/storage/src/roproj/v1.rs		1484
-file	crates/storage/src/roproj/v2.rs		1692
+file	crates/storage/src/roproj/v2.rs		1642
 file	crates/storage/src/roproj/v3.rs		2903
 file	crates/workspace-engine/src/analysis_operations.rs		1415
 file	crates/workspace-engine/src/formula_operations.rs		1219
