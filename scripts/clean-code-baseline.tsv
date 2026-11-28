@@ -631,7 +631,6 @@ file	packages/browser-client/runtime/src/interop_document.rs		5619
 file	packages/browser-client/runtime/src/lib.rs		13197
 file	packages/browser-client/runtime/src/save_size.rs		922
 file	packages/browser-client/runtime/src/wasm.rs		1222
-inline-test	crates/formula-engine/src/evaluation.rs	conditional_walks[cfg(test)]	43
 inline-test	crates/formula-engine/src/lib.rs	causal_visits[cfg(test)]	16
 inline-test	crates/formula-engine/src/lib.rs	column_walk_counter[cfg(test)]	17
 inline-test	crates/semantic-core/src/model.rs	tests[cfg(test)]	62
