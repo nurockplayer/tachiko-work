@@ -2,6 +2,7 @@
 
 mod decode;
 mod fill;
+mod style_members;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,9 +16,10 @@ use tachiko_semantic_core::{
 
 use self::decode::{decode_cell, decode_rule, decode_style, decode_table};
 use self::fill::{FillV3, deserialize_fill, validate_clear_fill_bindings, write_fill};
+use self::style_members::{write_borders, write_date_format, write_number_format};
 use crate::{
     FormatError,
-    number_format::{NumberFormatDto, write_compact},
+    number_format::NumberFormatDto,
     roproj::v3::{
         ExpressionV3, compact_member_prefix, deserialize_roproj, ensure_increasing,
         invalid_representation, map_frontend_error, require_id, write_expression,
@@ -586,30 +588,9 @@ fn write_style_object(output: &mut String, style: &CellStyle) -> Result<(), Form
         member_head(output, &mut first, "wrap")?;
         output.push_str(if wrap { "true" } else { "false" });
     }
-    if let Some(borders) = &style.borders {
-        let mut borders = borders.clone();
-        borders.sort_by_key(|side| border_rank(*side));
-        if borders.windows(2).any(|pair| pair[0] == pair[1]) {
-            return invalid_representation("borders must not list the same side twice".to_owned());
-        }
-        member_head(output, &mut first, "borders")?;
-        output.push('[');
-        for (index, side) in borders.iter().enumerate() {
-            if index > 0 {
-                output.push(',');
-            }
-            write_json_string(output, border_wire(*side))?;
-        }
-        output.push(']');
-    }
-    if let Some(number_format) = &style.number_format {
-        member_head(output, &mut first, "number_format")?;
-        write_compact(output, &NumberFormatDto::from(number_format))?;
-    }
-    if let Some(date_format) = style.date_format {
-        member_head(output, &mut first, "date_format")?;
-        write_json_string(output, date_format_wire(date_format))?;
-    }
+    write_borders(output, &mut first, style)?;
+    write_number_format(output, &mut first, style)?;
+    write_date_format(output, &mut first, style)?;
     output.push('}');
     Ok(())
 }

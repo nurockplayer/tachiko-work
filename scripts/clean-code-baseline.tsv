@@ -346,7 +346,6 @@ branches	crates/storage/src/portable_package/v1.rs	parse_manifest	15
 branches	crates/storage/src/portable_package/v1.rs	select_ordinary_data_size	13
 branches	crates/storage/src/portable_package/v1.rs	validate_canonical_profile	26
 branches	crates/storage/src/presentation.rs	parse_presentation	16
-branches	crates/storage/src/presentation.rs	write_style_object	22
 branches	crates/storage/src/presentation.rs	write_table_record	14
 branches	crates/storage/src/roproj/host.rs	collect_entity_records	13
 branches	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	28
