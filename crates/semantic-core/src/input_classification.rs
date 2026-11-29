@@ -234,39 +234,21 @@ fn parse_number(text: &str) -> Option<ParsedNumber> {
 
 /// Parse a leading currency mark with an optional sign before or after it.
 fn parse_currency(text: &str) -> Option<(ParsedNumber, &'static str)> {
-    let mut body = text;
-    let mut negative = false;
-    let mut signed = false;
-    if let Some(rest) = body.strip_prefix('-') {
-        negative = true;
-        signed = true;
-        body = rest;
-    } else if let Some(rest) = body.strip_prefix('+') {
-        signed = true;
-        body = rest;
-    }
-    let (code, rest) = CURRENCY_MARKS
-        .iter()
-        .find_map(|(mark, code)| body.strip_prefix(*mark).map(|rest| (*code, rest)))?;
-    body = rest;
-    if let Some(rest) = body.strip_prefix('-') {
-        if signed {
-            return None;
-        }
-        negative = true;
-        body = rest;
-    } else if let Some(rest) = body.strip_prefix('+') {
-        if signed {
-            return None;
-        }
-        body = rest;
-    }
+    let (negative_before_mark, mark_and_number) = split_sign(text);
+    let signed_before_mark = mark_and_number.len() < text.len();
+    let (code, rest) = CURRENCY_MARKS.iter().find_map(|(mark, code)| {
+        mark_and_number
+            .strip_prefix(*mark)
+            .map(|rest| (*code, rest))
+    })?;
+    let (negative_after_mark, body) = split_sign(rest);
+    let signed_after_mark = body.len() < rest.len();
     // One sign at most: the number after the mark can't bring its own.
-    if body.starts_with(['-', '+']) {
+    if (signed_before_mark && signed_after_mark) || body.starts_with(['-', '+']) {
         return None;
     }
     let mut parsed = parse_number(body)?;
-    if negative {
+    if negative_before_mark || negative_after_mark {
         parsed.value = Number::new(-parsed.value.get()).ok()?;
     }
     Some((parsed, code))
