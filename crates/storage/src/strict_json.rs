@@ -119,13 +119,7 @@ fn json_nesting_depth(source: &[u8]) -> usize {
     let mut escaped = false;
     for &byte in source {
         if in_string {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_string = false;
-            }
+            advance_string_state(byte, &mut in_string, &mut escaped);
             continue;
         }
         match byte {
@@ -139,6 +133,16 @@ fn json_nesting_depth(source: &[u8]) -> usize {
         }
     }
     maximum
+}
+
+fn advance_string_state(byte: u8, in_string: &mut bool, escaped: &mut bool) {
+    if *escaped {
+        *escaped = false;
+    } else if byte == b'\\' {
+        *escaped = true;
+    } else if byte == b'"' {
+        *in_string = false;
+    }
 }
 
 struct RootSeed<'a> {

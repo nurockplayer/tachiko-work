@@ -1,0 +1,69 @@
+use tachiko_semantic_core::{Expression, MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES};
+
+use super::invalid_representation;
+use crate::FormatError;
+
+pub(super) fn validate(expression: &Expression) -> Result<(), FormatError> {
+    let mut nodes = 0_usize;
+    let mut stack = vec![(expression, 1_usize)];
+    while let Some((node, depth)) = stack.pop() {
+        if depth > MAX_EXPRESSION_DEPTH {
+            return invalid_representation(format!(
+                "formula expression exceeds {MAX_EXPRESSION_DEPTH}-depth limit"
+            ));
+        }
+        nodes += 1;
+        if nodes > MAX_EXPRESSION_NODES {
+            return invalid_representation(format!(
+                "formula expression exceeds {MAX_EXPRESSION_NODES}-node limit"
+            ));
+        }
+        push_children(node, depth + 1, &mut stack)?;
+    }
+    Ok(())
+}
+
+fn push_children<'a>(
+    node: &'a Expression,
+    child_depth: usize,
+    stack: &mut Vec<(&'a Expression, usize)>,
+) -> Result<(), FormatError> {
+    match node {
+        Expression::Add { left, right }
+        | Expression::Subtract { left, right }
+        | Expression::Multiply { left, right }
+        | Expression::Divide { left, right }
+        | Expression::Minimum { left, right }
+        | Expression::Maximum { left, right } => {
+            stack.extend([right, left].map(|child| (child.as_ref(), child_depth)));
+            Ok(())
+        }
+        Expression::Compare { .. }
+        | Expression::If { .. }
+        | Expression::And(_)
+        | Expression::Or(_)
+        | Expression::Not(_)
+        | Expression::Round { .. }
+        | Expression::IfError { .. }
+        | Expression::Abs(_)
+        | Expression::RoundUp { .. }
+        | Expression::RoundDown { .. }
+        | Expression::DatePart { .. }
+        | Expression::Weekday { .. }
+        | Expression::Days { .. }
+        | Expression::IsBlank(_) => {
+            invalid_representation("conditional and rounding formula expressions are not representable in frozen .roproj/v1".to_owned())
+        }
+        Expression::Number(_)
+        | Expression::DeletedReference {}
+        | Expression::Reference(_)
+        | Expression::SameRowReference(_)
+        | Expression::AnchoredReference(_)
+        | Expression::AnchoredSameRowReference(_)
+        | Expression::ColumnTotal(_)
+        | Expression::ColumnAggregate { .. } => Ok(()),
+        Expression::Lookup { .. } | Expression::ColumnConditional { .. } => {
+            invalid_representation("lookups and conditional aggregates are not representable in frozen .roproj/v1; use .roproj/v3".to_owned())
+        }
+    }
+}
