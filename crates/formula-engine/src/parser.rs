@@ -6,6 +6,9 @@ use tachiko_semantic_core::{
 use thiserror::Error;
 
 mod comparison;
+mod reference;
+
+use reference::Suffix;
 
 pub(crate) const MAX_INPUT_BYTES: usize = 4_096;
 
@@ -742,46 +745,11 @@ impl<'input> Parser<'input> {
         let close = inner_start + relative_close;
         let inner = &self.input[inner_start..close];
 
-        // `[.field]` is the owner's own field. Any other dot is still an
-        // entity/field separator, so a same-row reference admits exactly one.
         if let Some(field) = inner.strip_prefix('.') {
-            let anchored = field.starts_with('$');
-            let field = field.strip_prefix('$').unwrap_or(field);
-            if field.contains('.') {
-                self.position = close;
-                return Err(self.error("reference must contain exactly one '.'"));
-            }
-            if !is_valid_identifier(field) {
-                self.position = invalid_identifier_position(field, inner_start + 1);
-                return Err(self.error("invalid reference field key"));
-            }
-            self.position = close + 1;
-            self.record_node(start)?;
-            return Ok(if anchored {
-                UnboundExpression::AnchoredSameRowReference(FieldKey::from(field))
-            } else {
-                UnboundExpression::SameRowReference(FieldKey::from(field))
-            });
+            return self.parse_same_row_reference(field, start, inner_start, close);
         }
 
-        // `[schema.field:total]` keeps the column identity so the total never
-        // depends on which rows happen to exist.
-        // `None` is a cell reference, `Some(None)` the total, and
-        // `Some(Some(function))` another column aggregate.
-        let (inner, column) = match inner.rsplit_once(':') {
-            Some((column, suffix)) if suffix.eq_ignore_ascii_case("total") => (column, Some(None)),
-            Some((_, suffix)) if suffix.eq_ignore_ascii_case("column") => {
-                self.position = close;
-                return Err(self.error(
-                    "the ':column' suffix is only legal as a conditional aggregate column argument",
-                ));
-            }
-            Some((column, suffix)) => match ColumnAggregateFunction::from_suffix(suffix) {
-                Some(function) => (column, Some(Some(function))),
-                None => (inner, None),
-            },
-            None => (inner, None),
-        };
+        let (inner, suffix) = self.parse_reference_suffix(inner, close)?;
         let Some(dot) = inner.find('.') else {
             self.position = close;
             return Err(self.error("reference must contain exactly one '.'"));
@@ -793,7 +761,7 @@ impl<'input> Parser<'input> {
 
         let entity = &inner[..dot];
         let field = &inner[dot + 1..];
-        let anchored = column.is_none() && field.starts_with('$');
+        let anchored = matches!(suffix, Suffix::Cell) && field.starts_with('$');
         let field = &field[usize::from(anchored)..];
         if !is_valid_identifier(entity) {
             self.position = invalid_identifier_position(entity, inner_start);
@@ -806,16 +774,16 @@ impl<'input> Parser<'input> {
 
         self.position = close + 1;
         self.record_node(start)?;
-        Ok(match column {
-            Some(None) => UnboundExpression::ColumnTotal(ColumnAddress::new(entity, field)),
-            Some(Some(function)) => UnboundExpression::ColumnAggregate {
+        Ok(match suffix {
+            Suffix::Total => UnboundExpression::ColumnTotal(ColumnAddress::new(entity, field)),
+            Suffix::Aggregate(function) => UnboundExpression::ColumnAggregate {
                 function,
                 column: ColumnAddress::new(entity, field),
             },
-            None if anchored => {
+            Suffix::Cell if anchored => {
                 UnboundExpression::AnchoredReference(FieldAddress::new(entity, field))
             }
-            None => UnboundExpression::Reference(FieldAddress::new(entity, field)),
+            Suffix::Cell => UnboundExpression::Reference(FieldAddress::new(entity, field)),
         })
     }
 
