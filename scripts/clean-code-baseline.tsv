@@ -333,7 +333,6 @@ branches	crates/storage/src/presentation.rs	parse_presentation	16
 branches	crates/storage/src/presentation.rs	write_table_record	14
 branches	crates/storage/src/roproj/host.rs	collect_entity_records	13
 branches	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	28
-branches	crates/storage/src/roproj/host.rs	resolve_component_path	16
 branches	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	22
 branches	crates/storage/src/roproj/v2.rs	<UnorderedRoProjectV2>::prove_scoped_uniqueness	15
 branches	crates/storage/src/roproj/v2.rs	decode_entities	14
@@ -517,7 +516,6 @@ depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="iss
 depth	crates/storage/src/lib.rs	enforce_v2_number_token_limit	5
 depth	crates/storage/src/roproj/host.rs	collect_entity_records	4
 depth	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	6
-depth	crates/storage/src/roproj/host.rs	resolve_component_path	4
 depth	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	5
 depth	crates/storage/src/roproj/v3.rs	write_constraint	4
 depth	crates/storage/src/strict_json.rs	inspect_object	4

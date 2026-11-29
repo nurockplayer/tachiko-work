@@ -21,6 +21,7 @@ use super::v3::{
 };
 use crate::FormatError;
 
+mod path_suffix;
 mod root_entry_types;
 
 static NEXT_STAGING_DIRECTORY: AtomicU64 = AtomicU64::new(0);
@@ -410,26 +411,12 @@ fn resolve_component_path(path: &Path) -> Result<PathBuf, FormatError> {
     for prefix_len in (1..=components.len()).rev() {
         let prefix = path_from_components(&components[..prefix_len]);
         match fs::canonicalize(&prefix) {
-            Ok(mut resolved) => {
-                for component in &components[prefix_len..] {
-                    match component {
-                        Component::Normal(segment) => resolved.push(segment),
-                        Component::CurDir => {}
-                        Component::ParentDir => {
-                            return Err(FormatError::PathResolution {
-                                path: path.to_owned(),
-                                message: "unresolved suffix contains a parent component",
-                            });
-                        }
-                        Component::Prefix(_) | Component::RootDir => {
-                            return Err(FormatError::PathResolution {
-                                path: path.to_owned(),
-                                message: "unresolved suffix contains an absolute-path component",
-                            });
-                        }
-                    }
-                }
-                return Ok(resolved);
+            Ok(resolved) => {
+                return path_suffix::append_unresolved_suffix(
+                    resolved,
+                    &components[prefix_len..],
+                    path,
+                );
             }
             Err(source) if source.kind() == io::ErrorKind::NotFound => {}
             Err(source) => {
