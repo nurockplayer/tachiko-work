@@ -1,6 +1,7 @@
 //! Semantic three-way merge for Tachiko Work documents.
 
 mod conflict_v2;
+mod entity_field_selection;
 mod v1_support;
 
 pub use conflict_v2::{
@@ -18,6 +19,8 @@ use tachiko_semantic_core::{
     Document, DocumentId, Entity, EntityId, EntityKey, FieldDefinition, FieldId, FieldKey,
     FieldType, Schema, SchemaId, SchemaKey, Value,
 };
+
+use entity_field_selection::EntityFieldSelection;
 
 pub const SEMANTIC_CONFLICT_V1: &str = "tachiko.semantic-conflict/v1";
 
@@ -865,9 +868,7 @@ fn merge_entity(
         document,
         entity_id,
         schema.as_ref(),
-        base,
-        ours,
-        theirs,
+        ThreeWay::new(base, ours, theirs),
         &mut field_evidence,
     );
 
@@ -889,11 +890,10 @@ fn merge_entity_fields(
     document: &DocumentId,
     entity_id: &EntityId,
     selected_schema: Option<&SchemaId>,
-    base: &Entity,
-    ours: &Entity,
-    theirs: &Entity,
+    entities: ThreeWay<&Entity>,
     evidence: &mut FieldMergeEvidence<'_>,
 ) -> Option<BTreeMap<FieldId, Value>> {
+    let ThreeWay { base, ours, theirs } = entities;
     let field_targets: BTreeSet<_> = base
         .fields
         .keys()
@@ -924,25 +924,21 @@ fn merge_entity_fields(
                 },
                 ConflictFacet::StoredValue,
             ),
-            qualified_fields(ThreeWay::new(base, ours, theirs), &schema_id, &field_id),
+            qualified_fields(entities, &schema_id, &field_id),
             |field| MergeValue::FieldValue(field.clone()),
             evidence.conflicts,
         ) {
             OptionalChoice::Chosen(Some(field)) => {
-                if let Some(selected_schema) = selected_schema {
-                    if selected_schema == &schema_id {
-                        fields.insert(field_id, field);
-                    } else {
-                        evidence
-                            .unmaterialized_fields
-                            .push(UnmaterializedStoredFact {
-                                entity: entity_id.clone(),
-                                source_schema: schema_id,
-                                selected_schema: selected_schema.clone(),
-                                field: field_id,
-                                value: field,
-                            });
-                    }
+                let Some(selected_schema) = selected_schema else {
+                    continue;
+                };
+                if selected_schema == &schema_id {
+                    fields.insert(field_id, field);
+                } else {
+                    let selection = EntityFieldSelection::new(entity_id, selected_schema);
+                    evidence
+                        .unmaterialized_fields
+                        .push(selection.unmaterialized_fact(schema_id, field_id, field));
                 }
             }
             OptionalChoice::Chosen(None) => {}

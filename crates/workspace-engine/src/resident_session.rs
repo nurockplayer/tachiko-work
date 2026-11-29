@@ -450,25 +450,20 @@ impl ResidentWorkspaceSession {
                 let Some(value) = entity.fields.get(field) else {
                     continue;
                 };
-                match value {
-                    Value::Formula(_) => match retained_calculation_for(
-                        &self.retained.calculation_state,
-                        &FieldRef::new(id.clone(), field.clone()),
-                    ) {
-                        FormulaCalculationOutcome::Value(value) => {
-                            fold[position].0 += value.get();
-                        }
-                        FormulaCalculationOutcome::Date(_)
-                        | FormulaCalculationOutcome::Text(_)
-                        | FormulaCalculationOutcome::Boolean(_)
-                        | FormulaCalculationOutcome::CellFailure(_)
-                        | FormulaCalculationOutcome::Failure(_)
-                        | FormulaCalculationOutcome::Unavailable => fold[position].1 = false,
-                    },
-                    Value::Number(value) => fold[position].0 += value.get(),
-                    Value::Text(_) | Value::Boolean(_) | Value::Date(_) | Value::Reference(_) => {
-                        fold[position].1 = false;
+                let number = match value {
+                    Value::Number(value) => Some(*value),
+                    Value::Formula(_) => {
+                        let target = FieldRef::new(id.clone(), field.clone());
+                        self.retained.calculation_state.value(&target)
                     }
+                    Value::Text(_) | Value::Boolean(_) | Value::Date(_) | Value::Reference(_) => {
+                        None
+                    }
+                };
+                if let Some(number) = number {
+                    fold[position].0 += number.get();
+                } else {
+                    fold[position].1 = false;
                 }
             }
         }
