@@ -567,7 +567,7 @@ impl ResidentWorkspaceSession {
             &mut changes,
         );
         let base_preflight_succeeded = *self
-            .preflight_succeeded
+            .preflight
             .get_or_init(|| super::preflight_formula_projections(&self.document).is_ok());
         let candidate_preflight_succeeded = candidate_preflight_succeeded(
             &self.document,
