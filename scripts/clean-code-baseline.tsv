@@ -346,7 +346,6 @@ branches	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	46
 branches	crates/storage/src/roproj/v3.rs	validate_text_literals	14
 branches	crates/storage/src/roproj/v3.rs	write_expression	48
 branches	crates/storage/src/roproj/v3.rs	write_schema	14
-branches	crates/storage/src/strict_json.rs	inspect_object	17
 branches	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::prepare_analysis	15
 branches	crates/workspace-engine/src/keyed_grouped_sum_operations.rs	evaluate_keyed_grouped_sum	44
 branches	crates/workspace-engine/src/lib.rs	explain_field	17
@@ -520,7 +519,6 @@ depth	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	6
 depth	crates/storage/src/roproj/host.rs	resolve_component_path	4
 depth	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	5
 depth	crates/storage/src/roproj/v3.rs	write_constraint	4
-depth	crates/storage/src/strict_json.rs	inspect_object	4
 depth	crates/workspace-engine/src/lib.rs	preflight_formula_projections	4
 depth	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_change_disclosures	4
 depth	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_command_disclosures	4
