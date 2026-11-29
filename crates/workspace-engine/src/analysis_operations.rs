@@ -21,6 +21,7 @@ use crate::{
 
 mod candidate_domain;
 mod group_key;
+mod predicate_targets;
 mod projection;
 mod selection;
 
@@ -889,19 +890,8 @@ fn validate_targets(
     definition: &NormalizedAnalysisDefinition,
 ) -> Option<AnalysisFailure> {
     let schema = document.schemas.get(&definition.schema)?;
-    for predicate in &definition.predicates {
-        let Some(field) = schema.fields.get(&predicate.field) else {
-            return Some(AnalysisFailure::UnresolvedField {
-                role: AnalysisFieldRole::Predicate,
-                field: predicate.field.clone(),
-            });
-        };
-        if !predicate_is_typed(field.field_type.clone(), predicate) {
-            return Some(AnalysisFailure::InvalidPredicateType {
-                field: predicate.field.clone(),
-                declared: field.field_type.clone(),
-            });
-        }
+    if let Err(failure) = predicate_targets::validate(schema, &definition.predicates) {
+        return Some(failure);
     }
     if let Some(group) = &definition.group_by {
         if !schema.fields.contains_key(group) {
@@ -932,25 +922,6 @@ fn validate_targets(
         }
     }
     None
-}
-
-fn predicate_is_typed(field_type: FieldType, predicate: &AnalysisPredicate) -> bool {
-    let operand_matches = matches!(
-        (field_type, &predicate.operand),
-        (FieldType::Number, PredicateOperand::Number(_))
-            | (FieldType::Text, PredicateOperand::Text(_))
-            | (FieldType::Boolean, PredicateOperand::Boolean(_))
-            | (FieldType::Date, PredicateOperand::Date(_))
-            | (FieldType::Reference { .. }, PredicateOperand::Reference(_))
-    );
-    operand_matches
-        && (matches!(
-            predicate.operator,
-            AnalysisPredicateOperator::Equal | AnalysisPredicateOperator::NotEqual
-        ) || matches!(
-            predicate.operand,
-            PredicateOperand::Number(_) | PredicateOperand::Date(_)
-        ))
 }
 
 fn validate_formula_predicates(

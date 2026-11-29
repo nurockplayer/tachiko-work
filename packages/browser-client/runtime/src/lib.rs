@@ -10,6 +10,7 @@ pub use move_cells::{CellMove, PositionalCellMove};
 mod positional_insert_tests;
 mod row_removal;
 mod translate_a1;
+mod window_totals;
 pub use translate_a1::{
     A1GeometryInput, A1RefusalCode, A1SheetGeometry, A1TokenSpan, A1Translation, A1TranslationNote,
     RenderA1FormulaInput, TranslateA1FormulaInput,
@@ -5070,7 +5071,9 @@ impl DesignerRuntime {
                     .value()
                     .iter()
                     .find(|field| field.field.field == column.id)
-                    .map(|field| self.project_field(field))
+                    .map(|field| {
+                        self.project_field_for_type(field, column.field_type == FieldType::Auto)
+                    })
             })
             .collect();
         Ok(RowProjection {
@@ -5467,85 +5470,6 @@ impl DesignerRuntime {
         Ok(order)
     }
 
-    /// Whole-collection Number totals for window replies, cached per revision.
-    fn window_column_totals(
-        &mut self,
-        collection: &str,
-    ) -> Result<BTreeMap<String, Option<f64>>, DesignerError> {
-        if let Some(totals) = self.cached_totals(collection) {
-            return Ok(totals);
-        }
-        let totals = {
-            let spec = self.collection_spec(collection)?;
-            self.totals_for_entities(spec, &spec.canonical_entities)?
-        };
-        self.store_totals(collection, &totals);
-        Ok(totals)
-    }
-
-    /// Whole-collection totals from the revision cache, otherwise summed over
-    /// `members` (every entity, in collection order) and stored.
-    fn whole_collection_totals(
-        &mut self,
-        collection: &str,
-        members: &[EntityId],
-    ) -> Result<BTreeMap<String, Option<f64>>, DesignerError> {
-        if let Some(totals) = self.cached_totals(collection) {
-            return Ok(totals);
-        }
-        let totals = {
-            let spec = self.collection_spec(collection)?;
-            self.totals_for_entities(spec, members)?
-        };
-        self.store_totals(collection, &totals);
-        Ok(totals)
-    }
-
-    /// Totals cached for this revision and collection, if any.
-    fn cached_totals(&self, collection: &str) -> Option<BTreeMap<String, Option<f64>>> {
-        let revision = self.current_revision();
-        let (cached_revision, cached_collection, totals) = self.totals_cache.as_ref()?;
-        if cached_revision == revision && cached_collection == collection {
-            #[cfg(test)]
-            totals_cache_counters::record_hit();
-            return Some(totals.clone());
-        }
-        None
-    }
-
-    /// Retain `totals` as this revision's whole-collection footer.
-    fn store_totals(&mut self, collection: &str, totals: &BTreeMap<String, Option<f64>>) {
-        #[cfg(test)]
-        totals_cache_counters::record_fill();
-        self.totals_cache = Some((
-            self.current_revision().to_owned(),
-            collection.to_owned(),
-            totals.clone(),
-        ));
-    }
-
-    /// Sums each Number column over `members`, which are collection entities
-    /// in collection order. Blank cells are skipped; any unavailable or
-    /// non-finite value nulls that column. An empty set totals to `0`.
-    fn totals_for_entities(
-        &self,
-        spec: &CollectionSpec,
-        members: &[EntityId],
-    ) -> Result<BTreeMap<String, Option<f64>>, DesignerError> {
-        let fields = spec
-            .columns
-            .iter()
-            .filter(|column| column.field_type == FieldType::Number)
-            .map(|column| column.id.clone())
-            .collect::<Vec<_>>();
-        let totals = self.session.query_column_totals(members, &fields)?;
-        Ok(totals
-            .value()
-            .iter()
-            .map(|total| (total.field.to_string(), total.total))
-            .collect())
-    }
-
     /// The pre-#678 totals path, kept as the differential oracle: project
     /// every present Number cell, then sum the projections.
     #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -5626,7 +5550,7 @@ impl DesignerRuntime {
             .collect::<Vec<_>>();
         // Naming every entity is the window footer, so it may share its cache.
         let column_totals = if members.len() == spec.entities.len() {
-            self.whole_collection_totals(collection, &members)?
+            self.window_column_totals(collection)?
         } else {
             let spec = self.collection_spec(collection)?;
             self.totals_for_entities(spec, &members)?
@@ -5751,7 +5675,7 @@ impl DesignerRuntime {
         members.sort_unstable();
         // An order over every row is the window footer, so it may share its cache.
         let column_totals = if members.len() == spec.entities.len() {
-            self.whole_collection_totals(collection, &members)?
+            self.window_column_totals(collection)?
         } else {
             let spec = self.collection_spec(collection)?;
             self.totals_for_entities(spec, &members)?
@@ -5902,20 +5826,15 @@ impl DesignerRuntime {
         display: bool,
     ) -> Result<(Vec<RowProjection>, bool), DesignerError> {
         let entities = self.session.query_entities(entities_in_order)?;
-        let mut row_of = entities
-            .value()
-            .iter()
-            .map(|entity| (entity.id.clone(), entity))
-            .collect::<BTreeMap<_, _>>();
+        let mut row_bytes = Vec::new();
         let mut rows = Vec::with_capacity(entities_in_order.len());
         let mut targets = Vec::with_capacity(spec.columns.len());
         for (stored_position, id) in stored_positions.iter().zip(entities_in_order) {
-            let entity = row_of
-                .remove(id)
-                .ok_or_else(|| DesignerError::UnknownEntity {
-                    collection: spec.summary.id.clone(),
-                    entity: id.to_string(),
-                })?;
+            let index = entities
+                .value()
+                .binary_search_by(|entry| entry.id.cmp(id))
+                .expect("view order names an inspected entity");
+            let entity = &entities.value()[index];
             let mut row = self.build_row(spec, entity, &mut targets)?;
             // The view reorders and hides rows; the stored position is what a
             // positional reference names. Set it before the bytes are counted.
@@ -5925,10 +5844,10 @@ impl DesignerRuntime {
                 // oversized reply still refuses.
                 attach_display_text(spec, &self.presentation, &mut row);
             }
-            let row_bytes = serde_json::to_vec(&row)
-                .map_err(|error| view_encoding_failure("row", &error))?
-                .len()
-                + 1;
+            row_bytes.clear();
+            serde_json::to_writer(&mut row_bytes, &row)
+                .map_err(|error| view_encoding_failure("row", &error))?;
+            let row_bytes = row_bytes.len() + 1;
             let maximum = table_window_byte_limit(self.profile);
             if used.saturating_add(row_bytes) > maximum {
                 match self.profile {
@@ -5957,6 +5876,22 @@ impl DesignerRuntime {
         &self,
         field: &tachiko_workspace_engine::resident_session::ResidentFieldProjection,
     ) -> FieldProjection {
+        let auto = self
+            .session
+            .document()
+            .entities
+            .get(&field.field.entity)
+            .and_then(|entity| self.session.document().schemas.get(&entity.schema))
+            .and_then(|schema| schema.fields.get(&field.field.field))
+            .is_some_and(|definition| definition.field_type == FieldType::Auto);
+        self.project_field_for_type(field, auto)
+    }
+
+    fn project_field_for_type(
+        &self,
+        field: &tachiko_workspace_engine::resident_session::ResidentFieldProjection,
+        auto: bool,
+    ) -> FieldProjection {
         let stored = field.stored_value.as_ref().map(stored_value_projection);
         let formula = field
             .formula_definition
@@ -5968,14 +5903,6 @@ impl DesignerRuntime {
                     .cloned()
                     .unwrap_or_else(|| "Formula source unavailable".to_owned()),
             });
-        let auto = self
-            .session
-            .document()
-            .entities
-            .get(&field.field.entity)
-            .and_then(|entity| self.session.document().schemas.get(&entity.schema))
-            .and_then(|schema| schema.fields.get(&field.field.field))
-            .is_some_and(|definition| definition.field_type == FieldType::Auto);
         let mut calculated = field.calculated_value.as_ref().map(calculation_projection);
         if auto {
             if let Some(CalculationProjection::Value { value, result }) = &mut calculated {
@@ -7459,8 +7386,8 @@ impl DesignerRuntime {
             .cloned()
             .ok_or_else(|| tracker_error("accepted formula source is unavailable"))?;
         let working_admission = self.preflight_formula_candidate(candidate)?;
-        let execute_now = self.clock.tick();
         let invalidation = {
+            let execute_now = self.clock.tick();
             let mut publication = self.session.publication_authority(&mut self.clock);
             let receipt = designer_execute(
                 &mut lifecycle,
@@ -8125,9 +8052,8 @@ impl DesignerRuntime {
             | (SessionProfile::Ordinary | SessionProfile::TextCapacity, Some(_) | None) => None,
         };
         let mapping_changed = imported.is_some();
-        if let Some(imported) = imported {
-            self.imported = Some(imported);
-        }
+        self.imported = imported.or(self.imported.take());
+        self.advance_totals_after_edit(value_only, &invalidation);
         if !capacity_text_edit && !value_only {
             match &working_edit {
                 // The delta above already produced this edit's exact totals,
@@ -8609,23 +8535,18 @@ impl DesignerRuntime {
         let mut forward = Vec::new();
         let mut inverse = Vec::new();
         let mut displays = Vec::new();
-        let mut specs: BTreeMap<&EntityId, &CollectionSpec> = BTreeMap::new();
-        for spec in self.collection_specs.values() {
-            for entity in &spec.entities {
-                specs.entry(entity).or_insert(spec);
-            }
-        }
         for edit in edits {
             let field = edit.target.as_field_ref();
             if !seen.insert(field.clone()) {
                 return Err(tracker_error("duplicate cell targets are unsupported"));
             }
-            let spec =
-                *specs
-                    .get(&field.entity)
-                    .ok_or_else(|| DesignerError::UnsupportedScalarEdit {
-                        field: field.clone(),
-                    })?;
+            let semantic = self.session.document();
+            let entity = semantic.entities.get(&field.entity).ok_or_else(|| {
+                DesignerError::UnsupportedScalarEdit {
+                    field: field.clone(),
+                }
+            })?;
+            let spec = &self.collection_specs[semantic.schemas[&entity.schema].key.as_str()];
             let column = spec
                 .columns
                 .iter()
@@ -8633,10 +8554,8 @@ impl DesignerRuntime {
                 .ok_or_else(|| DesignerError::UnsupportedScalarEdit {
                     field: field.clone(),
                 })?;
-            let present = if let Some(document) = document {
-                document.entities[&field.entity]
-                    .fields
-                    .contains_key(&field.field)
+            let present = if document.is_some() {
+                entity.fields.contains_key(&field.field)
             } else {
                 self.session
                     .query_entities(std::slice::from_ref(&field.entity))?
@@ -8661,9 +8580,9 @@ impl DesignerRuntime {
                     .as_ref()
                     .and_then(|query| query.value().first())
                     .and_then(|value| value.stored_value.as_ref()),
-                SessionProfile::Ordinary | SessionProfile::WorkingSize => document
-                    .and_then(|document| document.entities.get(&field.entity))
-                    .and_then(|entity| entity.fields.get(&field.field)),
+                SessionProfile::Ordinary | SessionProfile::WorkingSize => {
+                    entity.fields.get(&field.field)
+                }
             };
             // A formula is not a blank scalar slot.
             if present && old.is_none() {
