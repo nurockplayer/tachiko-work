@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 mod conditional;
+mod decimal_carry;
 mod lookup;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1255,20 +1256,7 @@ fn round_decimal(value: f64, digits: usize, directed: Option<bool>) -> f64 {
         }
     };
     if increment {
-        let mut index = kept.len();
-        loop {
-            if index == 0 {
-                kept.insert(0, b'1');
-                break;
-            }
-            index -= 1;
-            if kept[index] == b'9' {
-                kept[index] = b'0';
-            } else {
-                kept[index] += 1;
-                break;
-            }
-        }
+        decimal_carry::increment_digits(&mut kept);
     }
     let (whole, places) = kept.split_at(kept.len() - digits);
     let mut rounded = String::from_utf8_lossy(whole).into_owned();
