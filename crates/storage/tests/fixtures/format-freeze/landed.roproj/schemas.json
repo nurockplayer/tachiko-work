@@ -29,8 +29,7 @@
             "code": "USD"
           },
           "thousands_separator": true
-        },
-        "date_format": "mdy"
+        }
       },
       {
         "id": "b",

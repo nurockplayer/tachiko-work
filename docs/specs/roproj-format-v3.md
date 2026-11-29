@@ -202,10 +202,11 @@ all previously canonical format-free trees and package hashes remain exact.
 
 ### Optional Date display format — ADR-0049
 
-FieldDefinition admits optional `date_format`, after
-`number_format`, on Date and Auto fields, with the value `iso`, `mdy`, `dmy`,
-`ymd_slash`, `ymd_cjk`, `month_day_year` or `day_month_year`. Anything else fails admission. Omitted formats
-stay omitted, so existing bytes and hashes remain exact.
+FieldDefinition admits optional `date_format`, after `number_format`, on Date
+fields, with the value `iso`, `mdy`, `dmy`, `ymd_slash`, `ymd_cjk`,
+`month_day_year` or `day_month_year`. Omission preserves existing bytes and
+hashes. ADR-0049 also specifies Auto column date formats, which still fail
+semantic admission. Per-cell date formats use the presentation member.
 
 ### FieldType
 

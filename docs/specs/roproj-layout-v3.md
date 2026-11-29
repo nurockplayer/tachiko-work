@@ -60,10 +60,10 @@ Accepted ADR amends this text.
 
 ### Field date formats — ADR-0049
 
-A Date or Auto field definition may contain `date_format` after `number_format`.
+A Date field definition may contain `date_format` after `number_format`.
 Its value is one of `iso`, `mdy`, `dmy`, `ymd_slash`, `ymd_cjk`,
 `month_day_year`, or `day_month_year`. Omission means ISO display; null and
-unknown values are invalid. Other field types cannot carry this member.
+unknown values are invalid. See the [date-format admission rules](roproj-format-v3.md#optional-date-display-format--adr-0049).
 
 ### Native display-name amendment — ADR-0043
 

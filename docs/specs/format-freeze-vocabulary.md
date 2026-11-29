@@ -37,7 +37,7 @@ the column anchor. The aggregate tags are `average`, `count`, `minimum` and
 | Entities and values | `id`, `key`, `schema`, optional `rank`, `fields`. Value kinds are `number`, `text`, `boolean`, `date`, `reference` and `formula`. Auto permits all these except references. Blank is omission. Readers recalculate tagged formula results and errors on reopen. |
 | Additional expressions | `column_conditional` (`sum`, `average`, `count`), `lookup`, `date_part` (`year`, `month`, `day`), `weekday`, `days` and `deleted_reference`. |
 | Definitions | The inherited keyed-grouped-sum records with stable-ID `orders` and `products` bindings. |
-| Display formats | Number format has `decimals`, `kind` (`plain`, `percent` or `currency` with `code`) and `thousands_separator`. Date format is `iso`, `mdy`, `dmy`, `ymd_slash`, `ymd_cjk`, `month_day_year` or `day_month_year`. |
+| Display formats | Number format has `decimals`, `kind` (`plain`, `percent` or `currency` with `code`) and `thousands_separator`. Date fields admit `iso`, `mdy`, `dmy`, `ymd_slash`, `ymd_cjk`, `month_day_year` and `day_month_year`. Column date formats on Auto still fail semantic admission. |
 | Presentation | `style`, `table`, `rule`, `cell` records. Styles carry bold, italic, fill (including cell-only `false`), text color, alignment, wrap, borders and number/date display. Tables carry title, footer, column styles and widths, hidden rows and hidden fields. Rules carry a stable ID, schema, rank, fields, condition and style ID. Cell bindings use entity and field IDs. Title, footer and rules are readable stored records, with product authoring tracked separately. |
 
 See the [v3 DTOs](roproj-format-v3.md) and the [v3 tree](roproj-layout-v3.md).
