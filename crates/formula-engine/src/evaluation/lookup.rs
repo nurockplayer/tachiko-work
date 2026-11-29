@@ -16,7 +16,15 @@ impl<V: ValueStore> Evaluation<'_, V> {
     ) -> Result<Number, CalculationFailure> {
         let dependencies: BTreeSet<_> = [key_column, result_column]
             .into_iter()
-            .filter_map(|column| self.columns.entry(column).first_failed.clone())
+            .filter_map(|column| {
+                let values = self.columns.entry(column);
+                values
+                    .first_failed
+                    .iter()
+                    .chain(&values.first_cell_error)
+                    .min()
+                    .cloned()
+            })
             .collect();
         if !dependencies.is_empty() {
             return Err(CalculationFailure::FailedDependencies { dependencies });

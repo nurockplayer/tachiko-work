@@ -582,7 +582,7 @@ depth	packages/browser-client/runtime/src/wasm.rs	process_project_candidate	4
 file	crates/cli/src/commands.rs		1506
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
-file	crates/formula-engine/src/evaluation.rs		1279
+file	crates/formula-engine/src/evaluation.rs		1283
 file	crates/formula-engine/src/lib.rs		3172
 file	crates/formula-engine/src/parser.rs		1255
 file	crates/merge-engine/src/conflict_v2.rs		837

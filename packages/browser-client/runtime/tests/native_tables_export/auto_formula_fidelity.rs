@@ -1,4 +1,7 @@
-use tachiko_workspace_engine::ComparisonOperator;
+use tachiko_formula_engine::{CalculationOutcome, calculate_complete};
+use tachiko_workspace_engine::{
+    ColumnCriterion, ComparisonOperator, ConditionalAggregate, FieldRef,
+};
 
 use super::{ColumnRef, Document, Expression, FieldType, Number, Value};
 use super::{add_table, export, field, host_for, xml};
@@ -13,6 +16,46 @@ fn numeric(value: f64) -> Value {
 
 fn reference(field: &str) -> Box<Expression> {
     Box::new(Expression::SameRowReference(field.into()))
+}
+
+#[test]
+fn number_iferror_catches_countif_auto_criterion_cell_error() {
+    let mut document = Document::empty("auto-formulas", "Auto formulas");
+    add_table(
+        &mut document,
+        "auto",
+        "auto",
+        "Auto",
+        vec![
+            field("criterion", FieldType::Auto, false),
+            field("result", FieldType::Number, true),
+        ],
+        vec![vec![
+            Some(Value::Formula(Expression::Divide {
+                left: Box::new(number(1.0)),
+                right: Box::new(number(0.0)),
+            })),
+            Some(Value::Formula(Expression::IfError {
+                value: Box::new(Expression::ColumnConditional {
+                    aggregate: Box::new(ConditionalAggregate::Count),
+                    criteria: vec![ColumnCriterion {
+                        column: ColumnRef::new("auto", "criterion"),
+                        operator: ComparisonOperator::Equal,
+                        value: Some(Box::new(number(1.0))),
+                    }],
+                }),
+                fallback: Box::new(number(77.0)),
+            })),
+        ]],
+    );
+    let outcome = calculate_complete(&document);
+    let CalculationOutcome::Complete(calculation) = outcome else {
+        panic!("IFERROR must catch the criterion cell error: {outcome:?}");
+    };
+    assert_eq!(
+        calculation.value(&FieldRef::new("auto-r000", "result")),
+        Number::new(77.0).ok()
+    );
 }
 
 fn lookup(key: Box<Expression>, result: &str, fallback: Option<Box<Expression>>) -> Expression {
