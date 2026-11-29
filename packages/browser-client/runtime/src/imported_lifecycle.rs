@@ -62,6 +62,7 @@ impl DesignerRuntime {
             self.session.document().clone(),
             crate::PREFLIGHT_OCCURRENCE,
             self.profile,
+            None,
         )?;
         candidate
             .default_collection
