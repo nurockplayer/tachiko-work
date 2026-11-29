@@ -2452,12 +2452,20 @@ fn native_xlsx_roundtrips_deleted_reference_with_cached_ref_error() {
     );
     let reply: Json = serde_json::from_slice(&imported_reply.reply).unwrap();
     assert_eq!(reply["status"], "ok", "{reply}");
-    let collection = reply["response"]["payload"]["opened"]["bootstrap"]["default_collection"]
-        .as_str()
-        .unwrap();
-    let (reply, reexported) = export(&mut imported, "resident/0", collection, "xlsx");
+    assert_finding(&reply, "deleted_reference_column_auto", "converted");
+    let payload = &reply["response"]["payload"];
+    let reexported = imported.spreadsheet(
+        &serde_json::to_vec(&json!({
+            "type":"export", "expected_revision":"resident/0", "format":"xlsx",
+            "metadata": payload["metadata"],
+            "collection": payload["opened"]["bootstrap"]["default_collection"],
+        }))
+        .unwrap(),
+        &[],
+    );
+    let reply: Json = serde_json::from_slice(&reexported.reply).unwrap();
     assert_eq!(reply["status"], "ok", "{reply}");
-    for bytes in [&bytes, &reexported.unwrap()] {
+    for bytes in [&bytes, &reexported.bytes.unwrap()] {
         let sheet = xml(bytes, "xl/worksheets/sheet1.xml");
         assert!(
             sheet.contains(r#"<c r="A2" s="0" t="e"><f>#REF!</f><v>#REF!</v></c>"#),

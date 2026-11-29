@@ -4,6 +4,10 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Reopen and edit formulas containing `#REF!` after a row deletion. Work
+  reimports supported XLSX files with the live formula and preserves the
+  typed Excel error on export (#1019).
+
 - Cut and paste into unallocated worksheet space with `moveCellsAt`. Work
   allocates the destination and moves the cells in one Undo step (#1013).
 

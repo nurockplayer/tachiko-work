@@ -312,6 +312,10 @@ last-known source spelling, tombstone/display token, truncation, or synthetic
 address cannot satisfy projection and is not formula meaning. Replacement or
 migration is explicit.
 
+An already rewritten deleted-reference node renders as `#REF!`. The formula
+parser and the A1 translator accept this spelling as a node with no target.
+Its evaluation follows the deleted-reference failure rules.
+
 ### Rename projection preflight
 
 Any key/name rename that can change formula human projections must build the

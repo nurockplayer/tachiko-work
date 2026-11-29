@@ -184,7 +184,7 @@ fn imported_store_overrides_metadata_and_csv_ignores_presentation() {
     let sheet = &metadata.sheets[0];
     let collection = imported.opened.bootstrap.default_collection.clone();
     let field = sheet.columns[0].field_id.clone();
-    let csv_before = runtime
+    let (csv_before, _) = runtime
         .export_imported_workbook(
             "resident/0",
             metadata,
@@ -219,7 +219,7 @@ fn imported_store_overrides_metadata_and_csv_ignores_presentation() {
         exported.sheets[0].rows[0][0].style.number_format.as_deref(),
         Some("[$-409]d mmm yyyy")
     );
-    let csv_after = runtime
+    let (csv_after, _) = runtime
         .export_imported_workbook(
             &set.resulting_revision,
             metadata,

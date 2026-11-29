@@ -8,7 +8,9 @@ use thiserror::Error;
 mod comparison;
 mod reference;
 
-use reference::Suffix;
+use reference::{Suffix, invalid_identifier_position};
+
+const DELETED_REFERENCE: &str = crate::CellFailureCode::Reference.display();
 
 pub(crate) const MAX_INPUT_BYTES: usize = 4_096;
 
@@ -34,6 +36,7 @@ pub struct UnboundColumnCriterion {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UnboundExpression {
     Number(Number),
+    DeletedReference,
     Reference(FieldAddress),
     // `[.field]`: the field on the entity that owns the formula.
     SameRowReference(FieldKey),
@@ -213,11 +216,15 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
         UnboundExpression::Reference(reference) => {
             format!("[{}.{}]", reference.entity, reference.field)
         }
-        UnboundExpression::SameRowReference(field) => format!("[.{field}]"),
+        UnboundExpression::DeletedReference => DELETED_REFERENCE.to_owned(),
         UnboundExpression::AnchoredReference(reference) => {
             format!("[{}.${}]", reference.entity, reference.field)
         }
-        UnboundExpression::AnchoredSameRowReference(field) => format!("[.${field}]"),
+        UnboundExpression::SameRowReference(field)
+        | UnboundExpression::AnchoredSameRowReference(field) => {
+            let anchored = matches!(expression, UnboundExpression::AnchoredSameRowReference(_));
+            format!("[.{}{field}]", if anchored { "$" } else { "" })
+        }
         UnboundExpression::ColumnTotal(column) => {
             format!("[{}.{}:total]", column.schema, column.field)
         }
@@ -239,12 +246,10 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
                 .map(|value| format!(", {}", format_unbound_expression(value)))
                 .unwrap_or_default();
             format!(
-                "LOOKUP({}, [{}.{}:column], [{}.{}:column]{fallback})",
+                "LOOKUP({}, {}, {}{fallback})",
                 format_unbound_expression(key),
-                key_column.schema,
-                key_column.field,
-                result_column.schema,
-                result_column.field
+                format_column(key_column),
+                format_column(result_column)
             )
         }
         UnboundExpression::Add { left, right } => format_binary(left, "+", right),
@@ -278,7 +283,7 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
         ),
         UnboundExpression::And(arguments) => format_function("AND", arguments),
         UnboundExpression::Or(arguments) => format_function("OR", arguments),
-        UnboundExpression::Not(value) => format!("NOT({})", format_unbound_expression(value)),
+        UnboundExpression::Not(value) => format_unary("NOT", value),
         UnboundExpression::Round { value, digits } => format!(
             "ROUND({}, {})",
             format_unbound_expression(value),
@@ -289,7 +294,7 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
             format_unbound_expression(value),
             format_unbound_expression(fallback)
         ),
-        UnboundExpression::Abs(value) => format!("ABS({})", format_unbound_expression(value)),
+        UnboundExpression::Abs(value) => format_unary("ABS", value),
         UnboundExpression::RoundUp { value, digits } => format!(
             "ROUNDUP({}, {})",
             format_unbound_expression(value),
@@ -321,9 +326,7 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
             format_unbound_expression(end),
             format_unbound_expression(start)
         ),
-        UnboundExpression::IsBlank(value) => {
-            format!("ISBLANK({})", format_unbound_expression(value))
-        }
+        UnboundExpression::IsBlank(value) => format_unary("ISBLANK", value),
     }
 }
 
@@ -414,6 +417,10 @@ fn format_function(name: &str, arguments: &[UnboundExpression]) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+fn format_unary(name: &str, value: &UnboundExpression) -> String {
+    format!("{name}({})", format_unbound_expression(value))
 }
 
 fn format_binary(left: &UnboundExpression, operator: &str, right: &UnboundExpression) -> String {
@@ -512,8 +519,7 @@ fn push_children<'expression>(
             value: left,
             digits: right,
         } => {
-            stack.push((right, child_depth));
-            stack.push((left, child_depth));
+            stack.extend([(right.as_ref(), child_depth), (left.as_ref(), child_depth)]);
         }
         UnboundExpression::ColumnConditional { criteria, .. } => {
             stack.extend(criteria.iter().rev().filter_map(|criterion| {
@@ -524,6 +530,7 @@ fn push_children<'expression>(
             }));
         }
         UnboundExpression::Number(_)
+        | UnboundExpression::DeletedReference
         | UnboundExpression::Reference(_)
         | UnboundExpression::SameRowReference(_)
         | UnboundExpression::AnchoredReference(_)
@@ -665,6 +672,11 @@ impl<'input> Parser<'input> {
             return Err(self.error("expected expression"));
         };
         match next {
+            b'#' if self.input[self.position..].starts_with(DELETED_REFERENCE) => {
+                self.record_node(self.position)?;
+                self.position += DELETED_REFERENCE.len();
+                Ok(UnboundExpression::DeletedReference)
+            }
             b'0'..=b'9' | b'.' => self.parse_number(),
             b'[' => self.parse_reference(),
             b'(' => self.parse_parenthesized(),
@@ -1235,21 +1247,4 @@ impl<'input> Parser<'input> {
     fn error(&self, message: impl Into<String>) -> FormulaParseError {
         FormulaParseError::new(self.position, message)
     }
-}
-
-fn invalid_identifier_position(identifier: &str, start: usize) -> usize {
-    let mut characters = identifier.char_indices();
-    let Some((_, first)) = characters.next() else {
-        return start;
-    };
-    if !first.is_ascii_lowercase() && !first.is_ascii_digit() {
-        return start;
-    }
-    characters
-        .find(|(_, character)| {
-            !character.is_ascii_lowercase()
-                && !character.is_ascii_digit()
-                && !matches!(character, '_' | '-')
-        })
-        .map_or(start, |(offset, _)| start + offset)
 }
