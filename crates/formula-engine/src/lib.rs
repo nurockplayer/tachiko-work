@@ -2900,7 +2900,7 @@ fn evaluate_remaining_formulas<V: ValueStore>(
         remaining_dependency_counts.remove(&formula);
         let expression = formulas[&formula];
         for column in extract_column_totals(expression) {
-            columns.fill(document, values, failures, &column);
+            columns.fill(document, values, (failures, cell_failures), &column);
         }
         let mut evaluation = evaluation::Evaluation {
             document,

@@ -7,10 +7,30 @@ use super::{
 };
 
 impl<V: ValueStore> Evaluation<'_, V> {
-    pub(super) fn lookup_result_number(
-        &self,
-        reference: &FieldRef,
+    pub(super) fn lookup_number(
+        &mut self,
+        key: &Expression,
+        key_column: &ColumnRef,
+        result_column: &ColumnRef,
+        fallback: Option<&Expression>,
     ) -> Result<Number, CalculationFailure> {
+        let dependencies: BTreeSet<_> = [key_column, result_column]
+            .into_iter()
+            .filter_map(|column| self.columns.entry(column).first_failed.clone())
+            .collect();
+        if !dependencies.is_empty() {
+            return Err(CalculationFailure::FailedDependencies { dependencies });
+        }
+        if let Some(entity) = self.lookup_row(key, key_column)? {
+            self.lookup_result_number(&FieldRef::new(entity, result_column.field.clone()))
+        } else if let Some(expression) = fallback {
+            self.number(expression)
+        } else {
+            Err(CalculationFailure::LookupMissingKey)
+        }
+    }
+
+    fn lookup_result_number(&self, reference: &FieldRef) -> Result<Number, CalculationFailure> {
         if crate::field_type(self.document, reference) == Some(&FieldType::Auto) {
             return match self.calculated_reference(reference)? {
                 CalculatedValue::Number(number) => Ok(number),

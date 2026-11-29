@@ -11,7 +11,9 @@ use tachiko_semantic_core::{
     Entity, EntityId, Expression, FieldRef, FieldType, Number, Value,
 };
 
-use crate::{CalculatedValue, CalculationFailure, FailureMap, ValueStore, column_cells};
+use crate::{
+    CalculatedValue, CalculationFailure, CellFailures, FailureMap, ValueStore, column_cells,
+};
 
 use conditional::{ConditionalCriteria, reduce};
 #[cfg(test)]
@@ -187,7 +189,7 @@ impl ColumnCache {
         &mut self,
         document: &Document,
         values: &impl ValueStore,
-        failures: &FailureMap,
+        (failures, cell_failures): (&FailureMap, &CellFailures),
         column: &ColumnRef,
     ) {
         if self.entries.contains_key(column) {
@@ -198,7 +200,9 @@ impl ColumnCache {
         let mut present = Vec::new();
         let mut total = 0.0;
         for reference in column_cells(document, column) {
-            if first_failed.is_none() && failures.contains_key(&reference) {
+            if first_failed.is_none()
+                && (failures.contains_key(&reference) || cell_failures.contains_key(&reference))
+            {
                 first_failed = Some(reference.clone());
             }
             match values.number_value(&reference) {
@@ -608,15 +612,7 @@ impl<V: ValueStore> Evaluation<'_, V> {
                 key_column,
                 result_column,
                 if_missing,
-            } => {
-                if let Some(entity) = self.lookup_row(key, key_column)? {
-                    self.lookup_result_number(&FieldRef::new(entity, result_column.field.clone()))
-                } else if let Some(value) = if_missing {
-                    self.number(value)
-                } else {
-                    Err(CalculationFailure::LookupMissingKey)
-                }
-            }
+            } => self.lookup_number(key, key_column, result_column, if_missing.as_deref()),
             Expression::Round { value, digits } => round(self.number(value)?, *digits),
             Expression::Abs(value) => number_result(self.number(value)?.get().abs()),
             Expression::RoundUp { value, digits } => {
