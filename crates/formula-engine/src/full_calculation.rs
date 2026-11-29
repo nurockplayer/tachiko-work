@@ -19,7 +19,7 @@ pub(super) fn full_calculation_parts(document: &Document) -> FullCalculationPart
         assign_cycle_failures(&formulas, &graph, &mut failures);
     }
     let mut values = initial_values(&nodes, &failures);
-    let mut cell_failures = BTreeMap::new();
+    let mut cell_failures = CellFailures::new();
     if independent {
         // With no formula-to-formula edges every eligible formula is ready.
         // Evaluate in the same stable order as the dependency scheduler.
