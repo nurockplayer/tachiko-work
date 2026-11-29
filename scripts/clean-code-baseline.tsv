@@ -108,7 +108,6 @@ args	packages/browser-client/runtime/src/translate_a1.rs	<GridGeometry<'_> as A1
 args	packages/browser-client/runtime/src/translate_a1.rs	<GridGeometry<'_> as A1Geometry>::column	6
 body	crates/cli/src/commands.rs	analysis_failure_output	62
 body	crates/cli/src/commands.rs	schema_change_output	65
-body	crates/cli/src/main.rs	execute	121
 body	crates/diff-engine/src/canonical_delta.rs	<CanonicalDirectFact>::ordering_key	71
 body	crates/diff-engine/src/canonical_delta.rs	compare_entity	72
 body	crates/diff-engine/src/canonical_delta.rs	compare_schema	109
@@ -283,7 +282,7 @@ body	packages/browser-client/runtime/src/wasm.rs	export_spreadsheet	78
 body	packages/browser-client/runtime/src/wasm.rs	spreadsheet_operation	77
 body	packages/browser-client/runtime/src/wasm.rs	tachiko_designer_spreadsheet_run	75
 branches	crates/cli/src/commands.rs	analysis_failure_output	14
-branches	crates/cli/src/main.rs	execute	34
+branches	crates/cli/src/main.rs	execute	13
 branches	crates/diff-engine/src/canonical_delta.rs	<CanonicalDirectFact>::ordering_key	27
 branches	crates/diff-engine/src/canonical_delta.rs	compare_entity	13
 branches	crates/diff-engine/src/canonical_delta.rs	compare_schema	31
@@ -652,7 +651,6 @@ pub	crates/workspace-engine/src/resident_session.rs		79
 pub	packages/browser-client/runtime/src/interop_adapter.rs		81
 pub	packages/browser-client/runtime/src/interop_document.rs		74
 pub	packages/browser-client/runtime/src/lib.rs		294
-reason	crates/cli/src/main.rs	execute allow(clippy::too_many_lines)	1
 reason	crates/diff-engine/src/canonical_delta.rs	compare_schema allow(clippy::too_many_lines)	1
 reason	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression allow(clippy::too_many_lines)	1
 reason	crates/formula-engine/src/evaluation.rs	exact_sum allow(clippy::float_cmp)	1
