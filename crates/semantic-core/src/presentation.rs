@@ -5,12 +5,14 @@
 
 mod column_conditional;
 mod fill;
+mod rule_prune;
 mod table;
 mod validation;
 
 pub use fill::CellFill;
 
 use column_conditional::validate_column_conditional;
+use rule_prune::node_references_survive_prune;
 pub use table::TablePresentation;
 use table::{prune_table, validate_table};
 
@@ -21,8 +23,8 @@ use std::{
 };
 
 use crate::{
-    ConditionalAggregate, Document, EntityId, Expression, FieldId, FormulaExpressionType,
-    MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, NumberFormat, NumberFormatError, Schema, SchemaId,
+    Document, EntityId, Expression, FieldId, FormulaExpressionType, MAX_EXPRESSION_DEPTH,
+    MAX_EXPRESSION_NODES, NumberFormat, NumberFormatError, Schema, SchemaId,
 };
 
 /// Maximum number of styles a document may hold.
@@ -591,58 +593,12 @@ fn rule_survives_prune(rule: &ConditionalRule, document: &Document) -> bool {
     }
     let mut stack = vec![&rule.condition];
     while let Some(node) = stack.pop() {
-        match node {
-            Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
-                if !schema.fields.contains_key(field) {
-                    return false;
-                }
-            }
-            Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
-                if !column_exists(document, column) {
-                    return false;
-                }
-            }
-            Expression::Lookup {
-                key_column,
-                result_column,
-                ..
-            } => {
-                if !column_exists(document, key_column) || !column_exists(document, result_column) {
-                    return false;
-                }
-            }
-            Expression::ColumnConditional {
-                aggregate,
-                criteria,
-            } => {
-                let aggregate_column = match aggregate.as_ref() {
-                    ConditionalAggregate::Sum(column) | ConditionalAggregate::Average(column) => {
-                        Some(column)
-                    }
-                    ConditionalAggregate::Count => None,
-                };
-                if aggregate_column.is_some_and(|column| !column_exists(document, column)) {
-                    return false;
-                }
-                if criteria
-                    .iter()
-                    .any(|criterion| !column_exists(document, &criterion.column))
-                {
-                    return false;
-                }
-            }
-            _ => {}
+        if !node_references_survive_prune(node, schema, document) {
+            return false;
         }
         stack.extend(node.children());
     }
     true
-}
-
-fn column_exists(document: &Document, column: &crate::ColumnRef) -> bool {
-    document
-        .schemas
-        .get(&column.schema)
-        .is_some_and(|schema| schema.fields.contains_key(&column.field))
 }
 
 /// Check a presentation store against the document it belongs to.
