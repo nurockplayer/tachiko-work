@@ -298,7 +298,6 @@ branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::condition	1
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::failed_required_references	44
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	45
 branches	crates/formula-engine/src/evaluation.rs	exact_sum	21
-branches	crates/formula-engine/src/evaluation.rs	round_decimal	15
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_cycle_witness	22
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error	21
 branches	crates/formula-engine/src/lib.rs	<DependencyGraph>::reaching_fields	17
@@ -589,7 +588,7 @@ depth	packages/browser-client/runtime/src/wasm.rs	process_project_candidate	4
 file	crates/cli/src/commands.rs		1506
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
-file	crates/formula-engine/src/evaluation.rs		1295
+file	crates/formula-engine/src/evaluation.rs		1283
 file	crates/formula-engine/src/lib.rs		3172
 file	crates/formula-engine/src/parser.rs		1255
 file	crates/merge-engine/src/conflict_v2.rs		854
