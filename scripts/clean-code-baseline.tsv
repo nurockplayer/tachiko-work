@@ -298,7 +298,6 @@ branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::condition	1
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::failed_required_references	44
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	45
 branches	crates/formula-engine/src/evaluation.rs	exact_sum	21
-branches	crates/formula-engine/src/evaluation.rs	round_decimal	15
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_cycle_witness	22
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error	21
 branches	crates/formula-engine/src/lib.rs	<DependencyGraph>::reaching_fields	17
@@ -315,13 +314,11 @@ branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_conditional
 branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_extended_function	32
 branches	crates/formula-engine/src/parser.rs	format_unbound_expression	32
 branches	crates/formula-engine/src/partitioned.rs	compare_entries	14
-branches	crates/merge-engine/src/conflict_v2.rs	add_field_order_conflicts	17
 branches	crates/merge-engine/src/conflict_v2.rs	merge_v2	15
 branches	crates/merge-engine/src/conflict_v2.rs	upgrade_fact	22
 branches	crates/semantic-core/src/model.rs	<Expression>::expression_type_with_auto	26
 branches	crates/semantic-core/src/model.rs	<Expression>::reference_uses	20
 branches	crates/semantic-core/src/presentation.rs	<PresentationError as fmt::Display>::fmt	22
-branches	crates/semantic-core/src/presentation.rs	rule_survives_prune	29
 branches	crates/semantic-core/src/presentation.rs	validate_rule_condition	16
 branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	23
 branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	15
@@ -334,7 +331,6 @@ branches	crates/storage/src/direct_ro/v2.rs	write_expression	33
 branches	crates/storage/src/lib.rs	enforce_v2_number_token_limit	27
 branches	crates/storage/src/lib.rs	normalize_v2_number_tokens	16
 branches	crates/storage/src/portable_package/v1.rs	parse_manifest	15
-branches	crates/storage/src/portable_package/v1.rs	validate_canonical_profile	26
 branches	crates/storage/src/presentation.rs	parse_presentation	16
 branches	crates/storage/src/presentation.rs	write_table_record	14
 branches	crates/storage/src/roproj/host.rs	collect_entity_records	13
@@ -381,7 +377,6 @@ branches	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSessi
 branches	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>::query_selection_statistics	14
 branches	crates/workspace-engine/src/resident_session.rs	collect_entity_projection_changes	33
 branches	crates/workspace-engine/src/resident_session.rs	collect_schema_projection_changes	43
-branches	crates/workspace-engine/src/row_order.rs	plan_insertion	15
 branches	packages/browser-client/runtime/src/auto_input.rs	value	13
 branches	packages/browser-client/runtime/src/blank_workbook.rs	<DesignerRuntime>::paste_cells_at	59
 branches	packages/browser-client/runtime/src/blank_workbook.rs	<DesignerRuntime>::write_cell_at	16
@@ -589,15 +584,15 @@ depth	packages/browser-client/runtime/src/wasm.rs	process_project_candidate	4
 file	crates/cli/src/commands.rs		1506
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
-file	crates/formula-engine/src/evaluation.rs		1295
+file	crates/formula-engine/src/evaluation.rs		1283
 file	crates/formula-engine/src/lib.rs		3172
 file	crates/formula-engine/src/parser.rs		1255
-file	crates/merge-engine/src/conflict_v2.rs		854
+file	crates/merge-engine/src/conflict_v2.rs		837
 file	crates/merge-engine/src/lib.rs		1072
 file	crates/semantic-core/src/model.rs		1515
 file	crates/semantic-core/src/validation.rs		1794
 file	crates/storage/src/direct_ro/v2.rs		1457
-file	crates/storage/src/portable_package/v1.rs		1092
+file	crates/storage/src/portable_package/v1.rs		1069
 file	crates/storage/src/roproj/v1.rs		1401
 file	crates/storage/src/roproj/v2.rs		1642
 file	crates/storage/src/roproj/v3.rs		2903

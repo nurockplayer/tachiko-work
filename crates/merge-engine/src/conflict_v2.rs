@@ -14,6 +14,7 @@ use crate::{
 
 mod collect;
 mod display_name;
+mod field_order_conflicts;
 mod field_order_selection;
 mod field_subject;
 mod selected_constraints;
@@ -653,25 +654,7 @@ fn add_field_order_conflicts(
             ));
         }
     }
-    // Both sides adding the same schema with different orders: the subject
-    // conflict alone does not show the orders, so report the facet too.
-    for (schema_id, l) in &left.schemas {
-        if base.schemas.contains_key(schema_id) {
-            continue;
-        }
-        if let Some(r) = right.schemas.get(schema_id) {
-            if l.field_order != r.field_order {
-                conflicts.push(MergeConflictV2::new(
-                    &base.id,
-                    ConflictTarget::Schema(schema_id.clone()),
-                    ConflictFacetV2::FieldOrder,
-                    None,
-                    Some(MergeValueV2::FieldOrder(l.field_order.clone())),
-                    Some(MergeValueV2::FieldOrder(r.field_order.clone())),
-                ));
-            }
-        }
-    }
+    field_order_conflicts::add_new_schema_field_order_conflicts(base, left, right, conflicts);
 }
 
 /// A side edited the order when it changed whether the order is explicit, or
