@@ -326,7 +326,6 @@ branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	24
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::validate	33
 branches	crates/storage/src/direct_ro/v2.rs	validate_semantic_expression	21
 branches	crates/storage/src/direct_ro/v2.rs	write_expression	33
-branches	crates/storage/src/lib.rs	enforce_v2_number_token_limit	27
 branches	crates/storage/src/lib.rs	normalize_v2_number_tokens	16
 branches	crates/storage/src/portable_package/v1.rs	parse_manifest	15
 branches	crates/storage/src/presentation.rs	parse_presentation	16
@@ -514,7 +513,6 @@ depth	crates/formula-engine/src/lib.rs	pregraph_failures	5
 depth	crates/semantic-core/src/model.rs	<Expression>::reference_uses	4
 depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	4
 depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	4
-depth	crates/storage/src/lib.rs	enforce_v2_number_token_limit	5
 depth	crates/storage/src/roproj/host.rs	collect_entity_records	4
 depth	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	6
 depth	crates/storage/src/roproj/host.rs	resolve_component_path	4
