@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    CellStyleChange, ColumnRef, DesignerRequest, DesignerResponse, DesignerRuntime,
-    DuplicateCollectionProjection, Expression, FieldId, SchemaId, SelectionStatisticsRange,
-    TableView, TableWindowProjection, blank_workbook, collection_copy_formula::CopyReferences,
-    open_project_working_size,
+    CellStyleChange, ColumnAlignment, ColumnRef, DesignerRequest, DesignerResponse,
+    DesignerRuntime, DuplicateCollectionProjection, Expression, FieldId, SchemaId,
+    SelectionStatisticsRange, TableView, TableWindowProjection, blank_workbook,
+    collection_copy_formula::CopyReferences, open_project_working_size,
 };
 
 fn source() -> DesignerRuntime {
@@ -79,13 +79,30 @@ fn range_to_table_preserves_cell_presentation_through_history_and_reopen() {
         })
         .unwrap();
     let source = &runtime.collection_specs["sheet"];
+    let field = source.columns[0].id.to_string();
     runtime
         .handle(DesignerRequest::SetCellStyle {
             expected_revision: "resident/1".into(),
             collection: "sheet".into(),
             entities: vec![source.entities[1].to_string()],
-            fields: vec![source.columns[0].id.to_string()],
+            fields: vec![field.clone()],
             changes: vec![CellStyleChange::Bold { value: true }],
+        })
+        .unwrap();
+    runtime
+        .handle(DesignerRequest::SetColumnAlignment {
+            expected_revision: runtime.current_revision().into(),
+            collection: "sheet".into(),
+            field: field.clone(),
+            alignment: Some(ColumnAlignment::Center),
+        })
+        .unwrap();
+    runtime
+        .handle(DesignerRequest::SetColumnWrap {
+            expected_revision: runtime.current_revision().into(),
+            collection: "sheet".into(),
+            field,
+            wrap: Some(true),
         })
         .unwrap();
     let presentation = runtime.presentation.clone();
@@ -98,8 +115,14 @@ fn range_to_table_preserves_cell_presentation_through_history_and_reopen() {
     assert_eq!(cell.stored, source.rows[1].fields[0].stored);
     assert!(copied.rows[0].styles[0].bold);
     assert_eq!(copied.rows[1].fields[0].display.as_deref(), Some("5"));
+    assert!(source.columns[0].style.is_some());
+    assert_eq!(copied.columns[0].style, source.columns[0].style);
+    assert_eq!(copied.rows[0].styles, source.rows[1].styles);
+    assert_eq!(copied.rows[1].styles, source.rows[2].styles);
 
-    let saved = runtime.export_project_v3("resident/3").unwrap();
+    let saved = runtime
+        .export_project_v3(runtime.current_revision())
+        .unwrap();
     let mut reopened = None;
     open_project_working_size(
         &mut reopened,
@@ -107,11 +130,13 @@ fn range_to_table_preserves_cell_presentation_through_history_and_reopen() {
         "00000000-0000-4000-8000-000000000990",
     )
     .unwrap();
-    assert_eq!(table(&mut reopened.unwrap(), key).rows, copied.rows);
+    let reopened = table(&mut reopened.unwrap(), key);
+    assert_eq!(reopened.rows, copied.rows);
+    assert_eq!(reopened.columns, copied.columns);
 
     runtime
         .handle(DesignerRequest::Undo {
-            expected_revision: "resident/3".into(),
+            expected_revision: runtime.current_revision().into(),
         })
         .unwrap();
     assert!(!runtime.collection_specs.contains_key(key));
@@ -119,10 +144,12 @@ fn range_to_table_preserves_cell_presentation_through_history_and_reopen() {
     assert_eq!(table(&mut runtime, "sheet").rows, source.rows);
     runtime
         .handle(DesignerRequest::Redo {
-            expected_revision: "resident/4".into(),
+            expected_revision: runtime.current_revision().into(),
         })
         .unwrap();
-    assert_eq!(table(&mut runtime, key).rows, copied.rows);
+    let redone = table(&mut runtime, key);
+    assert_eq!(redone.rows, copied.rows);
+    assert_eq!(redone.columns, copied.columns);
 }
 
 fn assert_formula_targets(runtime: &DesignerRuntime, copied: &str, row: usize) {

@@ -2557,7 +2557,7 @@ type ColumnPresentationFacts = ((SchemaId, FieldId), ColumnPresentation);
 enum HistoryAction {
     InputCommands {
         commands: Vec<SemanticCommand>,
-        styles: Vec<auto_input::CellDisplay>,
+        styles: auto_input::InputStyles,
     },
     Commands(Vec<SemanticCommand>),
     OrderedCommands {
@@ -2597,10 +2597,7 @@ impl HistoryAction {
                     .iter()
                     .map(SemanticCommand::approx_bytes)
                     .sum::<usize>()
-                    + styles
-                        .iter()
-                        .map(auto_input::CellDisplay::approx_bytes)
-                        .sum::<usize>()
+                    + styles.approx_bytes()
             }
             Self::Commands(commands) => commands.iter().map(SemanticCommand::approx_bytes).sum(),
             Self::OrderedCommands { commands, order } => {

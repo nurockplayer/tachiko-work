@@ -8,7 +8,7 @@ use super::{
     Entity, EntityId, Expression, FieldDefinition, FieldId, FieldRef, FieldTarget, FieldType,
     HistoryAction, HistoryEntry, PublicationProjection, RowIds, ScalarEditInput, SchemaId,
     SemanticCommand, Value,
-    auto_input::{CellDisplay, cell_style},
+    auto_input::{CellDisplay, InputStyles, cell_style},
     blank_workbook::{added_columns, check_dimensions, column_commands},
     cell_edit_commands, cell_edit_value, explicit_column_display_name, field_target,
     native_table_row, table_error, tracker_error,
@@ -247,7 +247,7 @@ impl<'a> Allocation<'a> {
 #[derive(Default)]
 struct Edit {
     commands: Vec<SemanticCommand>,
-    styles: Vec<CellDisplay>,
+    styles: InputStyles,
 }
 
 impl From<Edit> for HistoryAction {
@@ -291,11 +291,11 @@ impl MovePlan {
         let old = cell_style(&runtime.presentation, field);
         let new = source.and_then(|source| cell_style(&runtime.presentation, source));
         if old != new {
-            self.forward.styles.push(CellDisplay {
+            self.forward.styles.cells.push(CellDisplay {
                 field: field.clone(),
                 style: new,
             });
-            self.inverse.styles.push(CellDisplay {
+            self.inverse.styles.cells.push(CellDisplay {
                 field: field.clone(),
                 style: old,
             });
@@ -307,7 +307,7 @@ impl MovePlan {
         runtime: &mut DesignerRuntime,
         expected: &str,
     ) -> Result<PublicationProjection, DesignerError> {
-        if self.forward.styles.is_empty() {
+        if self.forward.styles.cells.is_empty() {
             return runtime.record_edit(expected, self.forward.commands, self.inverse.commands);
         }
         let publication = runtime.publish_input_commands(

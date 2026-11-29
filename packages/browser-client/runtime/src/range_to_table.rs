@@ -1,12 +1,14 @@
 //! Turn a stored rectangle into one independently addressable table.
 use std::collections::{BTreeMap, BTreeSet};
 
+use tachiko_workspace_engine::StyleId;
+
 use crate::{
     CollectionSpec, ColumnSpec, DesignerError, DesignerRequest, DesignerResponse, DesignerRuntime,
     Document, DuplicateCollectionProjection, Entity, EntityId, FieldId, FieldRef, HistoryAction,
     HistoryEntry, IdGenerator, NewTableIds, PresentationStore, Schema, SchemaId,
     SelectionStatisticsRange, SemanticCommand, SemanticIdKind, admit_duplicate_name, allocate_key,
-    auto_input::{CellDisplay, with_displays},
+    auto_input::{CellDisplay, InputStyles, with_displays},
     blank_workbook, capacity,
     collection_copy_formula::CopyReferences,
     header_promotion, table_error,
@@ -96,14 +98,13 @@ impl DesignerRuntime {
             .values()
             .map(|schema| schema.key.to_string())
             .collect();
-        let key = allocate_key(name, "table", &occupied)?;
         let mut ids = NewTableIds::with_serial(
             &format!("{}/range", self.row_namespace),
             self.duplicate_serial,
         );
         let mut schema = Schema {
             id: new_schema_id(document, &mut ids),
-            key: key.clone().into(),
+            key: allocate_key(name, "table", &occupied)?.into(),
             display_name: Some(name.to_owned()),
             headerless: false,
             fields: BTreeMap::new(),
@@ -121,16 +122,16 @@ impl DesignerRuntime {
         } else {
             BTreeMap::new()
         };
-        let identities = row_identities(document, data.len(), &mut ids);
         let entities = copy_rows(
             document,
             data,
             &schema.id,
-            identities,
+            row_identities(document, data.len(), &mut ids),
             (&field_ids, &schema_ids),
         )?;
-        let styles = copy_cell_displays(&self.presentation, data, &entities, &field_ids);
-        self.publish_range_table(expected, (schema, entities), ids.serial, styles)
+        let cells = copy_cell_displays(&self.presentation, data, &entities, &field_ids);
+        let columns = copy_column_styles(&self.presentation, &source_schema.id, &field_ids);
+        self.publish_range_table(expected, (schema, entities), ids.serial, (cells, columns))
     }
 
     fn publish_range_table(
@@ -138,18 +139,20 @@ impl DesignerRuntime {
         expected: &str,
         (schema, entities): (Schema, Vec<Entity>),
         serial: usize,
-        styles: Vec<CellDisplay>,
+        (cells, columns): (Vec<CellDisplay>, BTreeMap<FieldId, StyleId>),
     ) -> Result<DuplicateCollectionProjection, DesignerError> {
         let key = schema.key.to_string();
         let inverse = vec![SemanticCommand::RemoveCollection {
             schema: schema.id.clone(),
             entities: entities.iter().map(|entity| entity.id.clone()).collect(),
         }];
+        let styles = InputStyles {
+            cells,
+            columns: (!columns.is_empty()).then(|| (schema.id.clone(), columns)),
+        };
         let forward = vec![SemanticCommand::AppendCollection { schema, entities }];
         let imported_before = self.imported.clone();
-        let presentation = (!styles.is_empty())
-            .then(|| with_displays(&self.presentation, &styles))
-            .transpose()?;
+        let presentation = with_displays(&self.presentation, &styles)?;
         let publication = self.publish_commands_with_imported(
             expected,
             &forward,
@@ -159,12 +162,17 @@ impl DesignerRuntime {
         )?;
         self.duplicate_serial = serial;
         let cleared_styles = styles
+            .cells
             .iter()
             .map(|display| CellDisplay {
                 field: display.field.clone(),
                 style: None,
             })
             .collect();
+        let cleared_columns = styles
+            .columns
+            .as_ref()
+            .map(|(schema, _)| (schema.clone(), BTreeMap::new()));
         self.record_history_entry(
             HistoryEntry::new(
                 HistoryAction::InputCommands {
@@ -173,7 +181,10 @@ impl DesignerRuntime {
                 },
                 HistoryAction::InputCommands {
                     commands: inverse,
-                    styles: cleared_styles,
+                    styles: InputStyles {
+                        cells: cleared_styles,
+                        columns: cleared_columns,
+                    },
                 },
             )
             .with_imported(imported_before, self.imported.as_ref()),
@@ -183,6 +194,20 @@ impl DesignerRuntime {
             collection: self.collection_specs[&key].summary.clone(),
         })
     }
+}
+
+fn copy_column_styles(
+    presentation: &PresentationStore,
+    schema: &SchemaId,
+    fields: &BTreeMap<FieldId, FieldId>,
+) -> BTreeMap<FieldId, StyleId> {
+    presentation
+        .tables
+        .get(schema)
+        .into_iter()
+        .flat_map(|table| &table.column_styles)
+        .filter_map(|(field, style)| Some((fields.get(field)?.clone(), style.clone())))
+        .collect()
 }
 
 fn copy_cell_displays(
