@@ -1407,46 +1407,7 @@ mod conditional_tests;
 /// Counts the rows a conditional walk reads and which walk ran, so a test can
 /// bound one calculation's work and prove the path it took.
 #[cfg(test)]
-mod conditional_walks {
-    use std::cell::Cell;
-
-    thread_local! {
-        static ROWS: Cell<usize> = const { Cell::new(0) };
-        static CANDIDATE_WALKS: Cell<usize> = const { Cell::new(0) };
-        static FULL_WALKS: Cell<usize> = const { Cell::new(0) };
-        static BYPASS: Cell<bool> = const { Cell::new(false) };
-    }
-
-    pub(crate) fn record_row() {
-        ROWS.with(|rows| rows.set(rows.get() + 1));
-    }
-
-    pub(crate) fn record_walk(candidates: bool) {
-        let walks = if candidates {
-            &CANDIDATE_WALKS
-        } else {
-            &FULL_WALKS
-        };
-        walks.with(|walks| walks.set(walks.get() + 1));
-    }
-
-    /// The rows read since the last call, with the candidate and full walks.
-    pub(crate) fn take() -> (usize, usize, usize) {
-        (
-            ROWS.with(|rows| rows.replace(0)),
-            CANDIDATE_WALKS.with(|walks| walks.replace(0)),
-            FULL_WALKS.with(|walks| walks.replace(0)),
-        )
-    }
-
-    pub(crate) fn bypass_caches() -> bool {
-        BYPASS.with(Cell::get)
-    }
-
-    pub(crate) fn set_bypass(bypass: bool) {
-        BYPASS.with(|flag| flag.set(bypass));
-    }
-}
+mod conditional_walks;
 
 #[cfg(test)]
 thread_local! {

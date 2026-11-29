@@ -1,6 +1,8 @@
+mod conditional_operand;
 mod lookup;
 mod numeric_target;
 mod schema_fields;
+use conditional_operand::validate_conditional_operand;
 use lookup::validate_lookup;
 use numeric_target::numeric_target_mismatch;
 use schema_fields::validate_schema_fields;
@@ -8,10 +10,9 @@ use schema_fields::validate_schema_fields;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    ColumnRef, ComparisonOperator, ConditionalAggregate, Diagnostic, DiagnosticCode,
-    DiagnosticFact, DiagnosticProvider, DiagnosticSeverity, Document, Expression, FieldConstraint,
-    FieldRef, FieldType, FormulaExpressionType, MAX_CONDITIONAL_CRITERIA, Number, Schema,
-    SemanticSubject, Value,
+    ColumnRef, ConditionalAggregate, Diagnostic, DiagnosticCode, DiagnosticFact,
+    DiagnosticProvider, DiagnosticSeverity, Document, Expression, FieldConstraint, FieldRef,
+    FieldType, MAX_CONDITIONAL_CRITERIA, Number, Schema, SemanticSubject, Value,
 };
 
 const CORE_PROVIDER: DiagnosticProvider = DiagnosticProvider::new("tachiko.semantic-core");
@@ -927,35 +928,7 @@ fn validate_column_conditional(
     for criterion in criteria {
         validate_formula_scalar_column(document, owner, &criterion.column, path, diagnostics);
         schemas.insert(&criterion.column.schema);
-        let valid = match (&criterion.operator, criterion.value.as_deref()) {
-            (ComparisonOperator::Equal | ComparisonOperator::NotEqual, None)
-            | (_, Some(Expression::Number(_))) => true,
-            (ComparisonOperator::Equal, Some(expression)) => {
-                matches!(
-                    expression,
-                    Expression::Reference(_)
-                        | Expression::SameRowReference(_)
-                        | Expression::AnchoredReference(_)
-                        | Expression::AnchoredSameRowReference(_)
-                ) || expression.expression_type() == Some(FormulaExpressionType::Number)
-            }
-            (_, Some(_) | None) => false,
-        };
-        if !valid {
-            let message = if criterion.value.is_none() {
-                "a blank criterion admits only '=' or '<>'"
-            } else if criterion.operator == ComparisonOperator::Equal {
-                "a conditional criterion value must be a number or a cell reference"
-            } else {
-                "a relational criterion requires a number literal"
-            };
-            diagnostics.push(core_diagnostic(
-                path,
-                DiagnosticCode::FORMULA_REFERENCE_TYPE_MISMATCH,
-                message,
-                vec![SemanticSubject::EntityField(owner.clone())],
-            ));
-        }
+        validate_conditional_operand(criterion, owner, path, diagnostics);
     }
     if schemas.len() > 1 {
         diagnostics.push(
