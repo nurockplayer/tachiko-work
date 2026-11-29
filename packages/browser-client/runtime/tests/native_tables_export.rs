@@ -2426,7 +2426,6 @@ fn native_xlsx_roundtrips_deleted_reference_with_cached_ref_error() {
             ))))],
         ],
     );
-    document.schemas.get_mut("errors").unwrap().headerless = true;
     let mut host = host_for(document);
     let deleted = host.request(
         json!({
@@ -2444,7 +2443,7 @@ fn native_xlsx_roundtrips_deleted_reference_with_cached_ref_error() {
     let mut imported = DesignerHost::new();
     let imported_reply = imported.spreadsheet(
         &serde_json::to_vec(&json!({
-            "type":"import", "format":"xlsx", "csv_options":{"delimiter":",", "header":false},
+            "type":"import", "format":"xlsx", "csv_options":{"delimiter":",", "header":true},
             "selection":{"column_types":[["number"]], "extra_columns":[[]]},
             "occurrence_id":NEXT, "install":true,
         }))
@@ -2461,7 +2460,7 @@ fn native_xlsx_roundtrips_deleted_reference_with_cached_ref_error() {
     for bytes in [&bytes, &reexported.unwrap()] {
         let sheet = xml(bytes, "xl/worksheets/sheet1.xml");
         assert!(
-            sheet.contains(r#"<c r="A1" s="0" t="e"><f>#REF!</f><v>#REF!</v></c>"#),
+            sheet.contains(r#"<c r="A2" s="0" t="e"><f>#REF!</f><v>#REF!</v></c>"#),
             "{sheet}"
         );
     }
