@@ -99,6 +99,11 @@ fn column_type<'a>(document: &'a Document, column: &ColumnRef) -> Option<&'a Fie
     )
 }
 
+/// Collect every column identity named by a bound expression.
+pub(super) fn extract_column_totals(expression: &Expression) -> BTreeSet<ColumnRef> {
+    expression.column_totals().into_iter().cloned().collect()
+}
+
 /// Lookups in Auto cells can read an Auto result column. Other numeric
 /// column operators still require a declared Number column.
 pub(super) fn extract_value_columns(

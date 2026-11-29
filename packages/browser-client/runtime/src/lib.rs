@@ -11275,19 +11275,17 @@ fn collection_specs(document: &Document) -> BTreeMap<String, CollectionSpec> {
         .schemas
         .values()
         .map(|schema| {
-            let canonical_entities = document
+            let mut ordered = document
                 .entities
                 .values()
                 .filter(|entity| entity.schema == schema.id)
+                .collect::<Vec<_>>();
+            let canonical_entities = ordered.iter().map(|entity| entity.id.clone()).collect();
+            ordered.sort_by(|left, right| tachiko_workspace_engine::compare_row_order(left, right));
+            let entities = ordered
+                .into_iter()
                 .map(|entity| entity.id.clone())
                 .collect::<Vec<_>>();
-            let mut entities = canonical_entities.clone();
-            entities.sort_by(|left, right| {
-                tachiko_workspace_engine::compare_row_order(
-                    &document.entities[left],
-                    &document.entities[right],
-                )
-            });
             let stored_indices = entities
                 .iter()
                 .enumerate()

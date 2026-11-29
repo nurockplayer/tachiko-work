@@ -205,6 +205,10 @@ impl ResidentWorkspaceSession {
         &self.document
     }
 
+    pub(crate) fn formula_preflight_passed(&self) -> bool {
+        self.preflight.get() == Some(&true)
+    }
+
     /// Project stored formula sources using this revision's retained state.
     ///
     /// # Errors
@@ -363,7 +367,9 @@ impl ResidentWorkspaceSession {
         &self,
         requested: &[FieldRef],
     ) -> Result<ResidentQueryResult<Vec<ResidentFieldProjection>>, WorkspaceError> {
-        let requested = requested.iter().cloned().collect::<BTreeSet<_>>();
+        let mut requested = requested.iter().collect::<Vec<_>>();
+        requested.sort_unstable();
+        requested.dedup();
         let fields = requested
             .into_iter()
             .map(|field| {
@@ -389,21 +395,21 @@ impl ResidentWorkspaceSession {
                 })?;
                 let presentation_address =
                     FieldAddress::new(entity.key.clone(), definition.key.clone());
-                let diagnostics = self.retained.diagnostics_for_field(&field);
+                let diagnostics = self.retained.diagnostics_for_field(field);
                 let (stored_value, formula_definition, calculated_value) = match value {
                     Value::Formula(expression) => (
                         None,
                         Some(expression.clone()),
                         Some(retained_calculation_for(
                             &self.retained.calculation_state,
-                            &field,
+                            field,
                         )),
                     ),
                     scalar => (Some(scalar.clone()), None, None),
                 };
 
                 Ok(ResidentFieldProjection {
-                    field,
+                    field: field.clone(),
                     stored_value,
                     formula_definition,
                     calculated_value,
@@ -1257,8 +1263,7 @@ where
         if installation.candidate.id != self.session.document.id {
             return Err(SemanticPublicationError::Conflict);
         }
-        instrumentation::record_publication_document_comparison();
-        if installation.candidate == self.session.document {
+        if installation.is_unchanged_from(&self.session.document) {
             return Err(SemanticPublicationError::NoChange);
         }
         let next_generation = self
@@ -1321,8 +1326,7 @@ where
         if candidate.id != self.session.document.id {
             return Err(SemanticPublicationError::Conflict);
         }
-        instrumentation::record_publication_document_comparison();
-        if candidate == &self.session.document {
+        if same_publication_document(candidate, &self.session.document) {
             return Err(SemanticPublicationError::NoChange);
         }
         let next_generation = self
@@ -1385,6 +1389,19 @@ where
             authorization,
         ))
     }
+}
+
+impl PreparedInstallation {
+    fn is_unchanged_from(&self, current: &Document) -> bool {
+        // Nonempty roots prove a semantic difference against the exact base.
+        self.changes.calculation_roots.is_empty()
+            && same_publication_document(&self.candidate, current)
+    }
+}
+
+fn same_publication_document(candidate: &Document, current: &Document) -> bool {
+    instrumentation::record_publication_document_comparison();
+    candidate == current
 }
 
 fn revision_for(generation: u64) -> SemanticRevision {

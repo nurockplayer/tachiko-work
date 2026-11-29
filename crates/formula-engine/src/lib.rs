@@ -22,7 +22,9 @@ pub mod test_instrumentation {
 }
 
 pub use cell_failure::{CellFailure, CellFailureCode};
-use lookup_binding::{bind_lookup, extract_value_columns, lookup_key_matches};
+use lookup_binding::{
+    bind_lookup, extract_column_totals, extract_value_columns, lookup_key_matches,
+};
 pub use partitioned::PartitionedMap;
 use partitioned::PartitionedSet;
 
@@ -756,8 +758,6 @@ pub fn project_expression_with_index(
     expression: &Expression,
 ) -> Result<String, CanonicalAuthoringProjectionError> {
     validate_expression_structure(expression)?;
-    // Column totals are projected through their own identity, so only the
-    // direct references need a human-address round-trip proof here.
     let references = direct_references(owner, expression);
     project_through_index(document, index, owner, expression, references)
 }
@@ -791,8 +791,13 @@ fn project_through_index(
 
     let mut columns = BTreeMap::new();
     let mut unresolved_columns = BTreeSet::new();
-    let numeric_columns = extract_value_columns(document, owner, expression);
-    for column in extract_column_totals(expression) {
+    let column_totals = extract_column_totals(expression);
+    let numeric_columns = if column_totals.is_empty() {
+        BTreeSet::new()
+    } else {
+        extract_value_columns(document, owner, expression)
+    };
+    for column in column_totals {
         match column_address(document, &column, numeric_columns.contains(&column)) {
             Some(address) => {
                 columns.insert(column, address);
@@ -1093,11 +1098,6 @@ fn column_address(
         return None;
     }
     Some(ColumnAddress::new(schema.key.clone(), field.key.clone()))
-}
-
-/// Collect every column identity named by a bound expression.
-fn extract_column_totals(expression: &Expression) -> BTreeSet<ColumnRef> {
-    expression.column_totals().into_iter().cloned().collect()
 }
 
 /// Validate node and depth limits for a directly supplied bound expression.
