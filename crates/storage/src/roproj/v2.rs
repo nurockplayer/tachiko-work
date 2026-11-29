@@ -18,6 +18,7 @@ use crate::{
     strict_json::{FrontendError, VersionToken, inspect_roproj},
 };
 
+mod entity_input;
 mod expression_limits;
 mod products_writer;
 
@@ -484,23 +485,7 @@ fn canonicalize_unordered(
                 && std::path::Path::new(&path).extension()
                     == Some(std::ffi::OsStr::new("jsonl")) =>
             {
-                if bytes.is_empty() {
-                    continue;
-                }
-                let source = utf8(&path, &bytes)?;
-                let lines = source.strip_suffix('\n').ok_or_else(|| {
-                    FormatError::InvalidRoProjectRepresentation {
-                        message: format!("nonempty entity input '{path}' must end with one LF"),
-                    }
-                })?;
-                for (index, record) in lines.split('\n').enumerate() {
-                    if record.is_empty() {
-                        return invalid_representation(format!(
-                            "entity input '{path}' contains a blank JSONL record"
-                        ));
-                    }
-                    records.push((format!("{path}:{}", index + 1), record.as_bytes().to_vec()));
-                }
+                entity_input::collect_records(&path, &bytes, &mut records)?;
             }
             _ => return invalid_representation(format!("unrecognised v2 physical path '{path}'")),
         }
