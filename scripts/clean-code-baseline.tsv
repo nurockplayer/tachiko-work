@@ -308,7 +308,6 @@ branches	crates/formula-engine/src/lib.rs	depth_first_finish_order	15
 branches	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	49
 branches	crates/formula-engine/src/lib.rs	pregraph_failures	50
 branches	crates/formula-engine/src/lib.rs	render_bound	30
-branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_conditional_arguments	17
 branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_extended_function	32
 branches	crates/formula-engine/src/parser.rs	format_unbound_expression	32
 branches	crates/formula-engine/src/partitioned.rs	compare_entries	14
@@ -580,7 +579,7 @@ file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
 file	crates/formula-engine/src/evaluation.rs		1283
 file	crates/formula-engine/src/lib.rs		3172
-file	crates/formula-engine/src/parser.rs		1255
+file	crates/formula-engine/src/parser.rs		1231
 file	crates/merge-engine/src/conflict_v2.rs		837
 file	crates/merge-engine/src/lib.rs		1068
 file	crates/semantic-core/src/model.rs		1515
