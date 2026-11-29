@@ -4,6 +4,8 @@ mod cell_failure;
 #[cfg(test)]
 mod column_graph_differential;
 mod evaluation;
+mod full_calculation;
+use full_calculation::full_calculation_parts;
 mod lookup_binding;
 mod parser;
 mod partitioned;
@@ -2102,47 +2104,24 @@ type FormulaNodes<'document> = BTreeMap<FieldRef, &'document Expression>;
 type FailureMap = BTreeMap<FieldRef, CalculationFailure>;
 type CellFailures = BTreeMap<FieldRef, CellFailure>;
 
-fn full_calculation_parts(document: &Document) -> FullCalculationParts {
-    #[cfg(feature = "test-instrumentation")]
-    test_instrumentation::FULL_CALCULATION_RUNS.with(|runs| runs.set(runs.get() + 1));
-    let (nodes, formulas, graph) = collect_calculation_nodes(document);
-    let mut failures = pregraph_failures(document, &nodes, &formulas);
-    assign_cycle_failures(&formulas, &graph, &mut failures);
-    let mut values = initial_values(&nodes, &failures);
-    let mut cell_failures = BTreeMap::new();
-    evaluate_remaining_formulas(
-        document,
-        &formulas,
-        &graph,
-        &mut failures,
-        &mut cell_failures,
-        &mut values,
-    );
-    FullCalculationParts {
-        nodes: nodes.into_keys().collect(),
-        values: PartitionedMap::from_sorted_iter(values),
-        failures,
-        cell_failures,
-        graph,
-    }
-}
-
 fn collect_calculation_nodes(
     document: &Document,
 ) -> (ValueNodes<'_>, FormulaNodes<'_>, DependencyGraph) {
-    let mut nodes = BTreeMap::new();
-    let mut formulas = BTreeMap::new();
+    let mut nodes = Vec::new();
+    let mut formulas: Vec<(FieldRef, &Expression)> = Vec::new();
     for (entity_id, entity) in &document.entities {
         for (field_id, value) in &entity.fields {
             if matches!(value, Value::Number(_) | Value::Date(_) | Value::Formula(_)) {
                 let field = FieldRef::new(entity_id.clone(), field_id.clone());
-                nodes.insert(field.clone(), value);
                 if let Value::Formula(expression) = value {
-                    formulas.insert(field, expression);
+                    formulas.push((field.clone(), expression));
                 }
+                nodes.push((field, value));
             }
         }
     }
+    let nodes = nodes.into_iter().collect();
+    let formulas = formulas.into_iter().collect();
     let graph = DependencyGraph::new(document, &formulas);
     (nodes, formulas, graph)
 }
@@ -2201,8 +2180,8 @@ struct DependencyGraph {
 
 #[derive(Default)]
 struct GraphBuilder {
-    reference_uses: BTreeMap<FieldRef, BTreeSet<FieldRef>>,
-    column_uses: BTreeMap<FieldRef, BTreeSet<ColumnRef>>,
+    reference_uses: Vec<(FieldRef, BTreeSet<FieldRef>)>,
+    column_uses: Vec<(FieldRef, BTreeSet<ColumnRef>)>,
     cell_readers: BTreeMap<FieldRef, BTreeSet<FieldRef>>,
     column_readers: BTreeMap<ColumnRef, BTreeSet<FieldRef>>,
     column_slots: BTreeMap<ColumnRef, BTreeSet<FieldRef>>,
@@ -2242,8 +2221,8 @@ impl GraphBuilder {
                 self.column_slots.insert(column.clone(), slots);
             }
         }
-        self.reference_uses.insert(formula.clone(), references);
-        self.column_uses.insert(formula.clone(), columns);
+        self.reference_uses.push((formula.clone(), references));
+        self.column_uses.push((formula.clone(), columns));
     }
 
     fn finish(self) -> DependencyGraph {
@@ -2906,18 +2885,10 @@ fn evaluate_remaining_formulas<V: ValueStore>(
             values,
             columns: &mut columns,
         };
-        let result = evaluate_formula(&mut evaluation, expression, failures, cell_failures);
-        match result {
-            Ok(value) => values.put(formula.clone(), value),
-            Err(failure) if field_type(document, &formula) == Some(&FieldType::Auto) => {
-                cell_failures.insert(
-                    formula.clone(),
-                    CellFailure::from_error(&formula, &failure, cell_failures),
-                );
-            }
-            Err(failure) => {
-                failures.insert(formula.clone(), failure);
-            }
+        if let Some(value) =
+            evaluate_ready_formula(&mut evaluation, expression, failures, cell_failures)
+        {
+            values.put(formula.clone(), value);
         }
 
         // Release this cell's direct readers, then the column it is a slot of.
@@ -2953,6 +2924,28 @@ fn evaluate_remaining_formulas<V: ValueStore>(
         remaining_dependency_counts.is_empty(),
         "SCC condensation must be acyclic"
     );
+}
+
+fn evaluate_ready_formula<V: ValueStore>(
+    evaluation: &mut evaluation::Evaluation<'_, V>,
+    expression: &Expression,
+    failures: &mut FailureMap,
+    cell_failures: &mut CellFailures,
+) -> Option<CalculatedValue> {
+    let formula = evaluation.owner;
+    match evaluate_formula(evaluation, expression, failures, cell_failures) {
+        Ok(value) => return Some(value),
+        Err(failure) if field_type(evaluation.document, formula) == Some(&FieldType::Auto) => {
+            cell_failures.insert(
+                formula.clone(),
+                CellFailure::from_error(formula, &failure, cell_failures),
+            );
+        }
+        Err(failure) => {
+            failures.insert(formula.clone(), failure);
+        }
+    }
+    None
 }
 
 fn evaluate_formula<V: ValueStore>(
