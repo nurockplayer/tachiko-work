@@ -2887,7 +2887,11 @@ fn evaluate_remaining_formulas<V: ValueStore>(
             values,
             columns: &mut columns,
         };
-        evaluate_ready_formula(&mut evaluation, expression, failures, cell_failures);
+        if let Some(value) =
+            evaluate_ready_formula(&mut evaluation, expression, failures, cell_failures)
+        {
+            values.put(formula.clone(), value);
+        }
 
         // Release this cell's direct readers, then the column it is a slot of.
         // A column releases its readers only once every slot has resolved.
@@ -2929,10 +2933,10 @@ fn evaluate_ready_formula<V: ValueStore>(
     expression: &Expression,
     failures: &mut FailureMap,
     cell_failures: &mut CellFailures,
-) {
+) -> Option<CalculatedValue> {
     let formula = evaluation.owner;
     match evaluate_formula(evaluation, expression, failures, cell_failures) {
-        Ok(value) => evaluation.values.put(formula.clone(), value),
+        Ok(value) => return Some(value),
         Err(failure) if field_type(evaluation.document, formula) == Some(&FieldType::Auto) => {
             cell_failures.insert(
                 formula.clone(),
@@ -2943,6 +2947,7 @@ fn evaluate_ready_formula<V: ValueStore>(
             failures.insert(formula.clone(), failure);
         }
     }
+    None
 }
 
 fn evaluate_formula<V: ValueStore>(

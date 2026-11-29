@@ -65,7 +65,11 @@ fn evaluate_independent<V: ValueStore>(
                 values,
                 columns: &mut columns,
             };
-            evaluate_ready_formula(&mut evaluation, expression, failures, cell_failures);
+            if let Some(value) =
+                evaluate_ready_formula(&mut evaluation, expression, failures, cell_failures)
+            {
+                values.put(formula.clone(), value);
+            }
         }
     }
 }

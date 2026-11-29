@@ -118,6 +118,7 @@ body	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error
 body	crates/formula-engine/src/lib.rs	<RetainedCalculationState>::update	72
 body	crates/formula-engine/src/lib.rs	bind_node	173
 body	crates/formula-engine/src/lib.rs	cyclic_components	88
+body	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	62
 body	crates/formula-engine/src/lib.rs	pregraph_failures	99
 body	crates/formula-engine/src/lib.rs	render_bound	151
 body	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_extended_function	88
@@ -304,7 +305,7 @@ branches	crates/formula-engine/src/lib.rs	bind_node	37
 branches	crates/formula-engine/src/lib.rs	column_failures	14
 branches	crates/formula-engine/src/lib.rs	cyclic_components	34
 branches	crates/formula-engine/src/lib.rs	depth_first_finish_order	15
-branches	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	44
+branches	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	46
 branches	crates/formula-engine/src/lib.rs	pregraph_failures	50
 branches	crates/formula-engine/src/lib.rs	render_bound	30
 branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_conditional_arguments	17
@@ -578,7 +579,7 @@ file	crates/cli/src/commands.rs		1506
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
 file	crates/formula-engine/src/evaluation.rs		1283
-file	crates/formula-engine/src/lib.rs		3160
+file	crates/formula-engine/src/lib.rs		3165
 file	crates/formula-engine/src/parser.rs		1255
 file	crates/merge-engine/src/conflict_v2.rs		837
 file	crates/merge-engine/src/lib.rs		1068
