@@ -32,17 +32,9 @@ pub fn plan_insertion(
     // A rank cannot follow an unranked row. First positional insertion also
     // assigns every old row, even when the requested position is at an edge.
     if !(positional && unranked) && left.is_none_or(|row| row.rank.is_some()) {
-        let mut lower = left.and_then(|row| row.rank.clone());
+        let lower = left.and_then(|row| row.rank.as_ref());
         let upper = right.and_then(|row| row.rank.as_ref());
-        let mut ranks = Vec::with_capacity(new_rows.len());
-        for _ in new_rows.iter() {
-            let Some(rank) = between(lower.as_ref(), upper) else {
-                break;
-            };
-            lower = Some(rank.clone());
-            ranks.push(rank);
-        }
-        if ranks.len() == new_rows.len() {
+        if let Some(ranks) = generate_ranks(lower, upper, new_rows.len()) {
             for (row, rank) in new_rows.iter_mut().zip(ranks) {
                 row.rank = Some(rank);
             }
@@ -50,6 +42,19 @@ pub fn plan_insertion(
         }
     }
     rebalance(&rows, new_rows, index)
+}
+
+fn generate_ranks(
+    lower: Option<&RowRank>,
+    upper: Option<&RowRank>,
+    count: usize,
+) -> Option<Vec<RowRank>> {
+    let mut ranks = Vec::with_capacity(count);
+    for _ in 0..count {
+        let rank = between(ranks.last().or(lower), upper)?;
+        ranks.push(rank);
+    }
+    Some(ranks)
 }
 
 fn between(lower: Option<&RowRank>, upper: Option<&RowRank>) -> Option<RowRank> {
