@@ -34,6 +34,8 @@ version and Accepted authority. ADR-0043 selects no v4 or down-conversion.
 [ADR-0046](../decisions/ADR-0046-pre-1-0-roproj-v3-revision-window.md) extends
 that exception to a closed list of constructs until #579 freezes v3. None of them
 is part of this contract until its own Accepted ADR amends this text.
+The [Work 1.0 storage vocabulary](format-freeze-vocabulary.md) indexes the current
+reader shapes, compatibility corpus and freeze boundary.
 
 Under that window and before [#579](https://github.com/nurockplayer/tachiko-work/issues/579),
 the [ADR-0049 cell-style amendment](../decisions/ADR-0049-stored-presentation.md#2-cell-styles)
@@ -41,13 +43,10 @@ allows `"fill":false` for a cell-bound palette style in `presentation.jsonl`.
 The [v3 layout](roproj-layout-v3.md#presentation-member--adr-0049) specifies
 the binding and canonical byte rules. Older v3 readers reject this value.
 
-V3's DTO changes include manifest version `3` and optional `collection_order`; FieldDefinition's five
-required members plus optional `display_name` and `number_format`; optional Schema `display_name`;
-the added `date` FieldType; the added `date` Value; and the constraint union
-below. All other v2 members, tags, requiredness, ordering,
-unknown-member rejection, ID ordering, formula rules, definition rules, and
-canonical JSON/JSONL bytes remain exactly as incorporated. No extension member,
-nullable member, sidecar, or alternate alias exists.
+The records below enumerate the v3 additions to the incorporated v2 shapes.
+The inherited requiredness, ID ordering, definition rules and canonical
+JSON/JSONL rules apply throughout. Unknown members, null placeholders, sidecars
+and alternate aliases are refused.
 
 ## Imported workbook companion — #869
 
@@ -99,9 +98,11 @@ for files that carry a custom order.
 
 `schemas.json` is the v2 array of Schema records, ordered by stable Schema ID.
 A Schema has fixed member order `id`, `key`, `display_name` when present,
-`fields`; fields are ordered by stable Field ID. V3's complete FieldDefinition
+`headerless` when present, `field_order` when present and `fields`. Fields are
+ordered by stable Field ID. V3's complete FieldDefinition
 has fixed member order `id`, `key`, `display_name` when present, `field_type`,
-`required`, `constraint`, `number_format` when present. This placement is normative under
+`required`, `constraint`, `number_format` when present and `date_format` when present.
+Display-name placement follows
 [ADR-0043](../decisions/ADR-0043-native-display-names-separate-from-keys.md):
 
 ```json
@@ -201,7 +202,7 @@ all previously canonical format-free trees and package hashes remain exact.
 
 ### Optional Date display format — ADR-0049
 
-Implementation state: pending. FieldDefinition admits optional `date_format`, after
+FieldDefinition admits optional `date_format`, after
 `number_format`, on Date and Auto fields, with the value `iso`, `mdy`, `dmy`,
 `ymd_slash`, `ymd_cjk`, `month_day_year` or `day_month_year`. Anything else fails admission. Omitted formats
 stay omitted, so existing bytes and hashes remain exact.
@@ -332,8 +333,9 @@ canonical bytes.
 
 ## Entity values and formulas
 
-The Entity JSONL record retains the incorporated v2 fixed member order
-`id`, `key`, `schema`, `fields`, stable-ID field map, and canonical shard rules.
+The Entity JSONL record has fixed member order `id`, `key`, `schema`, `rank`
+when present and `fields`, with the incorporated v2 stable-ID field map and
+canonical shard rules.
 The v3 Value tag set is the incorporated v2 set plus `date`:
 
 ```json
@@ -356,6 +358,9 @@ the `op` and `args` form:
 | `number` | A Number |
 | `reference` | `entity`, `field` |
 | `same_row_reference` | A field ID, read on the row of the formula's owner |
+| `anchored_reference` | `entity`, `field`, preserving the column anchor |
+| `anchored_same_row_reference` | A field ID, preserving the column anchor |
+| `deleted_reference` | An empty object |
 | `column_total` | `schema`, `field` |
 | `column_aggregate` | `function`, `column` |
 | `column_conditional` | `aggregate`, optional `values`, `criteria` |
@@ -372,7 +377,9 @@ the `op` and `args` form:
 | `weekday` | `operand`, `return_type` (integer `1`, `2`, or `3`) |
 | `days` | `end`, `start` |
 
-Date function operands are `reference` or `same_row_reference` expressions targeting Date fields; other shapes and unknown members are refused. Frozen `.roproj/v1/v2` and direct `.ro/v2` cannot represent these operations.
+Date functions take bound field references, including anchored forms and the
+deleted-reference marker. Live targets must be Date fields. Frozen
+`.roproj/v1/v2` and direct `.ro/v2` cannot represent these date operations.
 
 A `column` is an object with `schema` and `field`. `column_aggregate`'s `function` is
 `average`, `count`, `minimum` or `maximum`. `compare`'s and a criterion's `operator` is
@@ -392,7 +399,8 @@ The strict reader accepts only the listed operation shapes and members. It rejec
 unknown members, invalid digit precisions, and wrong argument shapes without repair.
 Canonical expression bytes use compact operation objects, for example
 `{"op":"round_up","args":{"value":{"op":"number","args":1.25},"digits":2}}`.
-The ADR-0047 and ADR-0048 sections add to this table once implemented. #579 freezes it.
+The expression forms marked pending in the ADR-0047 and ADR-0048 sections
+remain outside this table until their implementing slices land.
 
 An optional stored value remains absent from the entity `fields` object; no
 constraint creates a null placeholder. A present value must match its field
