@@ -8,7 +8,6 @@ args	crates/formula-engine/src/lib.rs	render_bound_binary	6
 args	crates/merge-engine/src/conflict_v2.rs	<MergeConflictV2>::new	6
 args	crates/merge-engine/src/lib.rs	merge_entities	6
 args	crates/merge-engine/src/lib.rs	merge_entity	7
-args	crates/merge-engine/src/lib.rs	merge_entity_fields	7
 args	crates/merge-engine/src/lib.rs	merge_field_definition	7
 args	crates/merge-engine/src/lib.rs	merge_schema	6
 args	crates/merge-engine/src/lib.rs	merge_schema_fields	6
@@ -108,7 +107,6 @@ args	packages/browser-client/runtime/src/translate_a1.rs	<GridGeometry<'_> as A1
 args	packages/browser-client/runtime/src/translate_a1.rs	<GridGeometry<'_> as A1Geometry>::column	6
 body	crates/cli/src/commands.rs	analysis_failure_output	62
 body	crates/cli/src/commands.rs	schema_change_output	65
-body	crates/cli/src/main.rs	execute	121
 body	crates/diff-engine/src/canonical_delta.rs	<CanonicalDirectFact>::ordering_key	71
 body	crates/diff-engine/src/canonical_delta.rs	compare_entity	72
 body	crates/diff-engine/src/canonical_delta.rs	compare_schema	109
@@ -283,7 +281,7 @@ body	packages/browser-client/runtime/src/wasm.rs	export_spreadsheet	78
 body	packages/browser-client/runtime/src/wasm.rs	spreadsheet_operation	77
 body	packages/browser-client/runtime/src/wasm.rs	tachiko_designer_spreadsheet_run	75
 branches	crates/cli/src/commands.rs	analysis_failure_output	14
-branches	crates/cli/src/main.rs	execute	34
+branches	crates/cli/src/main.rs	execute	13
 branches	crates/diff-engine/src/canonical_delta.rs	<CanonicalDirectFact>::ordering_key	27
 branches	crates/diff-engine/src/canonical_delta.rs	compare_entity	13
 branches	crates/diff-engine/src/canonical_delta.rs	compare_schema	31
@@ -336,10 +334,8 @@ branches	crates/storage/src/presentation.rs	write_table_record	14
 branches	crates/storage/src/roproj/host.rs	collect_entity_records	13
 branches	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	28
 branches	crates/storage/src/roproj/host.rs	resolve_component_path	16
-branches	crates/storage/src/roproj/v1.rs	decode_entities	14
 branches	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	22
 branches	crates/storage/src/roproj/v2.rs	<UnorderedRoProjectV2>::prove_scoped_uniqueness	15
-branches	crates/storage/src/roproj/v2.rs	canonicalize_unordered	21
 branches	crates/storage/src/roproj/v2.rs	decode_entities	14
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	30
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	29
@@ -515,7 +511,6 @@ depth	crates/formula-engine/src/lib.rs	cyclic_components	4
 depth	crates/formula-engine/src/lib.rs	depth_first_finish_order	4
 depth	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	7
 depth	crates/formula-engine/src/lib.rs	pregraph_failures	5
-depth	crates/merge-engine/src/lib.rs	merge_entity_fields	4
 depth	crates/semantic-core/src/model.rs	<Expression>::reference_uses	4
 depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	4
 depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	4
@@ -523,7 +518,6 @@ depth	crates/storage/src/lib.rs	enforce_v2_number_token_limit	5
 depth	crates/storage/src/roproj/host.rs	collect_entity_records	4
 depth	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	6
 depth	crates/storage/src/roproj/host.rs	resolve_component_path	4
-depth	crates/storage/src/roproj/v2.rs	canonicalize_unordered	4
 depth	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	5
 depth	crates/storage/src/roproj/v3.rs	write_constraint	4
 depth	crates/storage/src/strict_json.rs	inspect_object	4
@@ -588,13 +582,13 @@ file	crates/formula-engine/src/evaluation.rs		1283
 file	crates/formula-engine/src/lib.rs		3172
 file	crates/formula-engine/src/parser.rs		1255
 file	crates/merge-engine/src/conflict_v2.rs		837
-file	crates/merge-engine/src/lib.rs		1072
+file	crates/merge-engine/src/lib.rs		1068
 file	crates/semantic-core/src/model.rs		1515
 file	crates/semantic-core/src/validation.rs		1794
 file	crates/storage/src/direct_ro/v2.rs		1457
 file	crates/storage/src/portable_package/v1.rs		1069
-file	crates/storage/src/roproj/v1.rs		1435
-file	crates/storage/src/roproj/v2.rs		1642
+file	crates/storage/src/roproj/v1.rs		1401
+file	crates/storage/src/roproj/v2.rs		1627
 file	crates/storage/src/roproj/v3.rs		2903
 file	crates/workspace-engine/src/analysis_operations.rs		1260
 file	crates/workspace-engine/src/formula_operations.rs		1219
@@ -651,7 +645,6 @@ pub	crates/workspace-engine/src/resident_session.rs		79
 pub	packages/browser-client/runtime/src/interop_adapter.rs		81
 pub	packages/browser-client/runtime/src/interop_document.rs		74
 pub	packages/browser-client/runtime/src/lib.rs		294
-reason	crates/cli/src/main.rs	execute allow(clippy::too_many_lines)	1
 reason	crates/diff-engine/src/canonical_delta.rs	compare_schema allow(clippy::too_many_lines)	1
 reason	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression allow(clippy::too_many_lines)	1
 reason	crates/formula-engine/src/evaluation.rs	exact_sum allow(clippy::float_cmp)	1
