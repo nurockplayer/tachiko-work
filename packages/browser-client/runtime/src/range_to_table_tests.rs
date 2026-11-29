@@ -88,6 +88,7 @@ fn range_to_table_preserves_cell_presentation_through_history_and_reopen() {
             changes: vec![CellStyleChange::Bold { value: true }],
         })
         .unwrap();
+    let presentation = runtime.presentation.clone();
     let source = table(&mut runtime, "sheet");
     let created = create(&mut runtime, true);
     let key = &created.collection.key;
@@ -114,6 +115,7 @@ fn range_to_table_preserves_cell_presentation_through_history_and_reopen() {
         })
         .unwrap();
     assert!(!runtime.collection_specs.contains_key(key));
+    assert_eq!(runtime.presentation, presentation);
     assert_eq!(table(&mut runtime, "sheet").rows, source.rows);
     runtime
         .handle(DesignerRequest::Redo {

@@ -8732,7 +8732,7 @@ impl DesignerRuntime {
         }
         let mut result = match action {
             HistoryAction::InputCommands { commands, styles } => {
-                self.publish_input_commands(expected, commands, styles)
+                self.publish_input_commands(expected, commands, styles, imported)
             }
             HistoryAction::Commands(commands) => {
                 self.publish_commands_with_imported(expected, commands, imported, None, None)

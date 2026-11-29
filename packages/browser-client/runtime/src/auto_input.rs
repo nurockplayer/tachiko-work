@@ -185,7 +185,7 @@ pub(super) fn cell_style(store: &PresentationStore, field: &FieldRef) -> Option<
         .cloned()
 }
 
-fn with_displays(
+pub(super) fn with_displays(
     store: &PresentationStore,
     displays: &[CellDisplay],
 ) -> Result<PresentationStore, DesignerError> {
@@ -237,9 +237,10 @@ impl DesignerRuntime {
         expected: &str,
         commands: &[SemanticCommand],
         styles: &[CellDisplay],
+        imported: Option<&crate::imported_lifecycle::ImportedState>,
     ) -> Result<PublicationProjection, DesignerError> {
         if styles.is_empty() {
-            return self.publish_commands(expected, commands);
+            return self.publish_commands_with_imported(expected, commands, imported, None, None);
         }
         let presentation = with_displays(&self.presentation, styles)?;
         if commands.is_empty() {
@@ -269,7 +270,7 @@ impl DesignerRuntime {
         let mut publication = self.publish_commands_with_imported(
             expected,
             commands,
-            None,
+            imported,
             None,
             Some(presentation),
         )?;
@@ -323,7 +324,7 @@ impl DesignerRuntime {
         if styles.is_empty() {
             return self.record_edit(expected, forward, inverse);
         }
-        let publication = self.publish_input_commands(expected, &forward, &styles)?;
+        let publication = self.publish_input_commands(expected, &forward, &styles, None)?;
         self.record_history_entry(HistoryEntry::new(
             HistoryAction::InputCommands {
                 commands: forward,

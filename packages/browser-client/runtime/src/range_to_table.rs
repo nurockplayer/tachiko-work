@@ -3,10 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     CollectionSpec, ColumnSpec, DesignerError, DesignerRequest, DesignerResponse, DesignerRuntime,
-    Document, DuplicateCollectionProjection, Entity, EntityId, FieldId, HistoryAction,
-    HistoryEntry, IdGenerator, NewTableIds, Schema, SchemaId, SelectionStatisticsRange,
-    SemanticCommand, SemanticIdKind, admit_duplicate_name, allocate_key, blank_workbook, capacity,
-    collection_copy_formula::CopyReferences, header_promotion, table_error,
+    Document, DuplicateCollectionProjection, Entity, EntityId, FieldId, FieldRef, HistoryAction,
+    HistoryEntry, IdGenerator, NewTableIds, PresentationStore, Schema, SchemaId,
+    SelectionStatisticsRange, SemanticCommand, SemanticIdKind, admit_duplicate_name, allocate_key,
+    auto_input::{CellDisplay, with_displays},
+    blank_workbook, capacity,
+    collection_copy_formula::CopyReferences,
+    header_promotion, table_error,
 };
 
 impl DesignerRuntime {
@@ -126,15 +129,16 @@ impl DesignerRuntime {
             identities,
             (&field_ids, &schema_ids),
         )?;
-        self.publish_range_table(expected, schema, entities, ids.serial)
+        let styles = copy_cell_displays(&self.presentation, data, &entities, &field_ids);
+        self.publish_range_table(expected, (schema, entities), ids.serial, styles)
     }
 
     fn publish_range_table(
         &mut self,
         expected: &str,
-        schema: Schema,
-        entities: Vec<Entity>,
+        (schema, entities): (Schema, Vec<Entity>),
         serial: usize,
+        styles: Vec<CellDisplay>,
     ) -> Result<DuplicateCollectionProjection, DesignerError> {
         let key = schema.key.to_string();
         let inverse = vec![SemanticCommand::RemoveCollection {
@@ -143,13 +147,34 @@ impl DesignerRuntime {
         }];
         let forward = vec![SemanticCommand::AppendCollection { schema, entities }];
         let imported_before = self.imported.clone();
-        let publication =
-            self.publish_commands_with_imported(expected, &forward, None, Some(&key), None)?;
+        let presentation = (!styles.is_empty())
+            .then(|| with_displays(&self.presentation, &styles))
+            .transpose()?;
+        let publication = self.publish_commands_with_imported(
+            expected,
+            &forward,
+            None,
+            Some(&key),
+            presentation,
+        )?;
         self.duplicate_serial = serial;
+        let cleared_styles = styles
+            .iter()
+            .map(|display| CellDisplay {
+                field: display.field.clone(),
+                style: None,
+            })
+            .collect();
         self.record_history_entry(
             HistoryEntry::new(
-                HistoryAction::Commands(forward),
-                HistoryAction::Commands(inverse),
+                HistoryAction::InputCommands {
+                    commands: forward,
+                    styles,
+                },
+                HistoryAction::InputCommands {
+                    commands: inverse,
+                    styles: cleared_styles,
+                },
             )
             .with_imported(imported_before, self.imported.as_ref()),
         );
@@ -158,6 +183,26 @@ impl DesignerRuntime {
             collection: self.collection_specs[&key].summary.clone(),
         })
     }
+}
+
+fn copy_cell_displays(
+    presentation: &PresentationStore,
+    rows: &[EntityId],
+    entities: &[Entity],
+    fields: &BTreeMap<FieldId, FieldId>,
+) -> Vec<CellDisplay> {
+    let mut styles = Vec::new();
+    for (source, target) in rows.iter().zip(entities) {
+        for (original, copied) in fields {
+            if let Some(id) = presentation.cells.get(&(source.clone(), original.clone())) {
+                styles.push(CellDisplay {
+                    field: FieldRef::new(target.id.clone(), copied.clone()),
+                    style: Some(presentation.styles[id].clone()),
+                });
+            }
+        }
+    }
+    styles
 }
 
 fn check_capacity(

@@ -314,6 +314,7 @@ impl MovePlan {
             expected,
             &self.forward.commands,
             &self.forward.styles,
+            None,
         )?;
         runtime.record_history_entry(HistoryEntry::new(self.forward.into(), self.inverse.into()));
         Ok(publication)
