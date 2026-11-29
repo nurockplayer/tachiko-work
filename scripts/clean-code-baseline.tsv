@@ -340,7 +340,6 @@ branches	crates/storage/src/presentation.rs	write_table_record	14
 branches	crates/storage/src/roproj/host.rs	collect_entity_records	13
 branches	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	28
 branches	crates/storage/src/roproj/host.rs	resolve_component_path	16
-branches	crates/storage/src/roproj/v1.rs	decode_entities	14
 branches	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	22
 branches	crates/storage/src/roproj/v2.rs	<UnorderedRoProjectV2>::prove_scoped_uniqueness	15
 branches	crates/storage/src/roproj/v2.rs	canonicalize_unordered	21
@@ -599,7 +598,7 @@ file	crates/semantic-core/src/model.rs		1515
 file	crates/semantic-core/src/validation.rs		1794
 file	crates/storage/src/direct_ro/v2.rs		1457
 file	crates/storage/src/portable_package/v1.rs		1092
-file	crates/storage/src/roproj/v1.rs		1435
+file	crates/storage/src/roproj/v1.rs		1401
 file	crates/storage/src/roproj/v2.rs		1642
 file	crates/storage/src/roproj/v3.rs		2903
 file	crates/workspace-engine/src/analysis_operations.rs		1289
