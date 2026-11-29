@@ -21,6 +21,8 @@ use tachiko_workspace_engine::{
 };
 use zip::ZipArchive;
 
+#[path = "native_tables_export/auto_formula_fidelity.rs"]
+mod auto_formula_fidelity;
 #[path = "native_tables_export/working_xlsx.rs"]
 mod working_xlsx;
 
