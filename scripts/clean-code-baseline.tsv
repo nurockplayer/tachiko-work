@@ -135,7 +135,6 @@ body	crates/semantic-core/src/validation.rs	validate_value	66
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	93
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	92
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::validate	99
-body	crates/storage/src/direct_ro/v2.rs	validate_semantic_expression	84
 body	crates/storage/src/direct_ro/v2.rs	write_expression	140
 body	crates/storage/src/portable_package/v1.rs	parse_local_record	73
 body	crates/storage/src/roproj/v1.rs	<ExpressionV1>::from_semantic	61
@@ -324,7 +323,6 @@ branches	crates/semantic-core/src/validation.rs	validate_field_constraint	16
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	26
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	24
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::validate	33
-branches	crates/storage/src/direct_ro/v2.rs	validate_semantic_expression	21
 branches	crates/storage/src/direct_ro/v2.rs	write_expression	33
 branches	crates/storage/src/lib.rs	enforce_v2_number_token_limit	27
 branches	crates/storage/src/lib.rs	normalize_v2_number_tokens	16
@@ -585,7 +583,7 @@ file	crates/merge-engine/src/conflict_v2.rs		837
 file	crates/merge-engine/src/lib.rs		1068
 file	crates/semantic-core/src/model.rs		1515
 file	crates/semantic-core/src/validation.rs		1794
-file	crates/storage/src/direct_ro/v2.rs		1457
+file	crates/storage/src/direct_ro/v2.rs		1392
 file	crates/storage/src/portable_package/v1.rs		1069
 file	crates/storage/src/roproj/v1.rs		1401
 file	crates/storage/src/roproj/v2.rs		1627
