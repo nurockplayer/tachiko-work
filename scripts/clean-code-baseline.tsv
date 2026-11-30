@@ -119,7 +119,6 @@ body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issu
 body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value	72
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	93
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	92
-body	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	93
 body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	118
 body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	89
 body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	107
@@ -285,7 +284,6 @@ branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	26
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	24
 branches	crates/storage/src/direct_ro/v2.rs	write_expression	24
-branches	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	22
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	30
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	29
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	35
