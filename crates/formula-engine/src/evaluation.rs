@@ -956,31 +956,6 @@ impl<V: ValueStore> Evaluation<'_, V> {
             },
         }
     }
-
-    fn comparison_operand(
-        &mut self,
-        expression: &Expression,
-    ) -> Result<Option<CalculatedValue>, CalculationFailure> {
-        let reference = match expression {
-            Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
-                Some(reference.clone())
-            }
-            Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
-                Some(FieldRef::new(self.owner.entity.clone(), field.clone()))
-            }
-            _ => None,
-        };
-        if let Some(reference) = reference {
-            if super::field_type(self.document, &reference) == Some(&FieldType::Auto)
-                && !self.document.entities[&reference.entity]
-                    .fields
-                    .contains_key(&reference.field)
-            {
-                return Ok(None);
-            }
-        }
-        self.calculated(expression).map(Some)
-    }
 }
 
 fn weekday_number(date: Date, return_type: u8) -> Result<Number, CalculationFailure> {

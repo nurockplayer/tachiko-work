@@ -1,6 +1,20 @@
 use super::Expression;
 
 impl Expression {
+    pub(super) fn child_reference_uses(
+        &self,
+        numeric: bool,
+    ) -> impl Iterator<Item = (&Self, bool)> {
+        let text_comparison = matches!(self, Self::Compare { left, right, .. }
+            if left.is_text_comparison_operand() || right.is_text_comparison_operand());
+        self.children().into_iter().rev().map(move |child| {
+            (
+                child,
+                numeric && !(text_comparison && child.is_reference_operand()),
+            )
+        })
+    }
+
     /// Direct children in evaluation order, including both conditional branches.
     #[must_use]
     pub fn children(&self) -> Vec<&Self> {

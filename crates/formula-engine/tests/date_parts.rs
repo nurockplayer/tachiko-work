@@ -7,6 +7,7 @@ use tachiko_formula_engine::{
 use tachiko_semantic_core::{
     Date, Document, DocumentId, Entity, EntityId, EntityKey, FieldConstraint, FieldDefinition,
     FieldId, FieldKey, FieldRef, FieldType, Number, Schema, SchemaId, SchemaKey, Value,
+    validate_document,
 };
 
 fn definition(id: &str, field_type: FieldType, required: bool) -> FieldDefinition {
@@ -47,6 +48,11 @@ fn document() -> Document {
         FieldId::from("text"),
         definition("text", FieldType::Text, false),
     );
+    fields.insert(
+        FieldId::from("category"),
+        definition("category", FieldType::Text, true),
+    );
+    values.insert(FieldId::from("category"), Value::Text("Bulk".into()));
     fields.insert(
         FieldId::from("output"),
         definition("output", FieldType::Number, true),
@@ -102,6 +108,8 @@ fn calculate_typed(source: &str, kind: FieldType) -> CalculationOutcome {
         .unwrap()
         .fields
         .insert(FieldId::from("output"), Value::Formula(expression));
+    let diagnostics = validate_document(&document);
+    assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
     calculate_complete(&document)
 }
 
@@ -110,6 +118,18 @@ fn typed_excel_functions_calculate_in_declared_columns() {
     for (source, expected) in [
         (r#"IF(4 >= 4, "Bulk", "Retail")"#, "Bulk"),
         (r#"IF(3 >= 4, "Bulk", "Retail")"#, "Retail"),
+        (
+            r#"IF([.category]="Bulk", "Wholesale", "Retail")"#,
+            "Wholesale",
+        ),
+        (
+            r#"IF("RETAIL"=[r.category], "Wholesale", "Retail")"#,
+            "Retail",
+        ),
+        (
+            r#"IF([.category]<>"BULK", "Retail", "Wholesale")"#,
+            "Wholesale",
+        ),
         (r#"IF(4 >= 4, "Got ""it""", "Retail")"#, "Got \"it\""),
         (r#"TEXT([.d], "mmm yyyy")"#, "Nov 2026"),
         (

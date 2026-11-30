@@ -510,11 +510,15 @@ fn bind_node(
             operator,
             left,
             right,
-        } => Expression::Compare {
-            operator: *operator,
-            left: Box::new(bind_node(document, index, owner, left)?),
-            right: Box::new(bind_node(document, index, owner, right)?),
-        },
+        } => {
+            let [left, right] =
+                typed_nodes::bind_comparison_operands(document, index, owner, left, right)?;
+            Expression::Compare {
+                operator: *operator,
+                left,
+                right,
+            }
+        }
         UnboundExpression::If {
             condition,
             then_value,

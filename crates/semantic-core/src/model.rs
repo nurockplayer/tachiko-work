@@ -1050,9 +1050,11 @@ impl Expression {
             | Self::Maximum { left, right } => {
                 (valid(left, Number) && valid(right, Number)).then_some(Number)
             }
-            Self::Compare { left, right, .. } => {
-                (valid(left, Number) && valid(right, Number)).then_some(Condition)
-            }
+            Self::Compare {
+                operator,
+                left,
+                right,
+            } => typed_expression::comparison_type(*operator, left, right, auto),
             Self::And(arguments) | Self::Or(arguments) => (!arguments.is_empty()
                 && arguments.iter().all(|argument| valid(argument, Condition)))
             .then_some(Condition),
@@ -1158,12 +1160,7 @@ impl Expression {
                         }
                     }
                 }
-                _ => pending.extend(
-                    node.children()
-                        .into_iter()
-                        .rev()
-                        .map(|child| (child, numeric)),
-                ),
+                _ => pending.extend(node.child_reference_uses(numeric)),
             }
         }
         uses

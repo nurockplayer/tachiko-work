@@ -452,7 +452,9 @@ and same-row references retain their meanings and bounds.
 ### Typed Excel functions in v4
 
 Double-quoted text literals use doubled quotes for a quote inside the value.
-`IF` can return Text from either branch. `TEXT(value, "format")` formats
+`IF` can return Text from either branch. A comparison with a text literal or
+`TEXT` result supports `=` and `<>`, including against a declared Text cell.
+Text equality uses Unicode lowercase folding. `TEXT(value, "format")` formats
 a Number or Date as Text, and `DATE(year, month, day)` returns a Date. A
 declared target checks the calculated type. The [v4 DTO delta](roproj-format-v4.md)
 lists the supported format codes and date rules.

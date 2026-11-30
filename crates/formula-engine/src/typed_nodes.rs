@@ -1,8 +1,31 @@
 use super::{
     AddressIndex, BTreeMap, ColumnAddress, ColumnRef, Document, Expression, FieldAddress, FieldRef,
-    FieldType, FormulaBindError, UnboundExpression, Value, bind_date_reference, bind_node, parser,
-    render_bound, render_bound_function,
+    FieldType, FormulaBindError, UnboundExpression, Value, bind_criterion_value,
+    bind_date_reference, bind_node, parser, render_bound, render_bound_function,
 };
+
+pub(super) fn bind_comparison_operands(
+    document: &Document,
+    index: &AddressIndex,
+    owner: &FieldRef,
+    left: &UnboundExpression,
+    right: &UnboundExpression,
+) -> Result<[Box<Expression>; 2], FormulaBindError> {
+    let bind = if [left, right].into_iter().any(|operand| {
+        matches!(
+            operand,
+            UnboundExpression::TextLiteral(_) | UnboundExpression::TextFormat { .. }
+        )
+    }) {
+        bind_criterion_value
+    } else {
+        bind_node
+    };
+    Ok([
+        Box::new(bind(document, index, owner, left)?),
+        Box::new(bind(document, index, owner, right)?),
+    ])
+}
 
 pub(super) fn bind(
     document: &Document,
