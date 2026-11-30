@@ -608,9 +608,6 @@ reason	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits allow
 reason	crates/storage/src/roproj/v3.rs	write_expression allow(clippy::too_many_lines)	1
 reason	crates/storage/tests/roproj_v3_acceptance.rs	field_member_order_and_constraint_bytes_are_fixed allow(clippy::unicode_not_nfc)	1
 reason	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis_pair allow(clippy::too_many_arguments)	1
-reason	crates/workspace-engine/src/disclosure_differential_tests.rs	reference::derive_disclosures allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/src/disclosure_differential_tests.rs	reference::insert_change_disclosures allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/src/disclosure_differential_tests.rs	reference::insert_command_disclosures allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/src/formula_operations.rs	FormulaReasoningOutcome allow(clippy::large_enum_variant)	1
 reason	crates/workspace-engine/src/incremental_preparation_tests.rs	prepared_evaluation_matches_full_validation_for_every_candidate_kind allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/src/lib.rs	formula_diagnostics allow(clippy::too_many_lines)	1
