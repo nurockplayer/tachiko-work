@@ -37,23 +37,35 @@ bash scripts/codex-cargo-check.sh
 echo "==> ADR-0016 workspace dependency graph"
 node scripts/workspace-dependency-check.mjs
 
-echo "==> experimental open-sheet dependencies"
-pnpm --dir experiments/open-sheet-export install --frozen-lockfile
+(
+  pnpm_spec="$(node -p 'require("./experiments/open-sheet-export/package.json").packageManager')"
+  if ! command -v pnpm >/dev/null 2>&1 || [[ "$(pnpm --version)" != "${pnpm_spec#pnpm@}" ]]; then
+    # The packaging check also invokes pnpm by name with a clean environment.
+    pnpm_dir="$(mktemp -d "${TMPDIR:-/tmp}/tachiko-release-pnpm.XXXXXX")"
+    trap 'rm -rf -- "${pnpm_dir}"' EXIT
+    printf '#!/usr/bin/env bash\nexec corepack %q "$@"\n' "${pnpm_spec}" >"${pnpm_dir}/pnpm"
+    chmod +x "${pnpm_dir}/pnpm"
+    export PATH="${pnpm_dir}:${PATH}"
+  fi
 
-echo "==> Clippy (warnings are errors)"
-cargo clippy --workspace --all-targets --locked -- -D warnings
+  echo "==> experimental open-sheet dependencies"
+  pnpm --dir experiments/open-sheet-export install --frozen-lockfile
 
-echo "==> workspace tests"
-cargo test --workspace --all-targets --locked
+  echo "==> Clippy (warnings are errors)"
+  cargo clippy --workspace --all-targets --locked -- -D warnings
 
-echo "==> executed native/WASM portable semantic conformance"
-bash scripts/portable-conformance-check.sh
+  echo "==> workspace tests"
+  cargo test --workspace --all-targets --locked
 
-echo "==> experimental browser-client producer and consumer qualification"
-bash scripts/browser-client-check.sh
+  echo "==> executed native/WASM portable semantic conformance"
+  bash scripts/portable-conformance-check.sh
 
-echo "==> strict operational-evidence foundation"
-bash scripts/operational-evidence-check.sh
+  echo "==> experimental browser-client producer and consumer qualification"
+  bash scripts/browser-client-check.sh
+
+  echo "==> strict operational-evidence foundation"
+  bash scripts/operational-evidence-check.sh
+)
 
 echo "==> warning-free documentation"
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked

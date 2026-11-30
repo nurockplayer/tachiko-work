@@ -2,11 +2,13 @@ mod conditional_operand;
 mod constraint_declaration;
 mod lookup;
 mod numeric_target;
+mod reference_diagnostic;
 mod schema_fields;
 use conditional_operand::validate_conditional_operand;
 use constraint_declaration::constraint_declaration_is_invalid;
 use lookup::validate_lookup;
 use numeric_target::numeric_target_mismatch;
+use reference_diagnostic::reference_schema_mismatch;
 use schema_fields::validate_schema_fields;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -756,20 +758,13 @@ fn validate_value(
                 return;
             };
             if &target.schema != schema {
-                diagnostics.push(
-                    core_diagnostic(
-                        path(),
-                        DiagnosticCode::REFERENCE_TYPE_MISMATCH,
-                        format!(
-                            "field '{}' expects schema '{schema}', but entity '{entity_id}' uses schema '{}'",
-                            field(), target.schema
-                        ),
-                        vec![SemanticSubject::EntityField(field())],
-                    )
-                    .with_related_subjects(vec![SemanticSubject::Entity(entity_id.clone())])
-                    .with_fact(DiagnosticFact::new("expected_schema", schema.as_str()))
-                    .with_fact(DiagnosticFact::new("actual_schema", target.schema.as_str())),
-                );
+                diagnostics.push(reference_schema_mismatch(
+                    path,
+                    field,
+                    entity_id,
+                    schema,
+                    &target.schema,
+                ));
             }
         }
         _ => diagnostics.push(
