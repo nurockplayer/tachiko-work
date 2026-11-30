@@ -49,6 +49,8 @@ use uuid::Uuid;
 
 mod analysis_predicate;
 mod metric_incomplete;
+#[path = "schema_field_change_output.rs"]
+mod schema_field_change_output;
 
 struct UuidV7Generator {
     document_override: Option<String>,
@@ -740,22 +742,12 @@ fn schema_change_output(change: &SemanticChange) -> serde_json::Value {
             schema,
             field,
             definition,
-        } => json!({
-            "kind": "schema_field_added",
-            "schema": schema,
-            "field": field,
-            "definition": definition,
-        }),
+        } => schema_field_change_output::output("schema_field_added", schema, field, definition),
         SemanticChange::SchemaFieldRemoved {
             schema,
             field,
             definition,
-        } => json!({
-            "kind": "schema_field_removed",
-            "schema": schema,
-            "field": field,
-            "definition": definition,
-        }),
+        } => schema_field_change_output::output("schema_field_removed", schema, field, definition),
         SemanticChange::SchemaFieldChanged {
             schema,
             field,
