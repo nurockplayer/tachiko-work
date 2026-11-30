@@ -237,6 +237,15 @@ fn budget_with_blank(original: &[u8]) -> Vec<u8> {
     pack(members)
 }
 
+fn invoice_without_summary(original: &[u8]) -> Vec<u8> {
+    let mut members = parts(original);
+    let xml = std::str::from_utf8(&members[FIRST_SHEET]).unwrap();
+    let data_row = xml.replace("<f>SUM(D4:D8)</f><v>197.9</v>", "<f>D8</f><v>30</v>");
+    assert_ne!(data_row, xml);
+    members.insert(FIRST_SHEET.into(), data_row.into_bytes());
+    pack(members)
+}
+
 fn edit_blank_append_and_clear(
     host: &mut DesignerHost,
     ids: &Value,
@@ -253,10 +262,17 @@ fn edit_blank_append_and_clear(
              "input":{"kind":"clear"}}
         ]
     })).unwrap()));
-    let appended = ok(&host.request(&serde_json::to_vec(&json!({
-        "type":"insert_row", "expected_revision":edited["resulting_revision"], "collection":"sheet_1",
-        "initializers":[{"field":field, "input":{"kind":"number","input":"456"}}]
-    })).unwrap()));
+    append_and_save(host, field, &edited["resulting_revision"])
+}
+
+fn append_and_save(host: &mut DesignerHost, field: &Value, revision: &Value) -> HostReply {
+    let appended = ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"insert_row", "expected_revision":revision, "collection":"sheet_1",
+            "initializers":[{"field":field, "input":{"kind":"number","input":"456"}}]
+        }))
+        .unwrap(),
+    ));
     let expected = ok(&host.observe_occurrence());
     assert_eq!(expected["revision"], appended["resulting_revision"]);
     send(
@@ -264,6 +280,31 @@ fn edit_blank_append_and_clear(
         &json!({"type":"export_xlsx_overwrite", "expected":expected}),
         &[],
     )
+}
+
+#[test]
+fn xlsx_overwrite_refuses_append_below_summary() {
+    let original = FIXTURES[0].1;
+    for keep_summary_rows in [false, true] {
+        let options = ImportOptions {
+            keep_summary_rows,
+            ..ImportOptions::default()
+        };
+        let source = import_xlsx_with(original, &options).unwrap();
+        assert_eq!(
+            source.sheets[0].layout.summary_row.is_some(),
+            !keep_summary_rows
+        );
+        let (mut host, opened, _) = open(original, &source.sheets, keep_summary_rows);
+        let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+        let saved = append_and_save(&mut host, field, &json!("resident/0"));
+        assert!(saved.bytes.is_none());
+        let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+        assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+        let diagnostic = &wire["error"]["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "xlsx_source_summary_append", "{wire}");
+        assert_eq!(diagnostic["path"], format!("{}!9:9", source.sheets[0].name));
+    }
 }
 
 fn check_sparse_edits(name: &str, original: &[u8]) {
@@ -359,7 +400,7 @@ fn xlsx_overwrite_audit_corpus() {
         let original = std::fs::read(Path::new(&directory).join(format!("{name}.xlsx"))).unwrap();
         match name {
             "10-department-budget" => check_sparse_edits(name, &budget_with_blank(&original)),
-            "01-sheet-invoice" => check_sparse_edits(name, &original),
+            "01-sheet-invoice" => check_sparse_edits(name, &invoice_without_summary(&original)),
             _ => {}
         }
         let (column, text, saved) = edit_and_save(&original);

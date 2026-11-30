@@ -13,7 +13,7 @@ use crate::{
     interop_document::InteropSheetMetadata,
 };
 
-use super::{finding, package_error, refusal};
+use super::{SourcePosition, finding, package_error, refusal};
 
 mod xml;
 
@@ -25,7 +25,7 @@ pub(super) struct Original {
     baseline: Document,
     presentation: PresentationStore,
     paths: Vec<String>,
-    offsets: Vec<u32>,
+    positions: Vec<SourcePosition>,
     has_formulas: bool,
 }
 
@@ -57,7 +57,7 @@ impl Original {
     pub(super) fn new(
         runtime: &DesignerRuntime,
         bytes: &[u8],
-        offsets: Vec<u32>,
+        positions: Vec<SourcePosition>,
     ) -> Result<Self, DesignerError> {
         let parts = archive(bytes, runtime.profile == SessionProfile::WorkingSize)
             .map_err(package_error)?;
@@ -69,7 +69,7 @@ impl Original {
             baseline: runtime.session.document().clone(),
             presentation: runtime.presentation.clone(),
             paths,
-            offsets,
+            positions,
             has_formulas,
         })
     }
@@ -89,14 +89,22 @@ impl Original {
         let sheets = &imported.metadata.sheets;
         let mut edits = Vec::with_capacity(sheets.len());
         for (index, sheet) in sheets.iter().enumerate() {
-            let Some(changes) = sheet_edits(
-                &self.baseline,
-                document,
-                sheet,
-                self.offsets[index] as usize,
-            ) else {
+            let position = &self.positions[index];
+            let Some(changes) =
+                sheet_edits(&self.baseline, document, sheet, position.header_offset)
+            else {
                 return Ok(None);
             };
+            if let Some(row) = position
+                .summary_row
+                .filter(|_| !changes.appended.is_empty())
+            {
+                return Err(refusal(vec![finding(
+                    "xlsx_source_summary_append",
+                    &format!("{}!{row}:{row}", sheet.name),
+                    "Appending rows here would leave the original summary formula above the new data.",
+                )]));
+            }
             if changes.has_unsupported_values() {
                 return Ok(None);
             }

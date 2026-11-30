@@ -1,8 +1,9 @@
 //! Shared requests for native and browser spreadsheet bridges.
 use serde::Deserialize;
 
-use crate::interop_adapter::{ImportOptions, SourceWorkbook};
+use crate::interop_adapter::{ImportOptions, SourceSheet, SourceWorkbook, summary_row};
 use crate::source_reuse::InspectedSource;
+use crate::spreadsheet_overwrite::SourcePosition;
 use crate::{
     DesignerError, DesignerProfile, DesignerResponse, DesignerRuntime, ImportSelection,
     InteropMetadata, NativeBudgetExportPresentation, NativeTrackerExportPresentation,
@@ -103,12 +104,15 @@ impl SpreadsheetImport {
         &self,
         bytes: &'a [u8],
         workbook: &SourceWorkbook,
-    ) -> Option<(&'a [u8], Vec<u32>)> {
+    ) -> Option<(&'a [u8], Vec<SourcePosition>)> {
         let original = self.original(bytes).filter(|_| self.install)?;
         let offsets = workbook
             .sheets
             .iter()
-            .map(|sheet| sheet.layout.rows_above_header)
+            .map(|sheet| SourcePosition {
+                header_offset: sheet.layout.rows_above_header as usize,
+                summary_row: trailing_summary_row(sheet),
+            })
             .collect();
         Some((original, offsets))
     }
@@ -141,4 +145,13 @@ impl SpreadsheetImport {
             |workbook| Ok(*workbook),
         )
     }
+}
+
+fn trailing_summary_row(sheet: &SourceSheet) -> Option<usize> {
+    if let Some(summary) = &sheet.layout.summary_row {
+        return Some(summary.row as usize);
+    }
+    let header_row = sheet.layout.rows_above_header as usize + 1;
+    let (retained, _) = summary_row(&sheet.rows, header_row)?;
+    Some(header_row + retained + 1)
 }
