@@ -148,7 +148,6 @@ body	crates/storage/src/roproj/v3.rs	write_expression	215
 body	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::prepare_analysis	76
 body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_formula_reasoning	91
 body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_number_override_scenario	98
-body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::scenario_target_outcome	83
 body	crates/workspace-engine/src/keyed_grouped_sum_operations.rs	evaluate_keyed_grouped_sum	178
 body	crates/workspace-engine/src/lib.rs	drop_expression_iteratively	63
 body	crates/workspace-engine/src/lib.rs	explain_field	61
@@ -563,7 +562,7 @@ file	crates/storage/src/roproj/v1.rs		1401
 file	crates/storage/src/roproj/v2.rs		1602
 file	crates/storage/src/roproj/v3.rs		2903
 file	crates/workspace-engine/src/analysis_operations.rs		1260
-file	crates/workspace-engine/src/formula_operations.rs		1209
+file	crates/workspace-engine/src/formula_operations.rs		1168
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758
 file	crates/workspace-engine/src/resident_session.rs		1767
