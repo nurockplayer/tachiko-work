@@ -9,6 +9,7 @@ use tachiko_semantic_core::{
     MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, Number, Schema, SchemaId, SchemaKey, Value,
 };
 
+mod dto_expression_validation;
 mod expression_children;
 
 pub(crate) const FORMAT_VERSION: u32 = 2;
@@ -625,87 +626,13 @@ impl ExpressionV2 {
                     "formula expression exceeds {MAX_EXPRESSION_NODES}-node limit"
                 ));
             }
-            match node {
-                Self::Number(number) => validate_number(*number)?,
-                Self::Reference(reference) | Self::AnchoredReference(reference) => {
-                    reference.validate(schemas, entities)?;
-                }
-                Self::SameRowReference(field) | Self::AnchoredSameRowReference(field) => {
-                    if !schemas
-                        .values()
-                        .any(|schema| schema.fields.contains_key(field))
-                    {
-                        return invalid(format!(
-                            "same-row formula field '{field}' does not exist in any schema"
-                        ));
-                    }
-                }
-                Self::ColumnTotal(column)
-                | Self::ColumnAggregate(ColumnAggregateArgsV2 { column, .. }) => {
-                    let Some(schema) = schemas.get(&column.schema) else {
-                        return invalid(format!(
-                            "formula column schema '{}' does not exist",
-                            column.schema
-                        ));
-                    };
-                    if !schema.fields.contains_key(&column.field) {
-                        return invalid(format!(
-                            "formula column field '{}' does not exist in schema '{}'",
-                            column.field, column.schema
-                        ));
-                    }
-                }
-                Self::Add(args)
-                | Self::Subtract(args)
-                | Self::Multiply(args)
-                | Self::Divide(args)
-                | Self::Minimum(args)
-                | Self::Maximum(args) => {
-                    stack.push((&args.right, depth + 1));
-                    stack.push((&args.left, depth + 1));
-                }
-                Self::Compare(args) => {
-                    comparison_operator(&args.operator)?;
-                    stack.push((&args.right, depth + 1));
-                    stack.push((&args.left, depth + 1));
-                }
-                Self::If(args) => {
-                    stack.push((&args.else_value, depth + 1));
-                    stack.push((&args.then_value, depth + 1));
-                    stack.push((&args.condition, depth + 1));
-                }
-                Self::IfError(args) => {
-                    stack.push((&args.fallback, depth + 1));
-                    stack.push((&args.value, depth + 1));
-                }
-                Self::And(expressions) | Self::Or(expressions) => {
-                    stack.extend(expressions.iter().map(|expression| (expression, depth + 1)));
-                }
-                Self::Not(expression) | Self::Abs(expression) => {
-                    stack.push((expression, depth + 1));
-                }
-                Self::Round(args) | Self::RoundUp(args) | Self::RoundDown(args) => {
-                    if args.digits > 10 {
-                        return invalid(format!(
-                            "ROUND digits must be between 0 and 10, found {}",
-                            args.digits
-                        ));
-                    }
-                    stack.push((&args.value, depth + 1));
-                }
-                Self::IsBlank(expression) => {
-                    if !matches!(
-                        expression.as_ref(),
-                        Self::Reference(_)
-                            | Self::SameRowReference(_)
-                            | Self::AnchoredReference(_)
-                            | Self::AnchoredSameRowReference(_)
-                    ) {
-                        return invalid("ISBLANK requires a field reference".to_owned());
-                    }
-                    stack.push((expression, depth + 1));
-                }
-            }
+            dto_expression_validation::validate_node(
+                node,
+                schemas,
+                entities,
+                depth + 1,
+                &mut stack,
+            )?;
         }
         Ok(())
     }

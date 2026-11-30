@@ -1037,6 +1037,12 @@ impl ValueV2 {
     }
 }
 
+const SAME_ROW_REFERENCE_REFUSAL: &str = "same-row references are not representable in frozen .roproj/v2; use .roproj/v3 or direct-ro/v2";
+const CONDITIONAL_EXPRESSION_REFUSAL: &str = "conditional and rounding formula expressions are not representable in frozen .roproj/v2; use .roproj/v3 or direct-ro/v2";
+const LOOKUP_EXPRESSION_REFUSAL: &str = "lookups, conditional aggregates and deleted references are not representable in frozen .roproj/v2; use .roproj/v3";
+const COLUMN_TOTAL_REFUSAL: &str =
+    "column totals are not representable in frozen .roproj/v2; use .roproj/v3 or direct-ro/v2";
+
 impl ExpressionV2 {
     fn from_semantic(expression: &Expression) -> Result<Self, FormatError> {
         Ok(match expression {
@@ -1045,9 +1051,7 @@ impl ExpressionV2 {
             Expression::SameRowReference(_)
             | Expression::AnchoredReference(_)
             | Expression::AnchoredSameRowReference(_) => {
-                return invalid_representation(
-                    "same-row references are not representable in frozen .roproj/v2; use .roproj/v3 or direct-ro/v2".to_owned(),
-                );
+                return invalid_representation(SAME_ROW_REFERENCE_REFUSAL.to_owned());
             }
             Expression::Compare { .. }
             | Expression::If { .. }
@@ -1063,21 +1067,15 @@ impl ExpressionV2 {
             | Expression::Weekday { .. }
             | Expression::Days { .. }
             | Expression::IsBlank(_) => {
-                return invalid_representation(
-                    "conditional and rounding formula expressions are not representable in frozen .roproj/v2; use .roproj/v3 or direct-ro/v2".to_owned(),
-                );
+                return invalid_representation(CONDITIONAL_EXPRESSION_REFUSAL.to_owned());
             }
             Expression::Lookup { .. }
             | Expression::ColumnConditional { .. }
             | Expression::DeletedReference {} => {
-                return invalid_representation(
-                    "lookups, conditional aggregates and deleted references are not representable in frozen .roproj/v2; use .roproj/v3".to_owned(),
-                );
+                return invalid_representation(LOOKUP_EXPRESSION_REFUSAL.to_owned());
             }
             Expression::ColumnTotal(_) | Expression::ColumnAggregate { .. } => {
-                return invalid_representation(
-                    "column totals are not representable in frozen .roproj/v2; use .roproj/v3 or direct-ro/v2".to_owned(),
-                );
+                return invalid_representation(COLUMN_TOTAL_REFUSAL.to_owned());
             }
             Expression::Add { left, right } => {
                 Self::Add(BinaryArgumentsV2::from_semantic(left, right)?)
