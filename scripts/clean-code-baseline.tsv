@@ -305,7 +305,6 @@ branches	crates/formula-engine/src/lib.rs	render_bound	30
 branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_extended_function	32
 branches	crates/formula-engine/src/parser.rs	format_unbound_expression	32
 branches	crates/formula-engine/src/partitioned.rs	compare_entries	14
-branches	crates/merge-engine/src/conflict_v2.rs	merge_v2	15
 branches	crates/semantic-core/src/model.rs	<Expression>::expression_type_with_auto	26
 branches	crates/semantic-core/src/model.rs	<Expression>::reference_uses	20
 branches	crates/semantic-core/src/presentation.rs	<PresentationError as fmt::Display>::fmt	22

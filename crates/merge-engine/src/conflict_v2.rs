@@ -18,6 +18,7 @@ mod fact_upgrade;
 mod field_order_conflicts;
 mod field_order_selection;
 mod field_subject;
+mod profile_admission;
 mod selected_constraints;
 
 use display_name::add_name_conflicts;
@@ -303,16 +304,8 @@ pub enum MergeOutcomeV2 {
 /// free outcome contains a candidate.
 #[must_use]
 pub fn merge_v2(base: &Document, left: &Document, right: &Document) -> MergeOutcomeV2 {
-    if [base, left, right]
-        .iter()
-        .any(|document| document.has_number_formats() || document.has_date_formats())
-    {
-        return MergeOutcomeV2::UnsupportedNumberFormat;
-    }
-    if base.keyed_grouped_sum_definitions != left.keyed_grouped_sum_definitions
-        || base.keyed_grouped_sum_definitions != right.keyed_grouped_sum_definitions
-    {
-        return MergeOutcomeV2::UnsupportedKeyedGroupedSumDefinitionChange;
+    if let Some(refusal) = profile_admission::refusal(base, left, right) {
+        return refusal;
     }
 
     let base_v1 = without_field_orders(&without_constraints(base));
