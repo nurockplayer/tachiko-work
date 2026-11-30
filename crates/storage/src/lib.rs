@@ -8,6 +8,7 @@ mod portable_package;
 mod presentation;
 mod roproj;
 mod strict_json;
+mod v2_number_normalization;
 mod v2_number_token;
 
 use std::{
@@ -452,30 +453,7 @@ fn normalize_v2_number_tokens(
             }
         }
         serde_json::Value::Number(number) => {
-            let token = number.to_string();
-            let parsed = token
-                .parse::<f64>()
-                .map_err(|_| FormatError::InvalidRepresentation {
-                    message: format!("number token '{token}' cannot be converted to binary64"),
-                    source: None,
-                })?;
-            if !parsed.is_finite() {
-                return Err(FormatError::InvalidRepresentation {
-                    message: format!(
-                        "number token '{token}' converts to a non-finite binary64 value"
-                    ),
-                    source: None,
-                });
-            }
-            let parsed = if parsed == 0.0 { 0.0 } else { parsed };
-            *number = serde_json::Number::from_f64(parsed).ok_or_else(|| {
-                FormatError::InvalidRepresentation {
-                    message: format!(
-                        "number token '{token}' cannot be represented as finite binary64"
-                    ),
-                    source: None,
-                }
-            })?;
+            v2_number_normalization::normalize_number(number)?;
         }
         serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::String(_) => {}
     }
