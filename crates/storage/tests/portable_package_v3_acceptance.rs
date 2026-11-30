@@ -209,9 +209,9 @@ refusal_case!(
     "unsupported_payload_representation"
 );
 refusal_case!(
-    ac3_unknown_payload_version,
+    ac3_payload_v4_claim_with_v3_root,
     "unknown-payload-version",
-    "unsupported_payload_representation"
+    "integrity_mismatch"
 );
 refusal_case!(
     ac3_old_payload_claims_before_body,

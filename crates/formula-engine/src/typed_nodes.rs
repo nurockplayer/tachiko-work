@@ -1,6 +1,7 @@
 use super::{
-    AddressIndex, Document, Expression, FieldRef, FieldType, FormulaBindError, UnboundExpression,
-    Value, bind_date_reference, bind_node, parser, render_bound, render_bound_function,
+    AddressIndex, BTreeMap, ColumnAddress, ColumnRef, Document, Expression, FieldAddress, FieldRef,
+    FieldType, FormulaBindError, UnboundExpression, Value, bind_date_reference, bind_node, parser,
+    render_bound, render_bound_function,
 };
 
 pub(super) fn bind(

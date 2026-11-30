@@ -41,10 +41,7 @@ pub(super) fn validate_value(
         | (FieldType::Text, Value::Text(_))
         | (FieldType::Boolean, Value::Boolean(_))
         | (FieldType::Date, Value::Date(_)) => {}
-        (
-            FieldType::Auto | FieldType::Number | FieldType::Date | FieldType::Text,
-            Value::Formula(expression),
-        ) => {
+        (expected, Value::Formula(expression)) if allows_formula(expected) => {
             if include_formula_references {
                 validate_expression(document, &field(), expression, &path(), diagnostics);
             }
