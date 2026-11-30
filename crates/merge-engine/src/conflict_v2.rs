@@ -8,18 +8,20 @@ use tachiko_semantic_core::{
 };
 
 use crate::{
-    ConflictFacet, ConflictFact, ConflictKind, ConflictTarget, MergeCandidate, MergeConflict,
-    MergeOutcome, MergeValue, OptionalChoice, choose, choose_optional,
+    ConflictFacet, ConflictKind, ConflictTarget, MergeCandidate, MergeConflict, MergeOutcome,
+    OptionalChoice, choose, choose_optional,
 };
 
 mod collect;
 mod display_name;
+mod fact_upgrade;
 mod field_order_conflicts;
 mod field_order_selection;
 mod field_subject;
 mod selected_constraints;
 
 use display_name::add_name_conflicts;
+use fact_upgrade::upgrade_fact;
 
 /// The explicitly selected constraint-aware semantic conflict contract.
 pub const SEMANTIC_CONFLICT_V2: &str = "tachiko.semantic-conflict/v2";
@@ -435,63 +437,6 @@ fn convert_facet(facet: ConflictFacet) -> ConflictFacetV2 {
         ConflictFacet::Requiredness => ConflictFacetV2::Requiredness,
         ConflictFacet::Schema => ConflictFacetV2::Schema,
         ConflictFacet::StoredValue => ConflictFacetV2::StoredValue,
-    }
-}
-
-fn upgrade_fact(
-    fact: &ConflictFact,
-    source: &Document,
-    target: &ConflictTarget,
-) -> Option<MergeValueV2> {
-    match fact {
-        ConflictFact::Absent => None,
-        ConflictFact::Present(MergeValue::SchemaSubject(_)) => {
-            let ConflictTarget::Schema(schema_id) = target else {
-                unreachable!("schema subject conflict has a schema target")
-            };
-            Some(MergeValueV2::SchemaSubject(SchemaSubjectV2::from(
-                source
-                    .schemas
-                    .get(schema_id)
-                    .expect("present source schema"),
-            )))
-        }
-        ConflictFact::Present(MergeValue::SchemaFieldSubject(_)) => {
-            let ConflictTarget::SchemaField { schema, field } = target else {
-                unreachable!("schema-field subject conflict has a schema-field target")
-            };
-            Some(MergeValueV2::SchemaFieldSubject(
-                SchemaFieldSubjectV2::from(
-                    source
-                        .schemas
-                        .get(schema)
-                        .and_then(|schema| schema.fields.get(field))
-                        .expect("present source schema field"),
-                ),
-            ))
-        }
-        ConflictFact::Present(value) => Some(match value {
-            MergeValue::DocumentTitle(value) => MergeValueV2::DocumentTitle(value.clone()),
-            MergeValue::SchemaSubject(_) | MergeValue::SchemaFieldSubject(_) => unreachable!(),
-            MergeValue::EntitySubject(_) => {
-                let ConflictTarget::Entity(entity_id) = target else {
-                    unreachable!("entity subject requires an entity target")
-                };
-                MergeValueV2::EntitySubject(EntitySubjectV2::from(
-                    source
-                        .entities
-                        .get(entity_id)
-                        .expect("present source entity"),
-                ))
-            }
-            MergeValue::SchemaId(value) => MergeValueV2::SchemaId(value.clone()),
-            MergeValue::SchemaKey(value) => MergeValueV2::SchemaKey(value.clone()),
-            MergeValue::EntityKey(value) => MergeValueV2::EntityKey(value.clone()),
-            MergeValue::FieldKey(value) => MergeValueV2::FieldKey(value.clone()),
-            MergeValue::FieldType(value) => MergeValueV2::FieldType(value.clone()),
-            MergeValue::Required(value) => MergeValueV2::Required(*value),
-            MergeValue::FieldValue(value) => MergeValueV2::FieldValue(value.clone()),
-        }),
     }
 }
 
