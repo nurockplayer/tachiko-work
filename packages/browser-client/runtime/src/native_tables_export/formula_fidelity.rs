@@ -157,12 +157,6 @@ pub(super) fn retain_unique_lookup_keys(
     let mut key_counts = BTreeMap::new();
     for ((spec, sheet), formulas) in specs.iter().zip(sheets).zip(formulas) {
         formulas.live_lookups.retain(|&(row, col)| {
-            if formulas
-                .errors
-                .contains_key(&(row + usize::from(sheet.has_header), col))
-            {
-                return true;
-            }
             let owner = FieldRef::new(spec.entities[row].clone(), spec.columns[col].id.clone());
             let Value::Formula(Expression::Lookup {
                 key, key_column, ..
@@ -171,11 +165,18 @@ pub(super) fn retain_unique_lookup_keys(
                 unreachable!("live lookup candidates are root lookup formulas");
             };
             let key = exact_match_key(key, &owner, document).expect("live lookup has an exact key");
-            let counts = key_counts
+            let (counts, has_dates) = key_counts
                 .entry(key_column)
                 .or_insert_with(|| projected_lookup_key_counts(key_column, specs, sheets));
+            // Excel can match a numeric lookup key against a date serial, even for a Work miss.
+            if *has_dates && matches!(key, ExactLookupKey::Number(_)) {
+                return false;
+            }
             // Work uses entity ID order, while MATCH uses worksheet row order.
-            counts.get(&key) == Some(&1)
+            formulas
+                .errors
+                .contains_key(&(row + usize::from(sheet.has_header), col))
+                || counts.get(&key) == Some(&1)
         });
     }
 }
@@ -184,7 +185,7 @@ fn projected_lookup_key_counts(
     column: &ColumnRef,
     specs: &[&CollectionSpec],
     sheets: &[SourceSheet],
-) -> BTreeMap<ExactLookupKey, usize> {
+) -> (BTreeMap<ExactLookupKey, usize>, bool) {
     let (spec, sheet) = specs
         .iter()
         .zip(sheets)
@@ -196,6 +197,7 @@ fn projected_lookup_key_counts(
         .position(|field| field.id == column.field)
         .expect("XLSX exports every field in the collection");
     let mut counts = BTreeMap::new();
+    let mut has_dates = false;
     for row in &sheet.rows {
         let key = match &row[index].value {
             SourceValue::Number { value } => {
@@ -203,11 +205,15 @@ fn projected_lookup_key_counts(
             }
             SourceValue::Text { value } => ExactLookupKey::Text(native_tables_caseless_key(value)),
             SourceValue::Boolean { value } => ExactLookupKey::Boolean(*value),
-            _ => continue,
+            SourceValue::Date { .. } => {
+                has_dates = true;
+                continue;
+            }
+            SourceValue::Empty => continue,
         };
         *counts.entry(key).or_default() += 1;
     }
-    counts
+    (counts, has_dates)
 }
 
 // IF and IFERROR can pass an Auto cell's scalar through to their caller.

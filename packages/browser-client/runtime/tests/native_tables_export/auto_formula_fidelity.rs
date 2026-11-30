@@ -3,7 +3,7 @@ use tachiko_workspace_engine::{
     ColumnCriterion, ComparisonOperator, ConditionalAggregate, FieldRef, RowRank,
 };
 
-use super::{ColumnRef, Document, Expression, FieldType, Number, Value};
+use super::{ColumnRef, Date, Document, Expression, FieldType, Number, Value};
 use super::{add_table, export, field, host_for, xml};
 
 fn number(value: f64) -> Expression {
@@ -191,6 +191,33 @@ fn native_xlsx_auto_lookup_with_reordered_duplicate_keys_exports_cached_value() 
     assert_value_only(
         document,
         &[("c-lookup", r#"<c r="C3" s="0" t="n"><v>10</v></c>"#)],
+    );
+}
+
+#[test]
+fn native_xlsx_numeric_lookup_miss_against_date_key_exports_cached_error() {
+    let mut document = Document::empty("date-key", "Date key");
+    add_table(
+        &mut document,
+        "auto",
+        "auto",
+        "Auto",
+        ["a-key", "b-result", "c-lookup"]
+            .map(|id| field(id, FieldType::Auto, false))
+            .to_vec(),
+        vec![vec![
+            Some(Value::Date(Date::parse("2011-07-05").unwrap())),
+            Some(numeric(20.0)),
+            Some(Value::Formula(lookup(
+                Box::new(number(40729.0)),
+                "b-result",
+                None,
+            ))),
+        ]],
+    );
+    assert_value_only(
+        document,
+        &[("c-lookup", r#"<c r="C2" s="0" t="e"><v>#N/A</v></c>"#)],
     );
 }
 
