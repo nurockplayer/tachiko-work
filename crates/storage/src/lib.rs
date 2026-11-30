@@ -8,6 +8,7 @@ mod portable_package;
 mod presentation;
 mod roproj;
 mod strict_json;
+mod v2_number_token;
 
 use std::{
     fs::{File, OpenOptions},
@@ -398,34 +399,15 @@ fn enforce_normal_direct_json_input_limit(source: &[u8]) -> Result<(), FormatErr
 fn enforce_v2_number_token_limit(source: &str) -> Result<(), FormatError> {
     let bytes = source.as_bytes();
     let mut index = 0;
-    let mut in_string = false;
-    let mut escaped = false;
     while index < bytes.len() {
         let byte = bytes[index];
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_string = false;
-            }
-            index += 1;
-            continue;
-        }
         if byte == b'"' {
-            in_string = true;
-            index += 1;
+            index = v2_number_token::quoted_string_end(bytes, index);
             continue;
         }
         if byte == b'-' || byte.is_ascii_digit() {
             let start = index;
-            index += 1;
-            while index < bytes.len()
-                && matches!(bytes[index], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
-            {
-                index += 1;
-            }
+            index = v2_number_token::number_token_end(bytes, start);
             let actual = index - start;
             if actual > V2_MAX_NUMBER_TOKEN_BYTES {
                 return Err(FormatError::ResourceLimit {
