@@ -254,7 +254,6 @@ impl DesignerRuntime {
                 &[vec![PasteCellInput::Typed(input.clone())]],
             );
         }
-        let field_id = definition.id.clone();
         let value = if definition.field_type == FieldType::Auto {
             auto_input::value(input)?
         } else if matches!(input, ScalarEditInput::Clear) {
@@ -262,70 +261,114 @@ impl DesignerRuntime {
         } else {
             Some(parse_column_initializer(&definition.field_type, input)?)
         };
-        let added_values = if !added.is_empty() && row <= spec.entities.len() {
-            value
-                .iter()
-                .map(|value| (spec.entities[row - 1].clone(), value.clone()))
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
-        let (mut forward, mut inverse) =
-            column_commands(&schema_id, &added, Some((&field_id, &added_values)));
         let mut row_ids = RowIds::new(&self.row_namespace, self.row_serial, "native_table_row");
-        let entity_id = if row > spec.entities.len() {
-            let mut allocated = BTreeSet::new();
-            let mut rows = (spec.entities.len()..row)
-                .map(|_| native_table_row(document, &spec, &mut row_ids, &mut allocated))
-                .collect::<Result<Vec<_>, _>>()?;
-            let entity = rows.last_mut().expect("at least one new row");
-            if let Some(value) = value.clone() {
-                entity.fields.insert(field_id.clone(), value);
-            }
-            let id = entity.id.clone();
-            let (ranks, restore) = tachiko_workspace_engine::row_order::plan_insertion(
+        let mut plan = plan_cell_write(
+            CellWriteContext {
                 document,
-                &schema_id,
-                &mut rows,
-                spec.entities.len(),
-                true,
-            );
-            forward.extend(ranks);
-            inverse.extend(restore);
-            for entity in rows {
-                inverse.push(SemanticCommand::RemoveEntity {
-                    entity: entity.id.clone(),
-                });
-                forward.push(SemanticCommand::AppendEntity { entity });
-            }
-            id
-        } else {
-            let id = spec.entities[row - 1].clone();
-            let target = FieldRef::new(id.clone(), field_id.clone());
-            let before = document.entities[&id].fields.get(&field_id).cloned();
-            // A new column carries its initial value in AppendSchemaField.
-            if added.is_empty() && before != value {
-                let (command, undo) = cell_edit_commands(&target, before.as_ref(), value.as_ref());
-                forward.push(command);
-                inverse.extend(undo);
-            }
-            id
-        };
-        let target = FieldRef::new(entity_id, field_id);
+                spec: &spec,
+                schema_id: &schema_id,
+                field_id: &definition.id,
+                value: value.as_ref(),
+            },
+            &added,
+            row,
+            &mut row_ids,
+        )?;
+        let target = FieldRef::new(plan.entity_id, definition.id.clone());
         let mut displays = Vec::new();
         auto_input::collect_display(&definition.field_type, &target, input, &mut displays);
         if !added.is_empty() {
             // Remove rows/cells before their columns, then restore the original field order.
-            inverse.rotate_left(added.len());
-            inverse.push(SemanticCommand::SetSchemaFieldOrder {
+            plan.inverse.rotate_left(added.len());
+            plan.inverse.push(SemanticCommand::SetSchemaFieldOrder {
                 schema: schema_id,
                 order: schema.field_order.clone(),
             });
         }
-        let publication = self.record_input_edit(expected, forward, inverse, displays)?;
+        let publication = self.record_input_edit(expected, plan.forward, plan.inverse, displays)?;
         self.row_serial = row_ids.serial();
         Ok(publication)
     }
+}
+
+#[derive(Clone, Copy)]
+struct CellWriteContext<'a> {
+    document: &'a crate::Document,
+    spec: &'a crate::CollectionSpec,
+    schema_id: &'a SchemaId,
+    field_id: &'a crate::FieldId,
+    value: Option<&'a crate::Value>,
+}
+
+struct CellWritePlan {
+    entity_id: crate::EntityId,
+    forward: Vec<SemanticCommand>,
+    inverse: Vec<SemanticCommand>,
+}
+
+fn plan_cell_write(
+    context: CellWriteContext<'_>,
+    added: &[FieldDefinition],
+    row: usize,
+    row_ids: &mut RowIds,
+) -> Result<CellWritePlan, DesignerError> {
+    let CellWriteContext {
+        document,
+        spec,
+        schema_id,
+        field_id,
+        value,
+    } = context;
+    let added_values = value
+        .filter(|_| !added.is_empty() && row <= spec.entities.len())
+        .into_iter()
+        .map(|value| (spec.entities[row - 1].clone(), value.clone()))
+        .collect();
+    let (mut forward, mut inverse) =
+        column_commands(schema_id, added, Some((field_id, &added_values)));
+    let entity_id = if row > spec.entities.len() {
+        let mut allocated = BTreeSet::new();
+        let mut rows = (spec.entities.len()..row)
+            .map(|_| native_table_row(document, spec, row_ids, &mut allocated))
+            .collect::<Result<Vec<_>, _>>()?;
+        let entity = rows.last_mut().expect("at least one new row");
+        if let Some(value) = value {
+            entity.fields.insert(field_id.clone(), value.clone());
+        }
+        let id = entity.id.clone();
+        let (ranks, restore) = tachiko_workspace_engine::row_order::plan_insertion(
+            document,
+            schema_id,
+            &mut rows,
+            spec.entities.len(),
+            true,
+        );
+        forward.extend(ranks);
+        inverse.extend(restore);
+        for entity in rows {
+            inverse.push(SemanticCommand::RemoveEntity {
+                entity: entity.id.clone(),
+            });
+            forward.push(SemanticCommand::AppendEntity { entity });
+        }
+        id
+    } else {
+        let id = spec.entities[row - 1].clone();
+        let target = FieldRef::new(id.clone(), field_id.clone());
+        let before = document.entities[&id].fields.get(field_id);
+        // A new column carries its initial value in AppendSchemaField.
+        if added.is_empty() && before != value {
+            let (command, undo) = cell_edit_commands(&target, before, value);
+            forward.push(command);
+            inverse.extend(undo);
+        }
+        id
+    };
+    Ok(CellWritePlan {
+        entity_id,
+        forward,
+        inverse,
+    })
 }
 
 fn positional_formula_commands(
