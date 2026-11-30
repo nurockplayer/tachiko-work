@@ -13,7 +13,6 @@ args	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issu
 args	crates/semantic-core/src/validation.rs	validate_column_conditional	6
 args	crates/semantic-core/src/validation.rs	validate_formula_reference	6
 args	crates/semantic-core/src/validation.rs	validate_value	8
-args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::evaluate_analysis	7
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis	7
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis_pair	12
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::authorize_and_classify_overrides	6
@@ -547,7 +546,7 @@ file	crates/storage/src/portable_package/v1.rs		1042
 file	crates/storage/src/roproj/v1.rs		1401
 file	crates/storage/src/roproj/v2.rs		1595
 file	crates/storage/src/roproj/v3.rs		2903
-file	crates/workspace-engine/src/analysis_operations.rs		1238
+file	crates/workspace-engine/src/analysis_operations.rs		1213
 file	crates/workspace-engine/src/formula_operations.rs		1168
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758

@@ -21,10 +21,13 @@ use crate::{
 
 mod candidate_disclosure;
 mod candidate_domain;
+mod evaluate;
 mod group_key;
 mod predicate_targets;
 mod projection;
 mod selection;
+
+use evaluate::AnalysisDocument;
 
 /// Current finite explicit-EntityId narrowing profile.
 pub const MAX_ANALYSIS_NARROWING_IDS: usize = 64;
@@ -389,9 +392,10 @@ impl PatchLifecycle {
     ) -> Result<AnalysisQueryResult, AnalysisOperationError> {
         let normalized = definition.admit_envelope()?;
         let evaluated = self.evaluate_analysis(
-            document_scope,
-            document,
-            trusted_source,
+            AnalysisDocument {
+                scope: document_scope,
+                document,
+            },
             &normalized,
             principal,
             now,
@@ -434,17 +438,19 @@ impl PatchLifecycle {
     ) -> Result<PairedAnalysisQueryResult, AnalysisOperationError> {
         let normalized = definition.admit_envelope()?;
         let first = self.evaluate_analysis(
-            first_scope,
-            first_document,
-            first_source,
+            AnalysisDocument {
+                scope: first_scope,
+                document: first_document,
+            },
             &normalized,
             first_principal,
             now,
         )?;
         let second = second_lifecycle.evaluate_analysis(
-            second_scope,
-            second_document,
-            second_source,
+            AnalysisDocument {
+                scope: second_scope,
+                document: second_document,
+            },
             &normalized,
             second_principal,
             now,
@@ -466,37 +472,6 @@ impl PatchLifecycle {
             ),
             first: first.outcome,
             second: second.outcome,
-        })
-    }
-
-    fn evaluate_analysis(
-        &self,
-        document_scope: &DocumentScopeId,
-        document: &Document,
-        _trusted_source: (&SemanticRevision, ValidatorConfiguration),
-        definition: &NormalizedAnalysisDefinition,
-        principal: &PrincipalId,
-        now: TrustedInstant,
-    ) -> Result<EvaluatedAnalysis, AnalysisOperationError> {
-        self.require_document(document_scope, document)?;
-        self.require_active_principal(principal)?;
-        let prepared = self.prepare_analysis(document_scope, document, definition);
-        self.require_analysis_query(principal, &prepared.requirements, now)?;
-
-        let (outcome, formula_calculation_used) = if let Some(failure) = prepared.deferred_failure {
-            (AnalysisOutcome::Failure(failure), false)
-        } else {
-            evaluate_authorized(document, definition, &prepared.candidates)
-        };
-
-        // This second check is the final complete-result disclosure gate. The
-        // conservative preauthorization set is intentionally a safe superset
-        // of every actual result/lineage fact this bounded slice can project.
-        self.require_analysis_query(principal, &prepared.requirements, now)?;
-        Ok(EvaluatedAnalysis {
-            outcome,
-            requirements: prepared.requirements,
-            formula_calculation_used,
         })
     }
 
