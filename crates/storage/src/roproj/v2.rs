@@ -22,6 +22,7 @@ mod canonical_entity_shard;
 mod entity_input;
 mod expression_limits;
 mod products_writer;
+mod scoped_field_ids;
 
 pub const ROPROJ_V2_FORMAT_VERSION: u32 = 2;
 // A deepest valid entity is: entity -> fields -> value -> 64 expression
@@ -688,15 +689,7 @@ impl UnorderedRoProjectV2 {
             }
         }
 
-        for schema in &self.schemas {
-            let mut field_ids = BTreeSet::new();
-            for field in &schema.fields {
-                require_id("field id", &field.id)?;
-                if !field_ids.insert(field.id.as_str()) {
-                    return invalid_representation(format!("duplicate field id '{}'", field.id));
-                }
-            }
-        }
+        scoped_field_ids::prove_uniqueness(&self.schemas)?;
 
         let mut entity_ids = BTreeSet::new();
         for entity in &self.entities {
