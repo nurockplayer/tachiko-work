@@ -317,7 +317,6 @@ branches	crates/storage/src/direct_ro/v2.rs	write_expression	33
 branches	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	28
 branches	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	22
 branches	crates/storage/src/roproj/v2.rs	<UnorderedRoProjectV2>::prove_scoped_uniqueness	15
-branches	crates/storage/src/roproj/v2.rs	decode_entities	14
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	30
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	29
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	35
@@ -561,7 +560,7 @@ file	crates/semantic-core/src/validation.rs		1776
 file	crates/storage/src/direct_ro/v2.rs		1392
 file	crates/storage/src/portable_package/v1.rs		1064
 file	crates/storage/src/roproj/v1.rs		1401
-file	crates/storage/src/roproj/v2.rs		1627
+file	crates/storage/src/roproj/v2.rs		1602
 file	crates/storage/src/roproj/v3.rs		2903
 file	crates/workspace-engine/src/analysis_operations.rs		1260
 file	crates/workspace-engine/src/formula_operations.rs		1209
