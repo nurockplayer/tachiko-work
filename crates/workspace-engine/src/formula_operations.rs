@@ -3,6 +3,7 @@
 //! These Rust shapes are in-process implementation details. They preserve the
 //! Accepted logical behavior without defining a public wire or SDK contract.
 
+mod reasoning_facts;
 mod scenario_evaluation;
 mod scenario_formula_target;
 mod update_disclosure;
@@ -22,7 +23,7 @@ use crate::patch_lifecycle::{
 use crate::{
     CalculationFailure, CalculationOutcome, Document, DocumentId, Expression, FieldRef, Number,
     SemanticChange, ValidationReport, Value, WorkspaceError, bind_formula_update_unbound,
-    calculate_complete, formula_inverse_restore_candidate, validation_report,
+    formula_inverse_restore_candidate,
 };
 
 /// Current finite scenario envelope profile. The exact threshold is
@@ -341,6 +342,14 @@ impl FormulaInverseRestoreRequest {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FormulaReasoningSubject<'a> {
+    document_scope: &'a DocumentScopeId,
+    document: &'a Document,
+    target: &'a FieldRef,
+    principal: &'a PrincipalId,
+}
+
 impl PatchLifecycle {
     /// Query one formula through existing formula, validation, and Grant authority.
     ///
@@ -376,7 +385,7 @@ impl PatchLifecycle {
             });
         };
 
-        let mut requirements = BTreeSet::from([self.field_or_document_requirement(
+        let requirements = BTreeSet::from([self.field_or_document_requirement(
             document_scope,
             document,
             OperationFamily::FormulaReasoning,
@@ -387,53 +396,17 @@ impl PatchLifecycle {
                 let Value::Formula(expression) = formula else {
                     unreachable!("formula reasoning applicability checked above")
                 };
-                let calculation = calculate_complete(document);
-                let direct_inputs = calculation_dependencies_of(&calculation, target)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                let direct_dependents = calculation_direct_dependents(&calculation, target);
-                let affected_subjects = calculation_affected_by(&calculation, target);
-                for field in direct_inputs
-                    .iter()
-                    .chain(&direct_dependents)
-                    .chain(&affected_subjects)
-                {
-                    requirements.insert(self.field_or_document_requirement(
+                FormulaReasoningOutcome::Formula(self.formula_reasoning_facts(
+                    FormulaReasoningSubject {
                         document_scope,
                         document,
-                        OperationFamily::FormulaReasoning,
-                        field,
-                    ));
-                }
-                let calculation = calculation_for(&calculation, target);
-                for field in calculation_evidence_subjects(&calculation) {
-                    requirements.insert(self.field_or_document_requirement(
-                        document_scope,
-                        document,
-                        OperationFamily::FormulaReasoning,
-                        &field,
-                    ));
-                }
-                self.require_query_projection(principal, &requirements, now)?;
-                let report = validation_report(document);
-                let complete_validation = self.complete_validation_projection(
-                    document_scope,
-                    document,
-                    OperationFamily::FormulaReasoning,
-                    principal,
+                        target,
+                        principal,
+                    },
+                    requirements,
+                    expression,
                     now,
-                    report,
-                );
-                FormulaReasoningOutcome::Formula(FormulaReasoningFacts {
-                    target: target.clone(),
-                    expression: expression.clone(),
-                    direct_inputs,
-                    direct_dependents,
-                    affected_subjects,
-                    calculation,
-                    validation_report: complete_validation,
-                })
+                )?)
             }
             other => {
                 self.require_query_projection(principal, &requirements, now)?;
