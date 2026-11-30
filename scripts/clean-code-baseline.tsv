@@ -1,6 +1,5 @@
 rule	path	item	ceiling
 args	crates/ai-api/src/security_boundary.rs	submit_semantic_proposal	6
-args	crates/cli/src/commands.rs	analyze_query	7
 args	crates/diff-engine/src/canonical_delta.rs	canonical_delta_scoped	6
 args	crates/diff-engine/src/lib.rs	compare_entities	6
 args	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	6
@@ -122,7 +121,6 @@ body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	107
 body	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	110
 body	crates/storage/src/roproj/v3.rs	write_definition	65
 body	crates/storage/src/roproj/v3.rs	write_expression	215
-body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_formula_reasoning	91
 body	crates/workspace-engine/src/lib.rs	drop_expression_iteratively	63
 body	crates/workspace-engine/src/lib.rs	explain_field	61
 body	crates/workspace-engine/src/lib.rs	formula_diagnostics	87
@@ -502,7 +500,7 @@ depth	packages/browser-client/runtime/src/lib.rs	process_wire_request	4
 depth	packages/browser-client/runtime/src/native_tables_export.rs	write_formulas	4
 depth	packages/browser-client/runtime/src/wasm.rs	export_spreadsheet	4
 depth	packages/browser-client/runtime/src/wasm.rs	process_project_candidate	4
-file	crates/cli/src/commands.rs		1488
+file	crates/cli/src/commands.rs		1444
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
 file	crates/formula-engine/src/evaluation.rs		1210
@@ -515,7 +513,7 @@ file	crates/storage/src/portable_package/v1.rs		1042
 file	crates/storage/src/roproj/v1.rs		1399
 file	crates/storage/src/roproj/v2.rs		1593
 file	crates/storage/src/roproj/v3.rs		2903
-file	crates/workspace-engine/src/formula_operations.rs		1121
+file	crates/workspace-engine/src/formula_operations.rs		1094
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758
 file	crates/workspace-engine/src/resident_session.rs		1767
@@ -555,7 +553,6 @@ inline-test	packages/browser-client/runtime/src/save_size.rs	iferror_tests[cfg(t
 inline-test	packages/browser-client/runtime/src/wasm.rs	native_tables_parity_tests[cfg(all(test,not(target_arch="wasm32")))]	85
 inline-test	packages/browser-client/runtime/src/wasm.rs	row_rank_parity_tests[cfg(all(test,not(target_arch="wasm32")))]	251
 pub	crates/formula-engine/src/lib.rs		70
-pub	crates/merge-engine/src/lib.rs		47
 pub	crates/semantic-core/src/model.rs		112
 pub	crates/workspace-engine/src/formula_operations.rs		69
 pub	crates/workspace-engine/src/lib.rs		177
