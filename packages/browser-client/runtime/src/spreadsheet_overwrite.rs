@@ -12,26 +12,39 @@ use crate::{
     SpreadsheetExportProjection,
 };
 
+mod source;
 mod xml_part;
 
-pub(super) type OverwriteProof = Result<Vec<String>, Vec<FidelityFinding>>;
+pub(super) struct OverwriteProof {
+    regenerated: Result<Vec<String>, Vec<FidelityFinding>>,
+    source: Result<std::sync::Arc<source::Original>, FidelityFinding>,
+}
 
 pub(super) fn remember(
     candidate: Option<&mut DesignerRuntime>,
-    original: Option<&[u8]>,
+    original: Option<(&[u8], Vec<u32>)>,
     response: &DesignerResponse,
 ) {
-    if let (Some(candidate), Some(original)) = (candidate, original) {
+    if let (Some(candidate), Some((original, offsets))) = (candidate, original) {
         let ledger = match response {
             DesignerResponse::Imported(imported) => &imported.ledger,
             DesignerResponse::ImportedWindow(imported) => &imported.ledger,
             _ => unreachable!("an installed XLSX has an import reply"),
         };
-        candidate.xlsx_overwrite = Some(prove(candidate, original, ledger));
+        candidate.xlsx_overwrite = Some(OverwriteProof {
+            regenerated: prove(candidate, original, ledger),
+            source: source::Original::new(candidate, original, offsets)
+                .map(std::sync::Arc::new)
+                .map_err(|error| finding("xlsx_source_unverified", "workbook", error.to_string())),
+        });
     }
 }
 
-fn prove(runtime: &DesignerRuntime, original: &[u8], ledger: &[FidelityFinding]) -> OverwriteProof {
+fn prove(
+    runtime: &DesignerRuntime,
+    original: &[u8],
+    ledger: &[FidelityFinding],
+) -> Result<Vec<String>, Vec<FidelityFinding>> {
     let mut findings: Vec<_> = ledger
         .iter()
         .filter(|finding| finding.code == "rows_above_header_skipped")
@@ -187,14 +200,18 @@ pub(super) fn reopen_working_size(
         .expect("XLSX has resident metadata");
     let (mut candidate, opened) =
         crate::admit_imported_project_working_size(&snapshot.bytes, occurrence_id, &metadata)?;
-    candidate.xlsx_overwrite = Some(match proof {
+    let regenerated = match &proof.regenerated {
         Ok(_) => {
             // The untouched export already matched the source. Verify the
             // reopened representation against it before carrying the proof.
             let (verified, _) = encode(runtime, &expected.revision)?;
             prove(&candidate, &verified, &[])
         }
-        Err(_) => proof.clone(),
+        Err(findings) => Err(findings.clone()),
+    };
+    candidate.xlsx_overwrite = Some(OverwriteProof {
+        regenerated,
+        source: proof.source.clone(),
     });
     Ok((candidate, DesignerResponse::OpenedWindow(Box::new(opened))))
 }
@@ -232,7 +249,15 @@ pub(super) fn export(
         .xlsx_overwrite
         .as_ref()
         .ok_or_else(source_unavailable)?;
+    let source = proof
+        .source
+        .as_ref()
+        .map_err(|error| refusal(vec![error.clone()]))?;
+    if let Some((bytes, ledger)) = source.export_edits(runtime)? {
+        return receipt(revision, bytes, ledger);
+    }
     let original = proof
+        .regenerated
         .as_ref()
         .map_err(|findings| refusal(findings.clone()))?;
     let (bytes, ledger) = encode(runtime, revision)?;
@@ -264,6 +289,14 @@ pub(super) fn export(
     if !findings.is_empty() {
         return Err(refusal(findings));
     }
+    receipt(revision, bytes, ledger)
+}
+
+fn receipt(
+    revision: &str,
+    bytes: Vec<u8>,
+    ledger: Vec<FidelityFinding>,
+) -> Result<(SpreadsheetExportProjection, Vec<u8>), DesignerError> {
     crate::enforce_project_transfer_limit(bytes.len())?;
     let receipt = SpreadsheetExportProjection {
         revision: revision.to_owned(),

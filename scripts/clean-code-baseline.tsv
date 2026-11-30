@@ -525,7 +525,7 @@ file	packages/browser-client/runtime/src/interop_adapter.rs		6466
 file	packages/browser-client/runtime/src/interop_document.rs		5522
 file	packages/browser-client/runtime/src/lib.rs		13098
 file	packages/browser-client/runtime/src/save_size.rs		922
-file	packages/browser-client/runtime/src/wasm.rs		1221
+file	packages/browser-client/runtime/src/wasm.rs		1218
 inline-test	crates/formula-engine/src/lib.rs	causal_visits[cfg(test)]	16
 inline-test	crates/formula-engine/src/lib.rs	column_walk_counter[cfg(test)]	17
 inline-test	crates/semantic-core/src/model.rs	tests[cfg(test)]	62

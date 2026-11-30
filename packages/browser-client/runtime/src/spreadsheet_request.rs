@@ -99,6 +99,20 @@ pub(super) struct SpreadsheetImport {
 }
 
 impl SpreadsheetImport {
+    pub(super) fn overwrite_source<'a>(
+        &self,
+        bytes: &'a [u8],
+        workbook: &SourceWorkbook,
+    ) -> Option<(&'a [u8], Vec<u32>)> {
+        let original = self.original(bytes).filter(|_| self.install)?;
+        let offsets = workbook
+            .sheets
+            .iter()
+            .map(|sheet| sheet.layout.rows_above_header)
+            .collect();
+        Some((original, offsets))
+    }
+
     pub(super) fn original<'a>(&self, bytes: &'a [u8]) -> Option<&'a [u8]> {
         matches!(self.format, SpreadsheetFormat::Xlsx).then_some(bytes)
     }

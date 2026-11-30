@@ -3,8 +3,10 @@ use std::{collections::BTreeMap, fmt::Write};
 use tachiko_formula_engine::CellFailureCode;
 
 use super::{
-    InteropError, OutputProfile, Result, SourceCell, SourceSheet, SourceValue, SourceWorkbook,
-    column_name, escape, escape_xstring, fail, future_ooxml_formula, grid_visibility, output_style,
+    FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck, OutputProfile, REL,
+    Result, SourceCell, SourceSheet, SourceValue, SourceWorkbook, column_name, escape,
+    escape_xstring, fail, finding, future_ooxml_formula, grid_visibility, native_tables_compatibility,
+    output_style, worksheet_path, xml_part,
 };
 
 /// Cached XLSX errors by zero-based row and column, including the header.
@@ -175,4 +177,65 @@ fn write_sheet_cells(
         .expect("worksheet XML sink is infallible");
     }
     Ok(())
+}
+
+pub(crate) fn source_sheet_paths(
+    parts: &BTreeMap<String, Vec<u8>>,
+    working: bool,
+) -> Result<Vec<String>> {
+    let workbook = xml_part(parts, "xl/workbook.xml", "workbook", MAIN, working)?;
+    let relationships = xml_part(
+        parts,
+        "xl/_rels/workbook.xml.rels",
+        "Relationships",
+        REL,
+        working,
+    )?;
+    let rels = relationships
+        .kids("Relationship")
+        .map(|relationship| {
+            (
+                relationship
+                    .attr("Id")
+                    .expect("admitted relationship")
+                    .to_owned(),
+                relationship,
+            )
+        })
+        .collect();
+    workbook
+        .child("sheets")
+        .expect("admitted workbook")
+        .kids("sheet")
+        .map(|sheet| worksheet_path(sheet, &rels))
+        .collect()
+}
+
+pub(crate) fn overwrite_scalar(
+    value: SourceValue,
+    location: &str,
+) -> std::result::Result<(&'static str, String), FidelityFinding> {
+    let checked = native_tables_compatibility(NativeTablesCheck::Cell(&value), location)?;
+    if checked.precision_loss {
+        return Err(finding(
+            FidelityCategory::LossyOnExport,
+            "native_tables_xlsx_precision_loss",
+            location,
+            "Excel may round this Number to 15 significant decimal digits.",
+            true,
+        ));
+    }
+    let cell = SourceCell {
+        value,
+        ..SourceCell::default()
+    };
+    Ok(content(&cell, OutputProfile::Shared, None, None))
+}
+
+pub(crate) fn nonplain_shared_strings(bytes: &[u8], working: bool) -> Result<Vec<bool>> {
+    let strings = super::parse_xml_profile(bytes, working)?;
+    Ok(strings
+        .kids("si")
+        .map(|item| item.children.len() != 1 || item.child("t").is_none())
+        .collect())
 }
