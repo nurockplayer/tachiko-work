@@ -4,6 +4,9 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Keep exact-match lookup formulas in XLSX when Excel can reproduce the
+  cached result, including Sheet N16's missing-key `#N/A`.
+
 ## [1.0.0] - 2026-11-30
 
 Work 1.0 supports blank headerless workbooks with sparse edits, first-row header
