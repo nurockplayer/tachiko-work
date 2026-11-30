@@ -64,7 +64,10 @@ fn has_cell_content(bytes: &[u8]) -> Result<bool, DesignerError> {
             Event::Start(tag) if tag.local_name().as_ref() == b"is" => return Ok(true),
             Event::Start(tag)
                 if tag.local_name().as_ref() == b"v"
-                    && !reader.read_text(tag.name()).map_err(package_error)?.is_empty() =>
+                    && !reader
+                        .read_text(tag.name())
+                        .map_err(package_error)?
+                        .is_empty() =>
             {
                 return Ok(true);
             }
