@@ -115,12 +115,9 @@ body	crates/semantic-core/src/model.rs	<Expression>::expression_type_with_auto	7
 body	crates/semantic-core/src/presentation.rs	<PresentationError as fmt::Display>::fmt	102
 body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_entities	83
 body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	97
-body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	97
 body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value	72
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	93
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	92
-body	crates/storage/src/direct_ro/v2.rs	write_expression	140
-body	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	93
 body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	118
 body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	89
 body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	107
@@ -128,7 +125,6 @@ body	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	110
 body	crates/storage/src/roproj/v3.rs	write_definition	65
 body	crates/storage/src/roproj/v3.rs	write_expression	215
 body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_formula_reasoning	91
-body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_number_override_scenario	98
 body	crates/workspace-engine/src/lib.rs	drop_expression_iteratively	63
 body	crates/workspace-engine/src/lib.rs	explain_field	61
 body	crates/workspace-engine/src/lib.rs	formula_diagnostics	87
@@ -265,7 +261,6 @@ branches	crates/diff-engine/src/lib.rs	compare_schema	17
 branches	crates/diff-engine/src/lib.rs	render_change	17
 branches	crates/diff-engine/src/lib.rs	require_diff_supported	17
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::calculated	25
-branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::condition	18
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::failed_required_references	20
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	40
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_cycle_witness	22
@@ -285,11 +280,9 @@ branches	crates/semantic-core/src/model.rs	<Expression>::expression_type_with_au
 branches	crates/semantic-core/src/model.rs	<Expression>::reference_uses	20
 branches	crates/semantic-core/src/presentation.rs	<PresentationError as fmt::Display>::fmt	22
 branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	23
-branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	15
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	26
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	24
-branches	crates/storage/src/direct_ro/v2.rs	write_expression	33
-branches	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	22
+branches	crates/storage/src/direct_ro/v2.rs	write_expression	24
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	30
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	29
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	35
@@ -461,7 +454,6 @@ depth	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	7
 depth	crates/formula-engine/src/lib.rs	pregraph_failures	5
 depth	crates/semantic-core/src/model.rs	<Expression>::reference_uses	4
 depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	4
-depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	4
 depth	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	5
 depth	crates/storage/src/roproj/v3.rs	write_constraint	4
 depth	crates/workspace-engine/src/lib.rs	preflight_formula_projections	4
@@ -520,19 +512,19 @@ depth	packages/browser-client/runtime/src/wasm.rs	process_project_candidate	4
 file	crates/cli/src/commands.rs		1488
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
-file	crates/formula-engine/src/evaluation.rs		1235
+file	crates/formula-engine/src/evaluation.rs		1210
 file	crates/formula-engine/src/lib.rs		3115
 file	crates/formula-engine/src/parser.rs		1129
 file	crates/merge-engine/src/lib.rs		859
 file	crates/semantic-core/src/model.rs		1515
-file	crates/semantic-core/src/validation.rs		1674
-file	crates/storage/src/direct_ro/v2.rs		1319
+file	crates/semantic-core/src/validation.rs		1636
+file	crates/storage/src/direct_ro/v2.rs		1141
 file	crates/storage/src/portable_package/v1.rs		1042
 file	crates/storage/src/roproj/v1.rs		1399
 file	crates/storage/src/roproj/v2.rs		1593
 file	crates/storage/src/roproj/v3.rs		2903
 file	crates/workspace-engine/src/analysis_operations.rs		1213
-file	crates/workspace-engine/src/formula_operations.rs		1168
+file	crates/workspace-engine/src/formula_operations.rs		1125
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758
 file	crates/workspace-engine/src/resident_session.rs		1767
@@ -561,7 +553,6 @@ inline-test	packages/browser-client/runtime/src/interop_adapter.rs	future_ooxml_
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	ledger_cap_tests[cfg(test)]	263
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_output_tests[cfg(test)]	988
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	xstring_tests[cfg(test)]	233
-inline-test	packages/browser-client/runtime/src/interop_date_format.rs	tests[cfg(test)]	24
 inline-test	packages/browser-client/runtime/src/interop_document.rs	extremum_tests[cfg(test)]	92
 inline-test	packages/browser-client/runtime/src/interop_document.rs	import_dependency_tests[cfg(test)]	315
 inline-test	packages/browser-client/runtime/src/interop_document.rs	import_id_tests[cfg(test)]	31
@@ -602,7 +593,6 @@ reason	crates/semantic-core/src/instrumentation.rs	enabled[cfg(feature="capacity
 reason	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value allow(clippy::too_many_arguments)	1
 reason	crates/semantic-core/tests/diagnostic_contract.rs	duplicate_keys_identify_distinct_store_entries_when_declared_ids_match allow(clippy::too_many_lines)	1
 reason	crates/storage/src/direct_ro/v2.rs	deserialize_round_digits allow(clippy::cast_possible_truncation,clippy::cast_sign_loss)	1
-reason	crates/storage/src/direct_ro/v2.rs	write_expression allow(clippy::too_many_lines)	1
 reason	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	issue_175_admit_a0_a1 allow(dead_code) cfg_attr(test)	1
 reason	crates/storage/src/roproj/v1/issue_175_research.rs	admit_one_pass_host allow(clippy::too_many_lines)	1
 reason	crates/storage/src/roproj/v1/issue_175_research.rs	admit_one_pass_host_controlled allow(clippy::too_many_arguments,clippy::too_many_lines)	1
