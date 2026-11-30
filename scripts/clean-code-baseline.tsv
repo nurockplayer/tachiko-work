@@ -146,7 +146,6 @@ body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	107
 body	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	110
 body	crates/storage/src/roproj/v3.rs	write_definition	65
 body	crates/storage/src/roproj/v3.rs	write_expression	215
-body	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::prepare_analysis	76
 body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::propose_formula_update	71
 body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_formula_reasoning	91
 body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_number_override_scenario	98
@@ -335,7 +334,6 @@ branches	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	46
 branches	crates/storage/src/roproj/v3.rs	validate_text_literals	14
 branches	crates/storage/src/roproj/v3.rs	write_expression	48
 branches	crates/storage/src/roproj/v3.rs	write_schema	14
-branches	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::prepare_analysis	15
 branches	crates/workspace-engine/src/keyed_grouped_sum_operations.rs	evaluate_keyed_grouped_sum	44
 branches	crates/workspace-engine/src/lib.rs	explain_field	17
 branches	crates/workspace-engine/src/lib.rs	formula_diagnostics	28
@@ -572,7 +570,7 @@ file	crates/storage/src/portable_package/v1.rs		1064
 file	crates/storage/src/roproj/v1.rs		1401
 file	crates/storage/src/roproj/v2.rs		1627
 file	crates/storage/src/roproj/v3.rs		2903
-file	crates/workspace-engine/src/analysis_operations.rs		1260
+file	crates/workspace-engine/src/analysis_operations.rs		1238
 file	crates/workspace-engine/src/formula_operations.rs		1219
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758
