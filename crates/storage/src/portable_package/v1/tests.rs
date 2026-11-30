@@ -30,14 +30,15 @@ fn empty_v3_roundtrip_keeps_definitions_and_all_empty_shards() {
     let decoded = decode(&bytes).unwrap();
     assert_eq!(decoded.tree(), &tree);
     assert_eq!(encode(decoded.tree()).unwrap(), bytes);
+    let files_without_definitions = tree
+        .files()
+        .iter()
+        .filter(|file| file.path() != "definitions.json")
+        .map(|file| (file.path().to_owned(), file.bytes().to_vec()))
+        .collect::<Vec<_>>();
     assert_ne!(
         payload_root(&tree),
-        calculate_payload_root(
-            tree.files()
-                .iter()
-                .filter(|file| file.path() != "definitions.json")
-                .map(|file| (file.path(), file.bytes()))
-        )
+        payload_root_from_files(&files_without_definitions, 3)
     );
 }
 

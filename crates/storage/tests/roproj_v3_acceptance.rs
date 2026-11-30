@@ -5,7 +5,7 @@ use tachiko_semantic_core::{
     ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate, Date, Document, Entity,
     Expression, FieldConstraint, FieldDefinition, FieldType, KeyedGroupedSumDefinition,
     KeyedGroupedSumOrdersBinding, KeyedGroupedSumProductsBinding, MAX_EXPRESSION_DEPTH, Number,
-    Schema, Value, validate_document,
+    PresentationStore, Schema, Value, validate_document,
 };
 use tachiko_storage::{
     CanonicalRoProjectV3, FormatError, decode_roproj_current, decode_roproj_v2, decode_roproj_v3,
@@ -560,7 +560,7 @@ fn wrong_version_dispatch_precedes_schema_interpretation() {
 #[test]
 fn v4_formula_dtos_are_canonical_and_keep_v3_strict() {
     let mut document = fixture();
-    let presentation = Default::default();
+    let presentation = PresentationStore::default();
     let v3 = encode_roproj_v3(&document).unwrap();
     assert_eq!(encode_roproj_current(&document, &presentation).unwrap(), v3);
     assert_eq!(decode_roproj_current(&v3).unwrap(), document);
@@ -609,7 +609,7 @@ fn v4_formula_dtos_are_canonical_and_keep_v3_strict() {
     let entity = v4
         .files()
         .iter()
-        .find(|file| file.path().ends_with(".jsonl") && !file.bytes().is_empty())
+        .find(|file| file.path().starts_with("entities/") && !file.bytes().is_empty())
         .unwrap();
     let entity = std::str::from_utf8(entity.bytes()).unwrap();
     for wire in [

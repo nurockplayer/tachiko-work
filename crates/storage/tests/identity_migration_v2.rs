@@ -87,6 +87,10 @@ fn set_first_formula(document: &mut Document, expression: Expression) {
     *formula = Value::Formula(expression);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The legacy fixture explicitly encodes supported nodes and rejects newer ones"
+)]
 fn expression_json(expression: &Expression) -> serde_json::Value {
     match expression {
         Expression::Number(number) => serde_json::json!({"op": "number", "args": number.get()}),
