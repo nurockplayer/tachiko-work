@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, io::Write, ops::Range, str};
+use std::{borrow::Cow, collections::BTreeMap, io::Write, ops::Range, str};
 
 use quick_xml::{
     NsReader, Reader,
@@ -608,7 +608,7 @@ fn tag_with_attrs<'a>(tag: &'a BytesStart<'_>, excluded: &[&[u8]]) -> BytesStart
 fn decoded_attr(tag: &BytesStart<'_>, name: &[u8]) -> Result<Option<String>, DesignerError> {
     tag.try_get_attribute(name)
         .map_err(package_error)?
-        .map(|attribute| attribute.unescape_value().map(|value| value.into_owned()))
+        .map(|attribute| attribute.unescape_value().map(Cow::into_owned))
         .transpose()
         .map_err(package_error)
 }
