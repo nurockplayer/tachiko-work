@@ -1,5 +1,6 @@
 //! Ordered immutable partitions shared by retained calculation revisions.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::fmt;
 use std::ops::{Bound, Index, RangeBounds};
@@ -16,6 +17,15 @@ type Iter<'a, K, V> = std::iter::FlatMap<
 
 type DifferingEntry<'a, K, V> = (&'a K, Option<&'a V>, Option<&'a V>);
 
+fn compare_peeked_keys<K: Ord>(before: Option<&K>, after: Option<&K>) -> Option<Ordering> {
+    match (before, after) {
+        (Some(a), Some(b)) => Some(a.cmp(b)),
+        (Some(_), None) => Some(Ordering::Less),
+        (None, Some(_)) => Some(Ordering::Greater),
+        (None, None) => None,
+    }
+}
+
 /// Merge-compare one overlapping directory range, retaining only differences.
 fn compare_entries<'a, K: Ord, V: PartialEq>(
     before: impl Iterator<Item = (&'a K, &'a V)>,
@@ -30,25 +40,25 @@ fn compare_entries<'a, K: Ord, V: PartialEq>(
         {
             *reads += usize::from(before.peek().is_some()) + usize::from(after.peek().is_some());
         }
-        let order = match (before.peek(), after.peek()) {
-            (Some((a, _)), Some((b, _))) => a.cmp(b),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => break,
+        let Some(order) = compare_peeked_keys(
+            before.peek().map(|(key, _)| *key),
+            after.peek().map(|(key, _)| *key),
+        ) else {
+            break;
         };
         match order {
-            std::cmp::Ordering::Equal => {
+            Ordering::Equal => {
                 let (a, av) = before.next().expect("peeked before entry");
                 let (_, bv) = after.next().expect("peeked after entry");
                 if av != bv {
                     differences.push((a, Some(av), Some(bv)));
                 }
             }
-            std::cmp::Ordering::Less => {
+            Ordering::Less => {
                 let (key, value) = before.next().expect("peeked before entry");
                 differences.push((key, Some(value), None));
             }
-            std::cmp::Ordering::Greater => {
+            Ordering::Greater => {
                 let (key, value) = after.next().expect("peeked after entry");
                 differences.push((key, None, Some(value)));
             }

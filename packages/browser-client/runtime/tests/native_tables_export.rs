@@ -1995,31 +1995,38 @@ fn native_tables_formula_cells_export_formulas_to_xlsx_and_computed_values_to_cs
 }
 
 #[test]
-fn native_xlsx_writes_typed_errors_for_live_formulas_and_value_only_lookups() {
+fn native_xlsx_writes_formulas_with_cached_errors_for_sheet_n16() {
     let mut document = Document::empty("formula-errors", "Formula errors");
     let number = |value| Expression::Number(Number::new(value).unwrap());
+    let numeric = |value| Some(Value::Number(Number::new(value).unwrap()));
+    let lookup = |key| {
+        Some(Value::Formula(Expression::Lookup {
+            key: Box::new(number(key)),
+            key_column: ColumnRef::new("errors", "a-key"),
+            result_column: ColumnRef::new("errors", "b-result"),
+            if_missing: None,
+        }))
+    };
     add_table(
         &mut document,
         "errors",
         "errors",
         "Errors",
-        ["a-key", "b-result", "c-division", "d-lookup"]
+        ["a-key", "b-result", "c-formula"]
             .map(|id| field(id, FieldType::Auto, false))
             .to_vec(),
-        vec![vec![
-            Some(Value::Number(Number::new(2.0).unwrap())),
-            Some(Value::Number(Number::new(9.0).unwrap())),
-            Some(Value::Formula(Expression::Divide {
-                left: Box::new(number(1.0)),
-                right: Box::new(number(0.0)),
-            })),
-            Some(Value::Formula(Expression::Lookup {
-                key: Box::new(number(999.0)),
-                key_column: ColumnRef::new("errors", "a-key"),
-                result_column: ColumnRef::new("errors", "b-result"),
-                if_missing: None,
-            })),
-        ]],
+        vec![
+            vec![
+                numeric(1.0),
+                Some(Value::Text("Still editable".into())),
+                Some(Value::Formula(Expression::Divide {
+                    left: Box::new(number(1.0)),
+                    right: Box::new(number(0.0)),
+                })),
+            ],
+            vec![numeric(2.0), numeric(20.0), lookup(2.0)],
+            vec![numeric(3.0), numeric(30.0), lookup(999.0)],
+        ],
     );
     document.schemas.get_mut("errors").unwrap().headerless = true;
     let mut host = host_for(document);
@@ -2031,7 +2038,15 @@ fn native_xlsx_writes_typed_errors_for_live_formulas_and_value_only_lookups() {
         "{sheet}"
     );
     assert!(
-        sheet.contains(r#"<c r="D1" s="0" t="e"><v>#N/A</v></c>"#),
+        sheet.contains(
+            r#"<c r="C2" s="0" t="n"><f>INDEX(&apos;Errors&apos;!$B$1:$B$3,MATCH(2,&apos;Errors&apos;!$A$1:$A$3,0))</f><v>20</v></c>"#
+        ),
+        "{sheet}"
+    );
+    assert!(
+        sheet.contains(
+            r#"<c r="C3" s="0" t="e"><f>INDEX(&apos;Errors&apos;!$B$1:$B$3,MATCH(999,&apos;Errors&apos;!$A$1:$A$3,0))</f><v>#N/A</v></c>"#
+        ),
         "{sheet}"
     );
 }
