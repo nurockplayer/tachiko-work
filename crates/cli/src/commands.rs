@@ -16,9 +16,9 @@ use tachiko_storage::{
     read_portable_package_source, to_canonical_string,
 };
 use tachiko_workspace_engine::analysis_operations::{
-    AnalysisDefinition, AnalysisDerivation, AnalysisFailure, AnalysisGroupKey, AnalysisOutcome,
-    AnalysisPredicate, AnalysisPredicateOperator, AnalysisProjection, AnalysisResultRequest,
-    AnalysisResultValue, NumericAggregateOutcome, PredicateOperand,
+    AnalysisDerivation, AnalysisFailure, AnalysisGroupKey, AnalysisOutcome, AnalysisPredicate,
+    AnalysisPredicateOperator, AnalysisProjection, AnalysisResultRequest, AnalysisResultValue,
+    NumericAggregateOutcome, PredicateOperand,
 };
 use tachiko_workspace_engine::{
     CalculationFailure, ColumnFailure, Document, EditPreview, ExpressionComplexityError,
@@ -48,6 +48,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod analysis_predicate;
+mod analysis_query_input;
 mod metric_incomplete;
 #[path = "schema_field_change_output.rs"]
 mod schema_field_change_output;
@@ -366,22 +367,27 @@ pub fn analyze_validation(
     ))
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct AnalysisQueryInput<'a> {
+    pub(super) schema: &'a str,
+    pub(super) entities: &'a [String],
+    pub(super) predicates: &'a [String],
+    pub(super) group_by: Option<&'a str>,
+    pub(super) results: &'a [String],
+}
+
 /// Run the provisional bounded typed Analysis Query adapter.
 ///
 /// All request syntax and the disclosure-independent envelope are admitted
 /// before either source is loaded. Semantic failures returned by the engine
 /// remain successful structured JSON so callers never receive a partial
 /// projection.
-pub fn analyze_query(
+pub(super) fn analyze_query(
     path: &Path,
-    schema: &str,
-    entities: &[String],
-    predicates: &[String],
-    group_by: Option<&str>,
-    results: &[String],
+    input: AnalysisQueryInput<'_>,
     compare: Option<&Path>,
 ) -> Result<String, CommandError> {
-    let definition = parse_analysis_definition(schema, entities, predicates, group_by, results)?;
+    let definition = analysis_query_input::parse_definition(input)?;
     definition
         .admit_envelope()
         .map_err(tachiko_workspace_engine::analysis_operations::AnalysisOperationError::from)?;
@@ -420,56 +426,6 @@ pub fn analyze_query(
         analysis_result_output(&result)
     };
     canonical_output(&output)
-}
-
-fn parse_analysis_definition(
-    schema: &str,
-    entities: &[String],
-    predicates: &[String],
-    group_by: Option<&str>,
-    results: &[String],
-) -> Result<AnalysisDefinition, CommandError> {
-    let schema = tachiko_workspace_engine::SchemaId::from(parse_analysis_id("schema", schema)?);
-    let narrowing = if entities.is_empty() {
-        None
-    } else {
-        Some(
-            entities
-                .iter()
-                .map(|entity| {
-                    parse_analysis_id("entity", entity)
-                        .map(tachiko_workspace_engine::EntityId::from)
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        )
-    };
-    let predicates = predicates
-        .iter()
-        .map(|predicate| parse_analysis_predicate(predicate))
-        .collect::<Result<Vec<_>, _>>()?;
-    let group_by = group_by
-        .map(|field| {
-            parse_analysis_id("group-by", field).map(tachiko_workspace_engine::FieldId::from)
-        })
-        .transpose()?;
-    let results = results
-        .iter()
-        .map(|result| parse_analysis_result(result))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(AnalysisDefinition::new(
-        schema, narrowing, predicates, group_by, results,
-    ))
-}
-
-fn parse_analysis_id(kind: &'static str, value: &str) -> Result<String, CommandError> {
-    if value.is_empty() {
-        return Err(CommandError::InvalidAnalysisSyntax {
-            kind,
-            value: value.to_owned(),
-            expected: "a non-empty stable ID",
-        });
-    }
-    Ok(value.to_owned())
 }
 
 pub fn set_document(
