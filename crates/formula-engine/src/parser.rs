@@ -7,6 +7,7 @@ use thiserror::Error;
 
 mod comparison;
 mod conditional_arguments;
+mod extended_call;
 mod reference;
 
 use reference::{Suffix, invalid_identifier_position};
@@ -918,35 +919,8 @@ impl<'input> Parser<'input> {
         let open = self.position;
         self.expect(b'(', "expected '(' after function name")?;
         self.record_node(start)?;
-        let mut arguments = self.with_nesting(open, |parser| {
-            let mut arguments = Vec::new();
-            parser.skip_whitespace();
-            if parser.peek() != Some(b')') {
-                loop {
-                    arguments.push(parser.parse_comparison()?);
-                    parser.skip_whitespace();
-                    if parser.peek() != Some(b',') {
-                        break;
-                    }
-                    parser.position += 1;
-                }
-            }
-            parser.expect(b')', "expected ')' after function arguments")?;
-            Ok(arguments)
-        })?;
-        let valid_arity = match name {
-            "IF" => arguments.len() == 3,
-            "IFERROR" | "ROUND" | "ROUNDUP" | "ROUNDDOWN" | "DAYS" => arguments.len() == 2,
-            "WEEKDAY" => (1..=2).contains(&arguments.len()),
-            "NOT" | "ABS" | "ISBLANK" | "YEAR" | "MONTH" | "DAY" => arguments.len() == 1,
-            _ => !arguments.is_empty(),
-        };
-        if !valid_arity {
-            return Err(FormulaParseError::new(
-                start,
-                format!("invalid arity for {name}"),
-            ));
-        }
+        let mut arguments = self.with_nesting(open, Self::parse_extended_arguments)?;
+        extended_call::check_arity(start, name, arguments.len())?;
         Ok(match name {
             "IF" => {
                 let else_value = Box::new(arguments.pop().expect("checked arity"));
@@ -963,14 +937,7 @@ impl<'input> Parser<'input> {
                 let value = Box::new(arguments.pop().expect("checked arity"));
                 UnboundExpression::IfError { value, fallback }
             }
-            "YEAR" | "MONTH" | "DAY" => UnboundExpression::DatePart {
-                part: match name {
-                    "YEAR" => DatePartKind::Year,
-                    "MONTH" => DatePartKind::Month,
-                    _ => DatePartKind::Day,
-                },
-                operand: Box::new(arguments.remove(0)),
-            },
+            "YEAR" | "MONTH" | "DAY" => extended_call::date_part(name, &mut arguments),
             "WEEKDAY" => {
                 let operand = Box::new(arguments.remove(0));
                 let return_type = arguments.pop().map(Box::new);
@@ -989,15 +956,7 @@ impl<'input> Parser<'input> {
             "NOT" => UnboundExpression::Not(Box::new(arguments.remove(0))),
             "ABS" => UnboundExpression::Abs(Box::new(arguments.remove(0))),
             "ISBLANK" => UnboundExpression::IsBlank(Box::new(arguments.remove(0))),
-            "ROUND" | "ROUNDUP" | "ROUNDDOWN" => {
-                let digits = Box::new(arguments.pop().expect("checked arity"));
-                let value = Box::new(arguments.pop().expect("checked arity"));
-                match name {
-                    "ROUND" => UnboundExpression::Round { value, digits },
-                    "ROUNDUP" => UnboundExpression::RoundUp { value, digits },
-                    _ => UnboundExpression::RoundDown { value, digits },
-                }
-            }
+            "ROUND" | "ROUNDUP" | "ROUNDDOWN" => extended_call::rounding(name, &mut arguments),
             _ => unreachable!("known function"),
         })
     }

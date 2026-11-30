@@ -121,7 +121,6 @@ body	crates/formula-engine/src/lib.rs	cyclic_components	88
 body	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	62
 body	crates/formula-engine/src/lib.rs	pregraph_failures	99
 body	crates/formula-engine/src/lib.rs	render_bound	151
-body	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_extended_function	88
 body	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_function	97
 body	crates/formula-engine/src/parser.rs	format_unbound_expression	119
 body	crates/formula-engine/src/parser.rs	push_children	89
@@ -299,7 +298,6 @@ branches	crates/formula-engine/src/lib.rs	depth_first_finish_order	15
 branches	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	46
 branches	crates/formula-engine/src/lib.rs	pregraph_failures	50
 branches	crates/formula-engine/src/lib.rs	render_bound	30
-branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_extended_function	32
 branches	crates/formula-engine/src/parser.rs	format_unbound_expression	32
 branches	crates/semantic-core/src/model.rs	<Expression>::expression_type_with_auto	26
 branches	crates/semantic-core/src/model.rs	<Expression>::reference_uses	20
@@ -545,7 +543,7 @@ file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
 file	crates/formula-engine/src/evaluation.rs		1237
 file	crates/formula-engine/src/lib.rs		3115
-file	crates/formula-engine/src/parser.rs		1226
+file	crates/formula-engine/src/parser.rs		1185
 file	crates/merge-engine/src/lib.rs		1068
 file	crates/semantic-core/src/model.rs		1515
 file	crates/semantic-core/src/validation.rs		1776
