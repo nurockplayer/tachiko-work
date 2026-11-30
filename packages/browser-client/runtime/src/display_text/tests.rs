@@ -133,9 +133,10 @@ fn natural_order_folds_case_and_compares_digit_runs_as_numbers() {
 /// `.mjs`, so it is the authority for en-US behavior.
 #[test]
 fn golden_corpus_matches_sheet_display() {
-    let corpus: Corpus =
-        serde_json::from_str(include_str!("../../tests/fixtures/display_text_corpus.json"))
-            .expect("the committed corpus is valid JSON");
+    let corpus: Corpus = serde_json::from_str(include_str!(
+        "../../tests/fixtures/display_text_corpus.json"
+    ))
+    .expect("the committed corpus is valid JSON");
     assert!(!corpus.cases.is_empty(), "the corpus has cases");
     let mut mismatches = Vec::new();
     for case in &corpus.cases {
