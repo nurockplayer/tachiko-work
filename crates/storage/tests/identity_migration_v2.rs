@@ -187,6 +187,9 @@ fn expression_json(expression: &Expression) -> serde_json::Value {
         Expression::DatePart { .. } | Expression::Weekday { .. } | Expression::Days { .. } => {
             panic!("date functions are not representable in the frozen formats")
         }
+        Expression::TextLiteral(_)
+        | Expression::TextFormat { .. }
+        | Expression::DateConstructor(_) => panic!("v4-only formula in frozen format"),
     }
 }
 
