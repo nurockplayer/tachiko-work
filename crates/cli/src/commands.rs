@@ -18,7 +18,7 @@ use tachiko_storage::{
 use tachiko_workspace_engine::analysis_operations::{
     AnalysisDefinition, AnalysisDerivation, AnalysisFailure, AnalysisGroupKey, AnalysisOutcome,
     AnalysisPredicate, AnalysisPredicateOperator, AnalysisProjection, AnalysisResultRequest,
-    AnalysisResultValue, MetricIncompleteReason, NumericAggregateOutcome, PredicateOperand,
+    AnalysisResultValue, NumericAggregateOutcome, PredicateOperand,
 };
 use tachiko_workspace_engine::{
     CalculationFailure, ColumnFailure, Document, EditPreview, ExpressionComplexityError,
@@ -48,6 +48,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod analysis_predicate;
+mod metric_incomplete;
 
 struct UuidV7Generator {
     document_override: Option<String>,
@@ -1301,20 +1302,9 @@ fn analysis_failure_output(failure: &AnalysisFailure) -> serde_json::Value {
             entity,
             field,
             reason,
-        } => {
-            json!({ "kind": "metric_incomplete", "entity": entity, "field": field, "reason": metric_incomplete_reason_output(reason) })
-        }
+        } => metric_incomplete::output(entity, field, reason),
         AnalysisFailure::ResultTooLarge { collection, limit } => {
             json!({ "kind": "result_too_large", "collection": analysis_collection_kind_name(*collection), "limit": limit })
-        }
-    }
-}
-
-fn metric_incomplete_reason_output(reason: &MetricIncompleteReason) -> serde_json::Value {
-    match reason {
-        MetricIncompleteReason::Missing => json!({ "kind": "missing" }),
-        MetricIncompleteReason::WrongKind(k) => {
-            json!({ "kind": "wrong_kind", "actual": analysis_value_kind_name(*k) })
         }
     }
 }
