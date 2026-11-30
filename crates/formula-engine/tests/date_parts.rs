@@ -157,6 +157,26 @@ fn typed_excel_functions_calculate_in_declared_columns() {
     }
 }
 
+#[test]
+fn blank_optional_text_equals_only_empty_string() {
+    for source in [
+        r#"IF([.text]="Bulk", "Wholesale", "Retail")"#,
+        r#"IF([.text]="", "Retail", "Wholesale")"#,
+    ] {
+        assert_typed_value(source, FieldType::Text, CalculatedValue::Text("Retail".into()));
+    }
+}
+
+#[test]
+fn blank_optional_text_differs_from_nonempty_text() {
+    for source in [
+        r#"IF([.text]<>"Bulk", "Retail", "Wholesale")"#,
+        r#"IF(""<>[r.text], "Wholesale", "Retail")"#,
+    ] {
+        assert_typed_value(source, FieldType::Text, CalculatedValue::Text("Retail".into()));
+    }
+}
+
 fn assert_typed_value(source: &str, kind: FieldType, expected: CalculatedValue) {
     let CalculationOutcome::Complete(result) = calculate_typed(source, kind) else {
         panic!("calculation failed: {source}");

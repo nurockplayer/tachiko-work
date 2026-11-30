@@ -74,6 +74,9 @@ impl<V: ValueStore> Evaluation<'_, V> {
                 .get(&reference.field);
             match (field_type(self.document, &reference), value) {
                 (Some(FieldType::Auto), None) => return Ok(None),
+                (Some(FieldType::Text), None) => {
+                    return Ok(Some(CalculatedValue::Text(String::new())));
+                }
                 (Some(FieldType::Text), Some(Value::Text(text))) => {
                     return Ok(Some(CalculatedValue::Text(text.clone())));
                 }
