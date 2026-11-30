@@ -26,10 +26,6 @@ Decision issue: [#488](https://github.com/nurockplayer/tachiko-work/issues/488)
 
 ### Presentation entry — ADR-0049
 
-Implementation state: pending. Until the implementing PR lands, a reader refuses the
-entry. Once it lands, this section overrides each count below for a package that has
-the entry.
-
 [ADR-0049](../decisions/ADR-0049-stored-presentation.md) admits one more optional
 entry, `payload/presentation.jsonl`, last in entry order, present exactly when the v3
 tree has that file. Such a package has 21 entries, and its ZIP end record and central
@@ -51,6 +47,8 @@ Older readers reject a payload using the new value.
 closed list of constructs enter the v3 payload in place until #579 freezes it.
 None is part of this contract until its own Accepted ADR amends this text. A
 document using none of them keeps its exact entries and hashes.
+The [Work 1.0 storage vocabulary](format-freeze-vocabulary.md) indexes the
+current payload vocabulary and reader corpus.
 
 ### Native display-name payload amendment — ADR-0043
 

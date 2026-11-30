@@ -11,11 +11,6 @@ remain outside this implementation slice.
 
 ### Presentation member — ADR-0049
 
-Implementation state: pending. Until the implementing PR lands, the writer can't
-emit it and a reader refuses the path, as for any unknown file. Once it lands, this
-section overrides "exactly these 19 regular files" and each other nineteen-file
-statement here for a document that has the member.
-
 [ADR-0049](../decisions/ADR-0049-stored-presentation.md) adds the optional root file
 `presentation.jsonl`, last in tree order, present only when it has at least one record.
 An empty member is never written, so a document without presentation keeps the exact
@@ -65,10 +60,10 @@ Accepted ADR amends this text.
 
 ### Field date formats — ADR-0049
 
-A Date field definition may contain `date_format` immediately after `number_format`.
+A Date field definition may contain `date_format` after `number_format`.
 Its value is one of `iso`, `mdy`, `dmy`, `ymd_slash`, `ymd_cjk`,
 `month_day_year`, or `day_month_year`. Omission means ISO display; null and
-unknown values are invalid. Other field types cannot carry this member.
+unknown values are invalid. See the [date-format admission rules](roproj-format-v3.md#optional-date-display-format--adr-0049).
 
 ### Native display-name amendment — ADR-0043
 

@@ -1,0 +1,2 @@
+{"id":"row-auto-blank","key":"row_auto_blank","schema":"schema","fields":{}}
+{"id":"row-formula-05","key":"row_formula_05","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"column_total","args":{"schema":"schema","field":"n"}}}}}

@@ -13,8 +13,8 @@ use tachiko_semantic_core as semantic;
 use tachiko_storage::{
     CanonicalRoProjectV3, FormatError, PORTABLE_PACKAGE_V1_MAX_ARCHIVE_BYTES,
     compare_portable_package_with_roproj, decode_portable_package_v1, decode_roproj_v3,
-    encode_roproj_v1, encode_roproj_v2, encode_roproj_v3, pack_roproj, publish_roproj_v3,
-    read_canonical_roproj_v3, read_portable_package, unpack_roproj,
+    encode_portable_package_v1, encode_roproj_v1, encode_roproj_v2, encode_roproj_v3, pack_roproj,
+    publish_roproj_v3, read_canonical_roproj_v3, read_portable_package, unpack_roproj,
 };
 #[path = "../../../acceptance/portable-package-v3/bytes.rs"]
 mod bytes;
@@ -25,6 +25,30 @@ const FIXTURE_ROOT: &str = concat!(
     "/../../docs/research/fixtures/issue-519-portable-package-v1-v3"
 );
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn freeze_corpus_reopens_landed_package_and_matches_v3_tree() {
+    let package = include_bytes!("fixtures/format-freeze/portable-landed.ro");
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/format-freeze/landed.roproj");
+    let tree = read_canonical_roproj_v3(&source).unwrap();
+    let verified = decode_portable_package_v1(package).unwrap();
+    assert_eq!(verified.tree(), &tree);
+    assert_eq!(
+        encode_portable_package_v1(verified.tree()).unwrap(),
+        package
+    );
+}
+
+#[test]
+fn freeze_corpus_refuses_unknown_presentation_record_inside_valid_container() {
+    let package = include_bytes!("fixtures/format-freeze/portable-unknown.ro");
+    assert_class(
+        &decode_portable_package_v1(package).unwrap_err(),
+        "noncanonical_payload",
+    );
+}
+
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {

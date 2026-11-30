@@ -1,11 +1,12 @@
 use tachiko_semantic_core::{
     ColumnAddress, ColumnAggregateFunction, ComparisonOperator, CriterionTest, DatePartKind,
-    FieldAddress, FieldKey, MAX_CONDITIONAL_CRITERIA, MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES,
-    Number, is_valid_identifier,
+    FieldAddress, FieldKey, MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, Number,
+    is_valid_identifier,
 };
 use thiserror::Error;
 
 mod comparison;
+mod conditional_arguments;
 mod reference;
 
 use reference::Suffix;
@@ -1010,47 +1011,22 @@ impl<'input> Parser<'input> {
             return Err(self.error("expected a column argument"));
         }
         let counting = name.starts_with("COUNT");
-        let plural = name.ends_with('S');
-        if plural {
-            let values = if counting {
-                None
-            } else {
-                let values = self.parse_column_argument()?;
-                self.skip_whitespace();
-                self.expect(b',', "expected ',' after the value column")?;
-                Some(values)
-            };
-            let mut criteria = Vec::new();
-            loop {
-                if criteria.len() == MAX_CONDITIONAL_CRITERIA {
-                    return Err(self.error(format!(
-                        "a conditional aggregate admits at most {MAX_CONDITIONAL_CRITERIA} criteria"
-                    )));
-                }
-                criteria.push(self.parse_column_criterion()?);
-                self.skip_whitespace();
-                if self.peek() != Some(b',') {
-                    break;
-                }
-                self.position += 1;
-            }
-            self.expect(b')', "expected ')' after function arguments")?;
-            Ok(conditional(name, values, criteria))
-        } else {
-            let criterion = self.parse_column_criterion()?;
-            let mut values = None;
-            self.skip_whitespace();
-            if self.peek() == Some(b',') {
-                if counting {
-                    return Err(self.error("COUNTIF takes exactly two arguments"));
-                }
-                self.position += 1;
-                values = Some(self.parse_column_argument()?);
-                self.skip_whitespace();
-            }
-            self.expect(b')', "expected ')' after function arguments")?;
-            Ok(conditional(name, values, vec![criterion]))
+        if name.ends_with('S') {
+            return self.parse_plural_conditional_arguments(name, counting);
         }
+        let criterion = self.parse_column_criterion()?;
+        let mut values = None;
+        self.skip_whitespace();
+        if self.peek() == Some(b',') {
+            if counting {
+                return Err(self.error("COUNTIF takes exactly two arguments"));
+            }
+            self.position += 1;
+            values = Some(self.parse_column_argument()?);
+            self.skip_whitespace();
+        }
+        self.expect(b')', "expected ')' after function arguments")?;
+        Ok(conditional(name, values, vec![criterion]))
     }
 
     fn parse_column_criterion(&mut self) -> Result<UnboundColumnCriterion, FormulaParseError> {
