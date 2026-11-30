@@ -295,19 +295,39 @@ fn xlsx_overwrite_refuses_append_below_summary() {
             source.sheets[0].layout.summary_row.is_some(),
             !keep_summary_rows
         );
-        let (mut host, opened, _) = open(original, &source.sheets, keep_summary_rows);
-        let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
-        let saved = append_and_save(&mut host, field, &json!("resident/0"));
-        assert!(
-            saved.bytes.is_none(),
-            "keep_summary_rows={keep_summary_rows}"
-        );
-        let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
-        assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
-        let diagnostic = &wire["error"]["diagnostics"][0];
-        assert_eq!(diagnostic["code"], "xlsx_source_summary_append", "{wire}");
-        assert_eq!(diagnostic["path"], format!("{}!9:9", source.sheets[0].name));
+        check_summary_append_refusal(original, &source.sheets, keep_summary_rows);
     }
+}
+
+#[test]
+fn xlsx_overwrite_refuses_append_below_summary_with_formatted_blank_row() {
+    let mut members = parts(FIXTURES[0].1);
+    let xml = std::str::from_utf8(&members[FIRST_SHEET]).unwrap();
+    let formatted = xml.replace(
+        "</sheetData>",
+        r#"<row r="10"><c r="D10" s="2"/></row></sheetData>"#,
+    );
+    assert_ne!(formatted, xml);
+    members.insert(FIRST_SHEET.into(), formatted.into_bytes());
+    let original = pack(members);
+    let options = ImportOptions {
+        keep_summary_rows: true,
+        ..ImportOptions::default()
+    };
+    let source = import_xlsx_with(&original, &options).unwrap();
+    check_summary_append_refusal(&original, &source.sheets, true);
+}
+
+fn check_summary_append_refusal(original: &[u8], sheets: &[SourceSheet], keep_summary_rows: bool) {
+    let (mut host, opened, _) = open(original, sheets, keep_summary_rows);
+    let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+    let saved = append_and_save(&mut host, field, &json!("resident/0"));
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    assert!(saved.bytes.is_none(), "{wire}");
+    let diagnostic = &wire["error"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "xlsx_source_summary_append", "{wire}");
+    assert_eq!(diagnostic["path"], format!("{}!9:9", sheets[0].name));
 }
 
 fn check_sparse_edits(name: &str, original: &[u8]) {
