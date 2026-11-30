@@ -11,13 +11,11 @@ args	crates/semantic-core/src/validation.rs	validate_column_conditional	6
 args	crates/semantic-core/src/validation.rs	validate_formula_reference	6
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis	7
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis_pair	12
-args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::authorize_and_classify_overrides	6
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::complete_validation_projection	7
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::propose_formula_inverse_restore	6
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::propose_formula_update	6
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_formula_reasoning	7
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_number_override_scenario	7
-args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::require_scenario_source_query	7
 args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::approve	6
 args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::authorize_publication_boundary	6
 args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::evaluate_candidate	6
@@ -96,7 +94,6 @@ args	packages/browser-client/runtime/src/lib.rs	designer_preview_witnessed	6
 args	packages/browser-client/runtime/src/native_tables_export.rs	project_sheet	6
 args	packages/browser-client/runtime/src/translate_a1.rs	<GridGeometry<'_> as A1Geometry>::aggregate	6
 args	packages/browser-client/runtime/src/translate_a1.rs	<GridGeometry<'_> as A1Geometry>::column	6
-body	crates/cli/src/commands.rs	schema_change_output	65
 body	crates/diff-engine/src/canonical_delta.rs	<CanonicalDirectFact>::ordering_key	71
 body	crates/diff-engine/src/canonical_delta.rs	compare_entity	72
 body	crates/diff-engine/src/canonical_delta.rs	compare_schema	109
@@ -510,13 +507,12 @@ depth	packages/browser-client/runtime/src/lib.rs	process_wire_request	4
 depth	packages/browser-client/runtime/src/native_tables_export.rs	write_formulas	4
 depth	packages/browser-client/runtime/src/wasm.rs	export_spreadsheet	4
 depth	packages/browser-client/runtime/src/wasm.rs	process_project_candidate	4
-file	crates/cli/src/commands.rs		1496
+file	crates/cli/src/commands.rs		1488
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
 file	crates/formula-engine/src/evaluation.rs		1210
 file	crates/formula-engine/src/lib.rs		3115
 file	crates/formula-engine/src/parser.rs		1129
-file	crates/merge-engine/src/lib.rs		859
 file	crates/semantic-core/src/model.rs		1515
 file	crates/semantic-core/src/validation.rs		1636
 file	crates/storage/src/direct_ro/v2.rs		1141
@@ -524,8 +520,8 @@ file	crates/storage/src/portable_package/v1.rs		1042
 file	crates/storage/src/roproj/v1.rs		1399
 file	crates/storage/src/roproj/v2.rs		1593
 file	crates/storage/src/roproj/v3.rs		2903
-file	crates/workspace-engine/src/analysis_operations.rs		1213
-file	crates/workspace-engine/src/formula_operations.rs		1125
+file	crates/workspace-engine/src/analysis_operations.rs		1119
+file	crates/workspace-engine/src/formula_operations.rs		1121
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758
 file	crates/workspace-engine/src/resident_session.rs		1767
@@ -564,12 +560,9 @@ inline-test	packages/browser-client/runtime/src/lib.rs	view_index_counters[cfg(t
 inline-test	packages/browser-client/runtime/src/save_size.rs	iferror_tests[cfg(test)]	60
 inline-test	packages/browser-client/runtime/src/wasm.rs	native_tables_parity_tests[cfg(all(test,not(target_arch="wasm32")))]	85
 inline-test	packages/browser-client/runtime/src/wasm.rs	row_rank_parity_tests[cfg(all(test,not(target_arch="wasm32")))]	251
-pub	crates/ai-api/src/lib.rs		41
-pub	crates/ai-api/src/security_boundary.rs		43
 pub	crates/formula-engine/src/lib.rs		70
 pub	crates/merge-engine/src/lib.rs		47
 pub	crates/semantic-core/src/model.rs		112
-pub	crates/workspace-engine/src/analysis_operations.rs		62
 pub	crates/workspace-engine/src/formula_operations.rs		69
 pub	crates/workspace-engine/src/lib.rs		177
 pub	crates/workspace-engine/src/patch_lifecycle.rs		186
@@ -614,9 +607,6 @@ reason	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits allow
 reason	crates/storage/src/roproj/v3.rs	write_expression allow(clippy::too_many_lines)	1
 reason	crates/storage/tests/roproj_v3_acceptance.rs	field_member_order_and_constraint_bytes_are_fixed allow(clippy::unicode_not_nfc)	1
 reason	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis_pair allow(clippy::too_many_arguments)	1
-reason	crates/workspace-engine/src/disclosure_differential_tests.rs	reference::derive_disclosures allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/src/disclosure_differential_tests.rs	reference::insert_change_disclosures allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/src/disclosure_differential_tests.rs	reference::insert_command_disclosures allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/src/formula_operations.rs	FormulaReasoningOutcome allow(clippy::large_enum_variant)	1
 reason	crates/workspace-engine/src/incremental_preparation_tests.rs	prepared_evaluation_matches_full_validation_for_every_candidate_kind allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/src/lib.rs	formula_diagnostics allow(clippy::too_many_lines)	1
