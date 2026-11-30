@@ -20,8 +20,8 @@ use crate::{
 
 mod formula_fidelity;
 mod projected_rows;
-use formula_fidelity::export_formula;
-use projected_rows::{ProjectionFormat, project_rows};
+use formula_fidelity::{export_formula, retain_unique_lookup_keys};
+use projected_rows::{ProjectedFormulas, ProjectionFormat, project_rows};
 
 fn finding(
     category: FidelityCategory,
@@ -167,18 +167,17 @@ fn collection_findings(
 fn write_formulas(
     document: &Document,
     specs: &[&CollectionSpec],
-    sheets: &mut [SourceSheet],
+    (sheets, formulas): (&mut [SourceSheet], &mut [ProjectedFormulas]),
     ledger: &mut Vec<FidelityFinding>,
     max_formulas: usize,
 ) {
     let mut addresses = BTreeMap::new();
     let mut columns = BTreeMap::new();
-    let mut formula_counts = Vec::new();
-    for (spec, sheet) in specs.iter().zip(sheets.iter()) {
+    let mut formula_counts = vec![0; specs.len()];
+    for ((spec, sheet), count) in specs.iter().zip(sheets.iter()).zip(&mut formula_counts) {
         let quoted = sheet.name.replace('\'', "''");
         let n = spec.entities.len();
         let header_rows = usize::from(sheet.has_header);
-        let mut count = 0;
         for (j, column) in spec.columns.iter().enumerate() {
             let letters = column_letters(j);
             let range = formula_column_range(&quoted, &letters, header_rows, n);
@@ -199,10 +198,9 @@ fn write_formulas(
                     )
                     .with_collection(&spec.summary.id),
                 );
-                count += usize::from(matches!(value, Some(Value::Formula(_))));
+                *count += usize::from(matches!(value, Some(Value::Formula(_))));
             }
         }
-        formula_counts.push(count);
     }
     if formula_counts.iter().sum::<usize>() > max_formulas {
         for (spec, count) in specs.iter().zip(formula_counts) {
@@ -213,7 +211,8 @@ fn write_formulas(
         }
         return;
     }
-    for (spec, sheet) in specs.iter().zip(sheets.iter_mut()) {
+    retain_unique_lookup_keys(document, specs, sheets, formulas);
+    for ((spec, sheet), formulas) in specs.iter().zip(sheets.iter_mut()).zip(formulas) {
         let mut written = false;
         for (i, entity) in spec.entities.iter().enumerate() {
             for (j, column) in spec.columns.iter().enumerate() {
@@ -227,33 +226,19 @@ fn write_formulas(
                     "collection {}/field {}/row {entity}",
                     spec.summary.id, column.id
                 );
-                let reason = if column.field_type == FieldType::Date {
-                    "Date formula definitions are outside the native XLSX formula grammar".into()
-                } else {
-                    match export_formula(expression, &target, document, &addresses, &columns) {
-                        Ok(text) if text.len() > crate::MAX_PROFILE_STRING_BYTES => {
-                            "the formula is longer than the export profile allows".into()
-                        }
-                        Ok(text)
-                            if native_tables_compatibility(
-                                NativeTablesCheck::Formula(&text),
-                                &location,
-                            )
-                            .is_err()
-                                || crate::interop_adapter::unsupported_formula_function(
-                                    &text, true,
-                                ) =>
-                        {
-                            "the formula is outside the native XLSX formula grammar".into()
-                        }
-                        Ok(text) => {
-                            sheet.rows[i][j].formula = Some(text);
-                            written = true;
-                            continue;
-                        }
-                        Err(DesignerError::InvalidTrackerOperation { message }) => message,
-                        Err(error) => error.to_string(),
+                let reason = match export_formula(
+                    expression,
+                    &target,
+                    document,
+                    (&addresses, &columns),
+                    (&location, formulas.live_lookups.contains(&(i, j))),
+                ) {
+                    Ok(text) => {
+                        sheet.rows[i][j].formula = Some(text);
+                        written = true;
+                        continue;
                     }
+                    Err(reason) => reason,
                 };
                 ledger.push(finding(FidelityCategory::LossyOnExport, "native_tables_formula_value_only", &location,
                     format!("Formula cell exports its current computed value only and will not recalculate in Excel: {reason}. Retain the Tachiko source to keep the formula.")));
@@ -334,7 +319,7 @@ fn project_sheet(
     format: ProjectionFormat,
     names: &mut BTreeSet<String>,
     ledger: &mut Vec<FidelityFinding>,
-) -> Result<(SourceSheet, CachedErrors), DesignerError> {
+) -> Result<(SourceSheet, ProjectedFormulas), DesignerError> {
     let csv = format == ProjectionFormat::Csv;
     let name = if csv {
         mapped_name(&spec.summary.display_name, true, names)
@@ -430,7 +415,7 @@ fn project_sheet(
         .collect::<Result<Vec<_>, _>>()?;
     let has_header =
         format != ProjectionFormat::Xlsx || !document.schemas[spec.summary.id.as_str()].headerless;
-    let (rows, errors) = project_rows(runtime, document, spec, format, has_header)?;
+    let (rows, formulas) = project_rows(runtime, document, spec, format, has_header)?;
     let sheet = SourceSheet {
         name,
         has_header,
@@ -438,7 +423,7 @@ fn project_sheet(
         rows,
         layout: runtime.export_native_visibility(spec, format == ProjectionFormat::Csv),
     };
-    Ok((sheet, errors))
+    Ok((sheet, formulas))
 }
 
 impl DesignerRuntime {
@@ -552,8 +537,7 @@ impl DesignerRuntime {
         }
         let mut ledger = vec![finding(FidelityCategory::NativeEquivalent, "native_tables_outbound_profile", "workbook",
             if working { "Native scalar output uses the working-size geometry, with 8 MiB encoded and 24 MiB expanded XLSX bounds." } else { "Native scalar output: at most 32 collections, 32 columns, 128 rows per collection, 1,024 total rows, 8 MiB encoded bytes and 24 MiB expanded XLSX. The shared incoming geometry is 32 sheets, 32 columns, 128 rows per sheet and 1,024 total rows, with separate 2 MiB source/8 MiB expanded bounds; its restricted Text-capacity exception is unchanged. Larger output is not promised reimportable." }.into())];
-        let mut sheets = Vec::new();
-        let mut errors = Vec::new();
+        let (mut sheets, mut formulas) = (Vec::new(), Vec::new());
         let mut exported = Vec::new();
         let mut names = BTreeSet::new();
         for collection in &self.collections {
@@ -576,17 +560,17 @@ impl DesignerRuntime {
             collection_findings(document, spec, &mut ledger, csv);
             // Canonical specs are Rust-derived; the client supplies no names,
             // identity mapping, row order or values.
-            let (sheet, cached) =
+            let (sheet, projected) =
                 project_sheet(self, document, spec, format, &mut names, &mut ledger)?;
             sheets.push(sheet);
-            errors.push(cached);
+            formulas.push(projected);
             exported.push(spec);
         }
         if !csv {
             write_formulas(
                 document,
                 &exported,
-                &mut sheets,
+                (&mut sheets, &mut formulas),
                 &mut ledger,
                 if working {
                     crate::capacity::WORKING_LIMITS.formulas
@@ -648,6 +632,7 @@ impl DesignerRuntime {
                 error.to_string(),
             )
         })?;
+        let errors = formulas.into_iter().map(|sheet| sheet.errors).collect();
         Ok((workbook, errors))
     }
 }
