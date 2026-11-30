@@ -94,7 +94,6 @@ args	packages/browser-client/runtime/src/lib.rs	designer_preview_witnessed	6
 args	packages/browser-client/runtime/src/native_tables_export.rs	project_sheet	6
 args	packages/browser-client/runtime/src/translate_a1.rs	<GridGeometry<'_> as A1Geometry>::aggregate	6
 args	packages/browser-client/runtime/src/translate_a1.rs	<GridGeometry<'_> as A1Geometry>::column	6
-body	crates/cli/src/commands.rs	schema_change_output	65
 body	crates/diff-engine/src/canonical_delta.rs	<CanonicalDirectFact>::ordering_key	71
 body	crates/diff-engine/src/canonical_delta.rs	compare_entity	72
 body	crates/diff-engine/src/canonical_delta.rs	compare_schema	109
@@ -508,13 +507,12 @@ depth	packages/browser-client/runtime/src/lib.rs	process_wire_request	4
 depth	packages/browser-client/runtime/src/native_tables_export.rs	write_formulas	4
 depth	packages/browser-client/runtime/src/wasm.rs	export_spreadsheet	4
 depth	packages/browser-client/runtime/src/wasm.rs	process_project_candidate	4
-file	crates/cli/src/commands.rs		1496
+file	crates/cli/src/commands.rs		1488
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
 file	crates/formula-engine/src/evaluation.rs		1210
 file	crates/formula-engine/src/lib.rs		3115
 file	crates/formula-engine/src/parser.rs		1129
-file	crates/merge-engine/src/lib.rs		859
 file	crates/semantic-core/src/model.rs		1515
 file	crates/semantic-core/src/validation.rs		1636
 file	crates/storage/src/direct_ro/v2.rs		1141
