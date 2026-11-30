@@ -187,7 +187,7 @@ fn native_xlsx_auto_lookup_with_reordered_duplicate_keys_exports_cached_value() 
             vec![Some(Value::Formula(number(2.0))), Some(numeric(20.0)), None],
         ],
     );
-    document.entities.get_mut("auto-r001").unwrap().rank = Some(RowRank::new("a1".into()).unwrap());
+    document.entities.get_mut("auto-r001").unwrap().rank = Some(RowRank::new("a1").unwrap());
     assert_value_only(
         document,
         &[("c-lookup", r#"<c r="C3" s="0" t="n"><v>10</v></c>"#)],
