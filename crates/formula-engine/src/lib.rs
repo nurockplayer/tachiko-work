@@ -22,7 +22,9 @@ pub mod test_instrumentation {
 }
 
 pub use cell_failure::{CellFailure, CellFailureCode};
-use lookup_binding::{bind_lookup, extract_value_columns, lookup_key_matches};
+use lookup_binding::{
+    bind_lookup, extract_column_totals, extract_value_columns, lookup_key_matches, project_columns,
+};
 pub use partitioned::PartitionedMap;
 use partitioned::PartitionedSet;
 
@@ -726,17 +728,14 @@ pub fn project_expression(
     expression: &Expression,
 ) -> Result<String, CanonicalAuthoringProjectionError> {
     validate_expression_structure(expression)?;
-    // Column totals are projected through their own identity, so only the
-    // direct references need a human-address round-trip proof here.
-    let references = direct_references(owner, expression);
     let Ok(index) = AddressIndex::build(document) else {
         return Err(
             CanonicalAuthoringProjectionError::UnresolvableBoundReferences {
-                targets: references,
+                targets: direct_references(owner, expression),
             },
         );
     };
-    project_through_index(document, &index, owner, expression, references)
+    project_through_index(document, &index, owner, expression)
 }
 
 /// Project a bound formula through an [`AddressIndex`] the caller built once.
@@ -754,10 +753,7 @@ pub fn project_expression_with_index(
     expression: &Expression,
 ) -> Result<String, CanonicalAuthoringProjectionError> {
     validate_expression_structure(expression)?;
-    // Column totals are projected through their own identity, so only the
-    // direct references need a human-address round-trip proof here.
-    let references = direct_references(owner, expression);
-    project_through_index(document, index, owner, expression, references)
+    project_through_index(document, index, owner, expression)
 }
 
 fn project_through_index(
@@ -765,17 +761,19 @@ fn project_through_index(
     index: &AddressIndex,
     owner: &FieldRef,
     expression: &Expression,
-    references: BTreeSet<FieldRef>,
 ) -> Result<String, CanonicalAuthoringProjectionError> {
     let mut addresses = BTreeMap::new();
     let mut unresolved = BTreeSet::new();
-    for target in references {
-        match index.field_address(document, &target) {
+    for (target, _) in expression.reference_uses(owner) {
+        let std::collections::btree_map::Entry::Vacant(entry) = addresses.entry(target) else {
+            continue;
+        };
+        match index.field_address(document, entry.key()) {
             Ok(address) => {
-                addresses.insert(target, address);
+                entry.insert(address);
             }
             Err(_) => {
-                unresolved.insert(target);
+                unresolved.insert(entry.into_key());
             }
         }
     }
@@ -787,27 +785,7 @@ fn project_through_index(
         );
     }
 
-    let mut columns = BTreeMap::new();
-    let mut unresolved_columns = BTreeSet::new();
-    let numeric_columns = extract_value_columns(document, owner, expression);
-    for column in extract_column_totals(expression) {
-        match column_address(document, &column, numeric_columns.contains(&column)) {
-            Some(address) => {
-                columns.insert(column, address);
-            }
-            None => {
-                unresolved_columns.insert(column);
-            }
-        }
-    }
-    if !unresolved_columns.is_empty() {
-        return Err(
-            CanonicalAuthoringProjectionError::UnresolvableBoundColumns {
-                columns: unresolved_columns,
-            },
-        );
-    }
-
+    let columns = project_columns(document, owner, expression)?;
     let projected = render_bound(expression, owner, &addresses, &columns);
     if projected.len() > parser::MAX_INPUT_BYTES {
         return Err(ExpressionComplexityError::CanonicalLengthLimit.into());
@@ -1070,32 +1048,6 @@ fn render_criterion(
 
 fn render_column(address: &ColumnAddress) -> String {
     format!("[{}.{}:column]", address.schema, address.field)
-}
-
-/// Resolve a column identity to the document's current human keys.
-///
-/// A value column must still be a Number column, because canonical text only
-/// round-trips if the projected address binds back to the same column total.
-/// A criterion column may hold any scalar.
-fn column_address(
-    document: &Document,
-    column: &ColumnRef,
-    require_number: bool,
-) -> Option<ColumnAddress> {
-    let schema = document.schemas.get(&column.schema)?;
-    let field = schema.fields.get(&column.field)?;
-    if matches!(field.field_type, FieldType::Reference { .. }) {
-        return None;
-    }
-    if require_number && field.field_type != FieldType::Number {
-        return None;
-    }
-    Some(ColumnAddress::new(schema.key.clone(), field.key.clone()))
-}
-
-/// Collect every column identity named by a bound expression.
-fn extract_column_totals(expression: &Expression) -> BTreeSet<ColumnRef> {
-    expression.column_totals().into_iter().cloned().collect()
 }
 
 /// Validate node and depth limits for a directly supplied bound expression.
@@ -2877,7 +2829,7 @@ fn evaluate_remaining_formulas<V: ValueStore>(
         remaining_dependency_counts.remove(&formula);
         let expression = formulas[&formula];
         for column in extract_column_totals(expression) {
-            columns.fill(document, values, failures, &column);
+            columns.fill(document, values, (failures, cell_failures), &column);
         }
         let mut evaluation = evaluation::Evaluation {
             document,

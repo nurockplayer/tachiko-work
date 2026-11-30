@@ -21,6 +21,8 @@ use tachiko_workspace_engine::{
 };
 use zip::ZipArchive;
 
+#[path = "native_tables_export/auto_formula_fidelity.rs"]
+mod auto_formula_fidelity;
 #[path = "native_tables_export/working_xlsx.rs"]
 mod working_xlsx;
 
@@ -1993,7 +1995,7 @@ fn native_tables_formula_cells_export_formulas_to_xlsx_and_computed_values_to_cs
 }
 
 #[test]
-fn native_xlsx_writes_auto_formulas_with_typed_cached_errors() {
+fn native_xlsx_writes_typed_errors_for_live_formulas_and_value_only_lookups() {
     let mut document = Document::empty("formula-errors", "Formula errors");
     let number = |value| Expression::Number(Number::new(value).unwrap());
     add_table(
@@ -2028,7 +2030,10 @@ fn native_xlsx_writes_auto_formulas_with_typed_cached_errors() {
         sheet.contains(r#"<c r="C1" s="0" t="e"><f>(1/0)</f><v>#DIV/0!</v></c>"#),
         "{sheet}"
     );
-    assert!(sheet.contains(r#"<c r="D1" s="0" t="e"><f>INDEX(&apos;Errors&apos;!$B$1:$B$1,MATCH(999,&apos;Errors&apos;!$A$1:$A$1,0))</f><v>#N/A</v></c>"#), "{sheet}");
+    assert!(
+        sheet.contains(r#"<c r="D1" s="0" t="e"><v>#N/A</v></c>"#),
+        "{sheet}"
+    );
 }
 
 /// A same-row reference exports as relative A1 and a fixed reference keeps its

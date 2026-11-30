@@ -1,0 +1,4 @@
+{"id":"row-auto-date","key":"row_auto_date","schema":"schema","fields":{"a":{"kind":"date","value":"2025-01-01"}}}
+{"id":"row-formula-02","key":"row_formula_02","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"same_row_reference","args":"n"}}}}
+{"id":"row-formula-25","key":"row_formula_25","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"round_down","args":{"value":{"op":"number","args":1.25},"digits":1}}}}}
+{"id":"row-formula-26","key":"row_formula_26","schema":"schema","fields":{"a":{"kind":"formula","value":{"op":"deleted_reference","args":{}}},"d":{"kind":"date","value":"2024-03-01"}}}

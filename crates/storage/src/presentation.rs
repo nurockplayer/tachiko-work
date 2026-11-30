@@ -3,6 +3,7 @@
 mod decode;
 mod fill;
 mod style_members;
+mod table_maps;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,6 +18,7 @@ use tachiko_semantic_core::{
 use self::decode::{decode_cell, decode_rule, decode_style, decode_table};
 use self::fill::{FillV3, deserialize_fill, validate_clear_fill_bindings, write_fill};
 use self::style_members::{write_borders, write_date_format, write_number_format};
+use self::table_maps::{write_column_styles, write_footer};
 use crate::{
     FormatError,
     number_format::NumberFormatDto,
@@ -506,16 +508,6 @@ const fn date_format_wire(format: DateFormat) -> &'static str {
     }
 }
 
-const fn footer_aggregate_wire(aggregate: FooterAggregate) -> &'static str {
-    match aggregate {
-        FooterAggregate::Sum => "sum",
-        FooterAggregate::Count => "count",
-        FooterAggregate::Average => "average",
-        FooterAggregate::Minimum => "min",
-        FooterAggregate::Maximum => "max",
-    }
-}
-
 fn is_canonical_color(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 7
@@ -613,32 +605,8 @@ fn write_table_record(
         member_head(output, &mut first, "title")?;
         write_json_string(output, title)?;
     }
-    if !table.footer.is_empty() {
-        member_head(output, &mut first, "footer")?;
-        output.push('{');
-        for (index, (field, aggregate)) in table.footer.iter().enumerate() {
-            if index > 0 {
-                output.push(',');
-            }
-            write_json_string(output, field.as_str())?;
-            output.push(':');
-            write_json_string(output, footer_aggregate_wire(*aggregate))?;
-        }
-        output.push('}');
-    }
-    if !table.column_styles.is_empty() {
-        member_head(output, &mut first, "column_styles")?;
-        output.push('{');
-        for (index, (field, style)) in table.column_styles.iter().enumerate() {
-            if index > 0 {
-                output.push(',');
-            }
-            write_json_string(output, field.as_str())?;
-            output.push(':');
-            write_json_string(output, style.as_str())?;
-        }
-        output.push('}');
-    }
+    write_footer(output, &mut first, &table.footer)?;
+    write_column_styles(output, &mut first, &table.column_styles)?;
     write_column_widths(output, &mut first, &table.column_widths)?;
     write_hidden_ids(
         output,

@@ -1,9 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    AddressIndex, ColumnAddress, ColumnRef, ConditionalAggregate, Document, Expression, FieldRef,
-    FieldType, FormulaBindError, FormulaExpressionType, UnboundExpression, bind_column_reference,
-    bind_criterion_column, bind_criterion_value, bind_node, field_type,
+    AddressIndex, CanonicalAuthoringProjectionError, ColumnAddress, ColumnRef,
+    ConditionalAggregate, Document, Expression, FieldRef, FieldType, FormulaBindError,
+    FormulaExpressionType, UnboundExpression, bind_column_reference, bind_criterion_column,
+    bind_criterion_value, bind_node, field_type,
 };
 
 fn lookup_key_type<'a>(
@@ -97,6 +98,65 @@ fn column_type<'a>(document: &'a Document, column: &ColumnRef) -> Option<&'a Fie
             .get(&column.field)?
             .field_type,
     )
+}
+
+pub(super) fn project_columns(
+    document: &Document,
+    owner: &FieldRef,
+    expression: &Expression,
+) -> Result<BTreeMap<ColumnRef, ColumnAddress>, CanonicalAuthoringProjectionError> {
+    let mut columns = BTreeMap::new();
+    let mut unresolved_columns = BTreeSet::new();
+    let column_totals = extract_column_totals(expression);
+    let numeric_columns = if column_totals.is_empty() {
+        BTreeSet::new()
+    } else {
+        extract_value_columns(document, owner, expression)
+    };
+    for column in column_totals {
+        match column_address(document, &column, numeric_columns.contains(&column)) {
+            Some(address) => {
+                columns.insert(column, address);
+            }
+            None => {
+                unresolved_columns.insert(column);
+            }
+        }
+    }
+    if !unresolved_columns.is_empty() {
+        return Err(
+            CanonicalAuthoringProjectionError::UnresolvableBoundColumns {
+                columns: unresolved_columns,
+            },
+        );
+    }
+    Ok(columns)
+}
+
+/// Resolve a column identity to the document's current human keys.
+///
+/// A value column must still be a Number column, because canonical text only
+/// round-trips if the projected address binds back to the same column total.
+/// A criterion column may hold any scalar.
+fn column_address(
+    document: &Document,
+    column: &ColumnRef,
+    require_number: bool,
+) -> Option<ColumnAddress> {
+    let schema = document.schemas.get(&column.schema)?;
+    let field = schema.fields.get(&column.field)?;
+    if matches!(field.field_type, FieldType::Reference { .. }) {
+        return None;
+    }
+    if require_number && field.field_type != FieldType::Number {
+        return None;
+    }
+    Some(ColumnAddress::new(schema.key.clone(), field.key.clone()))
+}
+
+/// Collect every column identity named by a bound expression.
+pub(super) fn extract_column_totals(expression: &Expression) -> BTreeSet<ColumnRef> {
+    expression.column_totals().into_iter().cloned().collect()
 }
 
 /// Lookups in Auto cells can read an Auto result column. Other numeric

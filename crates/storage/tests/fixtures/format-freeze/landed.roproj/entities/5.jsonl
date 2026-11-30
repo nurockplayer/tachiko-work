@@ -1,0 +1,2 @@
+{"id":"row-formula-09","key":"row_formula_09","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"column_aggregate","args":{"function":"maximum","column":{"schema":"schema","field":"n"}}}}}}
+{"id":"row-input","key":"row_input","schema":"schema","rank":"A","fields":{"a":{"kind":"text","value":"00123"},"b":{"kind":"boolean","value":false},"d":{"kind":"date","value":"2024-02-29"},"n":{"kind":"number","value":3},"r":{"kind":"reference","value":"row-input"},"t":{"kind":"text","value":"封筒"}}}
