@@ -735,12 +735,7 @@ fn import_spreadsheet(
             }
         }
     };
-    crate::spreadsheet_overwrite::remember(
-        result.candidate.as_mut(),
-        original,
-        &result.response,
-        &request.selection,
-    );
+    crate::spreadsheet_overwrite::remember(result.candidate.as_mut(), original, &result.response);
     Ok(result)
 }
 

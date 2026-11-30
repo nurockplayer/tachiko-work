@@ -24,11 +24,10 @@ pub(super) struct OverwriteProof {
 
 pub(super) fn remember(
     candidate: Option<&mut DesignerRuntime>,
-    original: Option<(&[u8], Vec<u32>)>,
+    original: Option<(&[u8], Vec<u32>, &ImportSelection)>,
     response: &DesignerResponse,
-    selection: &ImportSelection,
 ) {
-    if let (Some(candidate), Some((original, offsets))) = (candidate, original) {
+    if let (Some(candidate), Some((original, offsets, selection))) = (candidate, original) {
         let (ledger, metadata) = match response {
             DesignerResponse::Imported(imported) => (&imported.ledger, &imported.metadata),
             DesignerResponse::ImportedWindow(imported) => (&imported.ledger, &imported.metadata),
