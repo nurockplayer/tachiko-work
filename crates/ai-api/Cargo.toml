@@ -13,7 +13,7 @@ categories.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-tachiko-workspace-engine = { version = "0.1.0", path = "../workspace-engine" }
+tachiko-workspace-engine = { version = "1.0.0", path = "../workspace-engine" }
 thiserror.workspace = true
 
 [lints]
