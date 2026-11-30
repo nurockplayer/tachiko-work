@@ -3,6 +3,7 @@
 //! These Rust shapes are in-process implementation details. They preserve the
 //! Accepted logical behavior without defining a public wire or SDK contract.
 
+mod scenario_formula_target;
 mod update_disclosure;
 
 use std::collections::BTreeSet;
@@ -813,7 +814,7 @@ impl PatchLifecycle {
         ) else {
             return ScenarioTargetOutcome::DisclosureDenied;
         };
-        if !matches!(value, Value::Formula(_)) {
+        let Value::Formula(expression) = value else {
             return if self
                 .authorize_query(
                     projection.principal,
@@ -828,51 +829,9 @@ impl PatchLifecycle {
             } else {
                 ScenarioTargetOutcome::DisclosureDenied
             };
-        }
-
-        let direct_inputs = calculation_dependencies_of(projection.baseline, target)
-            .unwrap_or_default()
-            .into_iter()
-            .collect::<Vec<_>>();
-        let direct_dependents = calculation_direct_dependents(projection.baseline, target);
-        let mut requirements = BTreeSet::from([target_requirement]);
-        for field in direct_inputs.iter().chain(&direct_dependents) {
-            requirements.insert(self.field_or_document_requirement(
-                projection.document_scope,
-                projection.document,
-                OperationFamily::NumberOverrideScenario,
-                field,
-            ));
-        }
-        let baseline = calculation_for(projection.baseline, target);
-        let candidate = calculation_for(projection.candidate, target);
-        for field in calculation_evidence_subjects(&baseline)
-            .into_iter()
-            .chain(calculation_evidence_subjects(&candidate))
-        {
-            requirements.insert(self.field_or_document_requirement(
-                projection.document_scope,
-                projection.document,
-                OperationFamily::NumberOverrideScenario,
-                &field,
-            ));
-        }
-        if self
-            .authorize_query(projection.principal, &requirements, projection.now)
-            .is_err()
-        {
-            return ScenarioTargetOutcome::DisclosureDenied;
-        }
-        let Value::Formula(expression) = value else {
-            unreachable!("formula kind checked above")
         };
-        ScenarioTargetOutcome::Formula(ScenarioFormulaComparison {
-            expression: expression.clone(),
-            direct_inputs,
-            direct_dependents,
-            baseline,
-            candidate,
-        })
+
+        self.scenario_formula_target_outcome(projection, target, target_requirement, expression)
     }
 
     fn field_requirement(
