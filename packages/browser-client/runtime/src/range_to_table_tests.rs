@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    ColumnRef, DesignerRequest, DesignerResponse, DesignerRuntime, DuplicateCollectionProjection,
-    Expression, FieldId, SchemaId, SelectionStatisticsRange, TableView, TableWindowProjection,
-    blank_workbook, collection_copy_formula::CopyReferences, open_project_working_size,
+    CellStyleChange, ColumnAlignment, ColumnRef, DesignerRequest, DesignerResponse,
+    DesignerRuntime, DuplicateCollectionProjection, Expression, FieldId, SchemaId,
+    SelectionStatisticsRange, TableView, TableWindowProjection, blank_workbook,
+    collection_copy_formula::CopyReferences, open_project_working_size,
 };
 
 fn source() -> DesignerRuntime {
@@ -41,7 +42,7 @@ fn create(runtime: &mut DesignerRuntime, has_header: bool) -> DuplicateCollectio
     };
     let DesignerResponse::Duplicated(created) = runtime
         .handle(DesignerRequest::RangeToTable {
-            expected_revision: "resident/1".into(),
+            expected_revision: runtime.current_revision().into(),
             range,
             name: "Copied".into(),
             has_header,
@@ -58,6 +59,97 @@ fn table(runtime: &mut DesignerRuntime, key: &str) -> TableWindowProjection {
     runtime
         .query_table_window(&revision, key, &TableView::default(), 0, 10, true)
         .unwrap()
+}
+
+#[test]
+fn range_to_table_preserves_cell_presentation_through_history_and_reopen() {
+    let (mut runtime, _) =
+        blank_workbook::candidate("00000000-0000-4000-8000-000000000989").unwrap();
+    runtime
+        .handle(DesignerRequest::PasteCellsAt {
+            expected_revision: "resident/0".into(),
+            collection: "sheet".into(),
+            row: 1,
+            column: 1,
+            rows: vec![
+                vec!["Rate".into(), "Other".into()],
+                vec!["25.5%".into(), "1".into()],
+                vec!["5".into(), "2".into()],
+            ],
+        })
+        .unwrap();
+    let source = &runtime.collection_specs["sheet"];
+    let field = source.columns[0].id.to_string();
+    runtime
+        .handle(DesignerRequest::SetCellStyle {
+            expected_revision: "resident/1".into(),
+            collection: "sheet".into(),
+            entities: vec![source.entities[1].to_string()],
+            fields: vec![field.clone()],
+            changes: vec![CellStyleChange::Bold { value: true }],
+        })
+        .unwrap();
+    runtime
+        .handle(DesignerRequest::SetColumnAlignment {
+            expected_revision: runtime.current_revision().into(),
+            collection: "sheet".into(),
+            field: field.clone(),
+            alignment: Some(ColumnAlignment::Center),
+        })
+        .unwrap();
+    runtime
+        .handle(DesignerRequest::SetColumnWrap {
+            expected_revision: runtime.current_revision().into(),
+            collection: "sheet".into(),
+            field,
+            wrap: Some(true),
+        })
+        .unwrap();
+    let presentation = runtime.presentation.clone();
+    let source = table(&mut runtime, "sheet");
+    let created = create(&mut runtime, true);
+    let key = &created.collection.key;
+    let copied = table(&mut runtime, key);
+    let cell = &copied.rows[0].fields[0];
+    assert_eq!(cell.display.as_deref(), Some("25.5%"));
+    assert_eq!(cell.stored, source.rows[1].fields[0].stored);
+    assert!(copied.rows[0].styles[0].bold);
+    assert_eq!(copied.rows[1].fields[0].display.as_deref(), Some("5"));
+    assert!(source.columns[0].style.is_some());
+    assert_eq!(copied.columns[0].style, source.columns[0].style);
+    assert_eq!(copied.rows[0].styles, source.rows[1].styles);
+    assert_eq!(copied.rows[1].styles, source.rows[2].styles);
+
+    let saved = runtime
+        .export_project_v3(runtime.current_revision())
+        .unwrap();
+    let mut reopened = None;
+    open_project_working_size(
+        &mut reopened,
+        &saved.bytes,
+        "00000000-0000-4000-8000-000000000990",
+    )
+    .unwrap();
+    let reopened = table(&mut reopened.unwrap(), key);
+    assert_eq!(reopened.rows, copied.rows);
+    assert_eq!(reopened.columns, copied.columns);
+
+    runtime
+        .handle(DesignerRequest::Undo {
+            expected_revision: runtime.current_revision().into(),
+        })
+        .unwrap();
+    assert!(!runtime.collection_specs.contains_key(key));
+    assert_eq!(runtime.presentation, presentation);
+    assert_eq!(table(&mut runtime, "sheet").rows, source.rows);
+    runtime
+        .handle(DesignerRequest::Redo {
+            expected_revision: runtime.current_revision().into(),
+        })
+        .unwrap();
+    let redone = table(&mut runtime, key);
+    assert_eq!(redone.rows, copied.rows);
+    assert_eq!(redone.columns, copied.columns);
 }
 
 fn assert_formula_targets(runtime: &DesignerRuntime, copied: &str, row: usize) {

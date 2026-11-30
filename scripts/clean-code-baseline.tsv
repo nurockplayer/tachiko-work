@@ -113,12 +113,12 @@ body	crates/diff-engine/src/canonical_delta.rs	compare_schema	109
 body	crates/diff-engine/src/lib.rs	<SemanticDiff>::render_text	75
 body	crates/diff-engine/src/lib.rs	render_change	91
 body	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::failed_required_references	84
-body	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	112
+body	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	104
 body	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error	84
 body	crates/formula-engine/src/lib.rs	<RetainedCalculationState>::update	72
-body	crates/formula-engine/src/lib.rs	bind_node	173
+body	crates/formula-engine/src/lib.rs	bind_node	168
 body	crates/formula-engine/src/lib.rs	cyclic_components	88
-body	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	70
+body	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	62
 body	crates/formula-engine/src/lib.rs	pregraph_failures	99
 body	crates/formula-engine/src/lib.rs	render_bound	151
 body	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_extended_function	88
@@ -135,7 +135,6 @@ body	crates/semantic-core/src/validation.rs	validate_value	66
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	93
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	92
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::validate	99
-body	crates/storage/src/direct_ro/v2.rs	validate_semantic_expression	84
 body	crates/storage/src/direct_ro/v2.rs	write_expression	140
 body	crates/storage/src/portable_package/v1.rs	parse_local_record	73
 body	crates/storage/src/roproj/v1.rs	<ExpressionV1>::from_semantic	61
@@ -167,7 +166,7 @@ body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::keyed_grou
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_collection	77
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_entity	64
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_schema_field	98
-body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_candidate	505
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_candidate	497
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_remove_collection	68
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_remove_schema_field	143
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::preview_profile	75
@@ -176,8 +175,7 @@ body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::publish_ca
 body	crates/workspace-engine/src/patch_lifecycle.rs	admit_command_names	88
 body	crates/workspace-engine/src/patch_lifecycle.rs	command_payload_approx_bytes	82
 body	crates/workspace-engine/src/patch_lifecycle.rs	scope_covers	68
-body	crates/workspace-engine/src/resident_session.rs	<ResidentPublicationAuthority<'_,Time> as SemanticPublicationAuthority>::publish_if_current	67
-body	crates/workspace-engine/src/resident_session.rs	<ResidentPublicationAuthority<'_,Time> as SemanticPublicationAuthority>::publish_owned_if_current	61
+body	crates/workspace-engine/src/resident_session.rs	<ResidentPublicationAuthority<'_,Time> as SemanticPublicationAuthority>::publish_if_current	66
 body	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>::query_selection_statistics	68
 body	crates/workspace-engine/src/resident_session.rs	collect_entity_projection_changes	79
 body	crates/workspace-engine/src/resident_session.rs	collect_schema_projection_changes	95
@@ -187,7 +185,7 @@ body	packages/browser-client/runtime/src/header_promotion.rs	<DesignerRuntime>::
 body	packages/browser-client/runtime/src/host_bridge.rs	<DesignerHost>::spreadsheet	102
 body	packages/browser-client/runtime/src/host_bridge.rs	export_native_budget_spreadsheet	68
 body	packages/browser-client/runtime/src/host_bridge.rs	export_native_tracker_spreadsheet	61
-body	packages/browser-client/runtime/src/host_bridge.rs	export_spreadsheet	78
+body	packages/browser-client/runtime/src/host_bridge.rs	export_spreadsheet	77
 body	packages/browser-client/runtime/src/host_bridge.rs	spreadsheet_operation	77
 body	packages/browser-client/runtime/src/interop_adapter.rs	capacity_plain_values	68
 body	packages/browser-client/runtime/src/interop_adapter.rs	compatible_formula	77
@@ -211,7 +209,7 @@ body	packages/browser-client/runtime/src/interop_adapter.rs	validate_xlsx_compat
 body	packages/browser-client/runtime/src/interop_adapter.rs	whole_column_argument	69
 body	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::export_imported_workbook_with_maps	69
 body	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::prepare_cleanup	76
-body	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::rebuild_workbook_from_metadata	121
+body	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::rebuild_workbook_from_metadata	111
 body	packages/browser-client/runtime/src/interop_document.rs	bind_import_formula	95
 body	packages/browser-client/runtime/src/interop_document.rs	build_import_sheet	149
 body	packages/browser-client/runtime/src/interop_document.rs	cleanup_commands	102
@@ -221,13 +219,13 @@ body	packages/browser-client/runtime/src/interop_document.rs	export_a1_maps	67
 body	packages/browser-client/runtime/src/interop_document.rs	export_in	169
 body	packages/browser-client/runtime/src/interop_document.rs	finish_import	96
 body	packages/browser-client/runtime/src/interop_document.rs	import_formula_order	65
-body	packages/browser-client/runtime/src/interop_document.rs	import_workbook_document	145
+body	packages/browser-client/runtime/src/interop_document.rs	import_workbook_document	131
 body	packages/browser-client/runtime/src/interop_document.rs	native_budget_active_csv_styles	67
 body	packages/browser-client/runtime/src/interop_document.rs	native_budget_metadata	239
 body	packages/browser-client/runtime/src/interop_document.rs	native_tracker_metadata	62
 body	packages/browser-client/runtime/src/interop_document.rs	promote_import_presentation	276
 body	packages/browser-client/runtime/src/interop_document.rs	reconcile_import_rows	64
-body	packages/browser-client/runtime/src/interop_document.rs	translate_a1_inner	218
+body	packages/browser-client/runtime/src/interop_document.rs	translate_a1_inner	198
 body	packages/browser-client/runtime/src/interop_document.rs	validate_exact_import_metadata	91
 body	packages/browser-client/runtime/src/interop_document.rs	validate_selection	98
 body	packages/browser-client/runtime/src/lib.rs	<DesignerError>::generic_failure	106
@@ -241,12 +239,12 @@ body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::copy_formula	
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::delete_table	86
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::dispatch	526
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::duplicate_collection	92
-body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::edit_cells	93
+body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::edit_cells	86
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::export_project_with_metadata	64
-body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::from_document_profile_baseline	76
+body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::from_document_profile_baseline	68
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::history_edit	95
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::paste_cell_inputs	161
-body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::publish_commands_with_imported	324
+body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::publish_commands_with_imported	323
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::publish_formula_update_unmapped	82
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::query_distinct_values	84
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::query_fields	66
@@ -256,7 +254,7 @@ body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::restore_formu
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::working_value_edit_totals	99
 body	packages/browser-client/runtime/src/lib.rs	admit_imported_project	69
 body	packages/browser-client/runtime/src/lib.rs	build_duplicate_collection	68
-body	packages/browser-client/runtime/src/lib.rs	collection_specs	70
+body	packages/browser-client/runtime/src/lib.rs	collection_specs	68
 body	packages/browser-client/runtime/src/lib.rs	constraint_failure	74
 body	packages/browser-client/runtime/src/lib.rs	decode_project_bundle_for	85
 body	packages/browser-client/runtime/src/lib.rs	decode_project_files	64
@@ -277,7 +275,7 @@ body	packages/browser-client/runtime/src/translate_a1.rs	<DesignerRuntime>::tran
 body	packages/browser-client/runtime/src/wasm.rs	export_native_budget_spreadsheet	68
 body	packages/browser-client/runtime/src/wasm.rs	export_native_tracker_spreadsheet	61
 body	packages/browser-client/runtime/src/wasm.rs	export_project_bytes	64
-body	packages/browser-client/runtime/src/wasm.rs	export_spreadsheet	78
+body	packages/browser-client/runtime/src/wasm.rs	export_spreadsheet	77
 body	packages/browser-client/runtime/src/wasm.rs	spreadsheet_operation	77
 body	packages/browser-client/runtime/src/wasm.rs	tachiko_designer_spreadsheet_run	75
 branches	crates/cli/src/commands.rs	analysis_failure_output	14
@@ -290,11 +288,10 @@ branches	crates/diff-engine/src/lib.rs	compare_schema	17
 branches	crates/diff-engine/src/lib.rs	render_change	17
 branches	crates/diff-engine/src/lib.rs	require_diff_supported	17
 branches	crates/formula-engine/src/evaluation.rs	<ColumnCache>::criterion_index	17
-branches	crates/formula-engine/src/evaluation.rs	<ColumnCache>::lookup_index	18
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::calculated	25
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::condition	18
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::failed_required_references	44
-branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	45
+branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	40
 branches	crates/formula-engine/src/evaluation.rs	exact_sum	21
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_cycle_witness	22
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error	21
@@ -305,34 +302,27 @@ branches	crates/formula-engine/src/lib.rs	bind_node	37
 branches	crates/formula-engine/src/lib.rs	column_failures	14
 branches	crates/formula-engine/src/lib.rs	cyclic_components	34
 branches	crates/formula-engine/src/lib.rs	depth_first_finish_order	15
-branches	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	49
+branches	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	46
 branches	crates/formula-engine/src/lib.rs	pregraph_failures	50
 branches	crates/formula-engine/src/lib.rs	render_bound	30
-branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_conditional_arguments	17
 branches	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_extended_function	32
 branches	crates/formula-engine/src/parser.rs	format_unbound_expression	32
 branches	crates/formula-engine/src/partitioned.rs	compare_entries	14
 branches	crates/merge-engine/src/conflict_v2.rs	merge_v2	15
-branches	crates/merge-engine/src/conflict_v2.rs	upgrade_fact	22
 branches	crates/semantic-core/src/model.rs	<Expression>::expression_type_with_auto	26
 branches	crates/semantic-core/src/model.rs	<Expression>::reference_uses	20
 branches	crates/semantic-core/src/presentation.rs	<PresentationError as fmt::Display>::fmt	22
 branches	crates/semantic-core/src/presentation.rs	validate_rule_condition	16
 branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	23
 branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	15
-branches	crates/semantic-core/src/validation.rs	validate_field_constraint	16
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	26
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	24
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::validate	33
-branches	crates/storage/src/direct_ro/v2.rs	validate_semantic_expression	21
 branches	crates/storage/src/direct_ro/v2.rs	write_expression	33
 branches	crates/storage/src/lib.rs	normalize_v2_number_tokens	16
-branches	crates/storage/src/portable_package/v1.rs	parse_manifest	15
 branches	crates/storage/src/presentation.rs	parse_presentation	16
-branches	crates/storage/src/presentation.rs	write_table_record	14
 branches	crates/storage/src/roproj/host.rs	collect_entity_records	13
 branches	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	28
-branches	crates/storage/src/roproj/host.rs	resolve_component_path	16
 branches	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	22
 branches	crates/storage/src/roproj/v2.rs	<UnorderedRoProjectV2>::prove_scoped_uniqueness	15
 branches	crates/storage/src/roproj/v2.rs	decode_entities	14
@@ -345,7 +335,6 @@ branches	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	46
 branches	crates/storage/src/roproj/v3.rs	validate_text_literals	14
 branches	crates/storage/src/roproj/v3.rs	write_expression	48
 branches	crates/storage/src/roproj/v3.rs	write_schema	14
-branches	crates/storage/src/strict_json.rs	inspect_object	17
 branches	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::prepare_analysis	15
 branches	crates/workspace-engine/src/keyed_grouped_sum_operations.rs	evaluate_keyed_grouped_sum	44
 branches	crates/workspace-engine/src/lib.rs	explain_field	17
@@ -368,7 +357,6 @@ branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::restor
 branches	crates/workspace-engine/src/patch_lifecycle.rs	admit_command_names	16
 branches	crates/workspace-engine/src/patch_lifecycle.rs	command_payload_approx_bytes	21
 branches	crates/workspace-engine/src/patch_lifecycle.rs	duplicate_constraint_write	22
-branches	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>::query_column_totals	16
 branches	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>::query_selection_statistics	14
 branches	crates/workspace-engine/src/resident_session.rs	collect_entity_projection_changes	33
 branches	crates/workspace-engine/src/resident_session.rs	collect_schema_projection_changes	43
@@ -431,7 +419,7 @@ branches	packages/browser-client/runtime/src/interop_adapter.rs	validate_zip_dir
 branches	packages/browser-client/runtime/src/interop_adapter.rs	whole_column_argument	33
 branches	packages/browser-client/runtime/src/interop_adapter.rs	xlsx_attempted_data_rows	19
 branches	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::export_imported_workbook_with_maps	16
-branches	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::rebuild_workbook_from_metadata	42
+branches	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::rebuild_workbook_from_metadata	31
 branches	packages/browser-client/runtime/src/interop_document.rs	bind_import_formula	22
 branches	packages/browser-client/runtime/src/interop_document.rs	build_import_sheet	29
 branches	packages/browser-client/runtime/src/interop_document.rs	cleanup_commands	28
@@ -442,13 +430,13 @@ branches	packages/browser-client/runtime/src/interop_document.rs	export_criterio
 branches	packages/browser-client/runtime/src/interop_document.rs	export_in	37
 branches	packages/browser-client/runtime/src/interop_document.rs	finish_import	15
 branches	packages/browser-client/runtime/src/interop_document.rs	import_formula_order	22
-branches	packages/browser-client/runtime/src/interop_document.rs	import_workbook_document	18
+branches	packages/browser-client/runtime/src/interop_document.rs	import_workbook_document	15
 branches	packages/browser-client/runtime/src/interop_document.rs	native_budget_active_csv_styles	24
 branches	packages/browser-client/runtime/src/interop_document.rs	native_budget_metadata	62
 branches	packages/browser-client/runtime/src/interop_document.rs	normalize_import_date_styles	13
 branches	packages/browser-client/runtime/src/interop_document.rs	promote_import_presentation	129
 branches	packages/browser-client/runtime/src/interop_document.rs	reconcile_import_rows	14
-branches	packages/browser-client/runtime/src/interop_document.rs	translate_a1_inner	143
+branches	packages/browser-client/runtime/src/interop_document.rs	translate_a1_inner	116
 branches	packages/browser-client/runtime/src/interop_document.rs	validate_exact_import_metadata	51
 branches	packages/browser-client/runtime/src/interop_document.rs	validate_historical_sheet	14
 branches	packages/browser-client/runtime/src/interop_document.rs	validate_metadata_envelope	15
@@ -464,12 +452,12 @@ branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::change_co
 branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::changed_cells	15
 branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::copy_formula	26
 branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::dispatch	63
-branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::edit_cells	33
+branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::edit_cells	30
 branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::ensure_supported_project	15
 branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::export_project_with_metadata	13
 branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::history_edit	18
 branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::paste_cell_inputs	41
-branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::publish_commands_with_imported	78
+branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::publish_commands_with_imported	77
 branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::query_distinct_values	14
 branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::query_group_totals	27
 branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::working_value_edit_totals	24
@@ -515,16 +503,13 @@ depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="iss
 depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	4
 depth	crates/storage/src/roproj/host.rs	collect_entity_records	4
 depth	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	6
-depth	crates/storage/src/roproj/host.rs	resolve_component_path	4
 depth	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	5
 depth	crates/storage/src/roproj/v3.rs	write_constraint	4
-depth	crates/storage/src/strict_json.rs	inspect_object	4
 depth	crates/workspace-engine/src/lib.rs	preflight_formula_projections	4
 depth	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_change_disclosures	4
 depth	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_command_disclosures	4
 depth	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::insert_keyed_grouped_sum_formula_roots	4
 depth	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_candidate	4
-depth	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>::query_column_totals	4
 depth	crates/workspace-engine/src/resident_session.rs	collect_entity_projection_changes	4
 depth	crates/workspace-engine/src/resident_session.rs	collect_schema_projection_changes	5
 depth	packages/browser-client/runtime/src/blank_workbook.rs	<DesignerRuntime>::paste_cells_at	5
@@ -553,7 +538,7 @@ depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_for
 depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_text_capacity	5
 depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_xlsx_compatibility	4
 depth	packages/browser-client/runtime/src/interop_adapter.rs	whole_column_argument	4
-depth	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::rebuild_workbook_from_metadata	6
+depth	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::rebuild_workbook_from_metadata	5
 depth	packages/browser-client/runtime/src/interop_document.rs	build_import_sheet	4
 depth	packages/browser-client/runtime/src/interop_document.rs	export_a1_maps	4
 depth	packages/browser-client/runtime/src/interop_document.rs	native_budget_active_csv_styles	4
@@ -576,15 +561,14 @@ depth	packages/browser-client/runtime/src/wasm.rs	process_project_candidate	4
 file	crates/cli/src/commands.rs		1506
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
-file	crates/formula-engine/src/evaluation.rs		1283
-file	crates/formula-engine/src/lib.rs		3172
-file	crates/formula-engine/src/parser.rs		1255
-file	crates/merge-engine/src/conflict_v2.rs		837
+file	crates/formula-engine/src/evaluation.rs		1268
+file	crates/formula-engine/src/lib.rs		3115
+file	crates/formula-engine/src/parser.rs		1226
 file	crates/merge-engine/src/lib.rs		1068
 file	crates/semantic-core/src/model.rs		1515
-file	crates/semantic-core/src/validation.rs		1794
-file	crates/storage/src/direct_ro/v2.rs		1457
-file	crates/storage/src/portable_package/v1.rs		1069
+file	crates/semantic-core/src/validation.rs		1781
+file	crates/storage/src/direct_ro/v2.rs		1392
+file	crates/storage/src/portable_package/v1.rs		1064
 file	crates/storage/src/roproj/v1.rs		1401
 file	crates/storage/src/roproj/v2.rs		1627
 file	crates/storage/src/roproj/v3.rs		2903
@@ -592,13 +576,13 @@ file	crates/workspace-engine/src/analysis_operations.rs		1260
 file	crates/workspace-engine/src/formula_operations.rs		1219
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758
-file	crates/workspace-engine/src/resident_session.rs		1811
-file	packages/browser-client/runtime/src/host_bridge.rs		1080
+file	crates/workspace-engine/src/resident_session.rs		1767
+file	packages/browser-client/runtime/src/host_bridge.rs		1079
 file	packages/browser-client/runtime/src/interop_adapter.rs		6474
-file	packages/browser-client/runtime/src/interop_document.rs		5619
-file	packages/browser-client/runtime/src/lib.rs		13197
+file	packages/browser-client/runtime/src/interop_document.rs		5552
+file	packages/browser-client/runtime/src/lib.rs		13098
 file	packages/browser-client/runtime/src/save_size.rs		922
-file	packages/browser-client/runtime/src/wasm.rs		1222
+file	packages/browser-client/runtime/src/wasm.rs		1221
 inline-test	crates/formula-engine/src/lib.rs	causal_visits[cfg(test)]	16
 inline-test	crates/formula-engine/src/lib.rs	column_walk_counter[cfg(test)]	17
 inline-test	crates/semantic-core/src/model.rs	tests[cfg(test)]	62
@@ -639,7 +623,7 @@ pub	crates/workspace-engine/src/analysis_operations.rs		62
 pub	crates/workspace-engine/src/formula_operations.rs		69
 pub	crates/workspace-engine/src/lib.rs		177
 pub	crates/workspace-engine/src/patch_lifecycle.rs		186
-pub	crates/workspace-engine/src/resident_session.rs		79
+pub	crates/workspace-engine/src/resident_session.rs		78
 pub	packages/browser-client/runtime/src/interop_adapter.rs		81
 pub	packages/browser-client/runtime/src/interop_document.rs		74
 pub	packages/browser-client/runtime/src/lib.rs		294

@@ -4312,7 +4312,14 @@ impl PatchLifecycle {
             candidate,
             writes,
             entity_scope,
-        } = self.plan_candidate(session.document(), body)?;
+        } = self.plan_candidate(
+            session.document(),
+            body,
+            FieldEditPlanning {
+                structures_checked: session.formula_preflight_passed(),
+                ..FieldEditPlanning::default()
+            },
+        )?;
         #[cfg(test)]
         super::planning_counters::cross_check(|| {
             let (old_candidate, old_writes) = self.plan_commands(session.document(), body).unwrap();
@@ -4336,7 +4343,7 @@ impl PatchLifecycle {
     ) -> Result<(Document, BTreeSet<AssociatedWriteRequirement>), WorkspaceError> {
         #[cfg(test)]
         super::planning_counters::record_document_clone();
-        let plan = self.plan_candidate(document, body)?;
+        let plan = self.plan_candidate(document, body, FieldEditPlanning::new())?;
         Ok((plan.candidate, plan.writes))
     }
 
@@ -4345,11 +4352,11 @@ impl PatchLifecycle {
         &self,
         document: &Document,
         body: &SemanticPatchBody,
+        mut field_edits: FieldEditPlanning,
     ) -> Result<CandidatePlan, WorkspaceError> {
         admit_command_names(body)?;
         let mut candidate = document.clone();
         let mut writes = BTreeSet::new();
-        let mut field_edits = FieldEditPlanning::new();
         let mut append_entities = EntityAppendPlanning::default();
         let mut entity_scope = Some(BTreeSet::new());
         for command in body.commands() {
@@ -4370,14 +4377,7 @@ impl PatchLifecycle {
 
             // Only the cell edits keep the batch state; every other command
             // may change the structures and keys it rests on.
-            if !matches!(
-                command,
-                SemanticCommand::SetFieldValue { .. }
-                    | SemanticCommand::UnsetField { .. }
-                    | SemanticCommand::FormulaUpdate(_)
-                    | SemanticCommand::FormulaRestore(_)
-                    | SemanticCommand::FormulaInverseRestore(_)
-            ) {
+            if target.is_none() {
                 field_edits = FieldEditPlanning::new();
             }
             // Only a contiguous run of appends keeps this proof, so any other

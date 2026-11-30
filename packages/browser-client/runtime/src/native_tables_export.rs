@@ -12,15 +12,15 @@ use crate::interop_adapter::{
     native_tables_xlsx_number_findings, st_xstring, validate_native_tables_csv,
     validate_native_tables_xlsx, validate_output_for_profile,
 };
-use crate::interop_document::{
-    ExportCell, ExportColumn, column_letters, criterion_type, export_expression,
-};
+use crate::interop_document::{ExportCell, ExportColumn, column_letters, criterion_type};
 use crate::{
     CollectionSpec, DesignerError, DesignerResponse, DesignerRuntime, DesignerWireReply,
     SpreadsheetExportProjection,
 };
 
+mod formula_fidelity;
 mod projected_rows;
+use formula_fidelity::export_formula;
 use projected_rows::{ProjectionFormat, project_rows};
 
 fn finding(
@@ -230,7 +230,7 @@ fn write_formulas(
                 let reason = if column.field_type == FieldType::Date {
                     "Date formula definitions are outside the native XLSX formula grammar".into()
                 } else {
-                    match export_expression(expression, &target, &addresses, &columns) {
+                    match export_formula(expression, &target, document, &addresses, &columns) {
                         Ok(text) if text.len() > crate::MAX_PROFILE_STRING_BYTES => {
                             "the formula is longer than the export profile allows".into()
                         }
@@ -256,7 +256,7 @@ fn write_formulas(
                     }
                 };
                 ledger.push(finding(FidelityCategory::LossyOnExport, "native_tables_formula_value_only", &location,
-                    format!("Formula cell exports its current computed value only: {reason}. Retain the Tachiko source to keep the formula.")));
+                    format!("Formula cell exports its current computed value only and will not recalculate in Excel: {reason}. Retain the Tachiko source to keep the formula.")));
             }
         }
         if written {
