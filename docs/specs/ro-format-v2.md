@@ -17,6 +17,9 @@ stores formula/reference targets by stable ID. It is not `.roproj/v2`, a global
 format version, or the separately Accepted
 `tachiko.portable-package/v1` profile.
 
+The [Work 1.0 storage vocabulary](format-freeze-vocabulary.md) indexes this
+profile alongside v3 and records the post-freeze version and migration rule.
+
 ## Reader and writer contract
 
 - `format_version` is the lexical JSON integer `2`.
@@ -91,8 +94,9 @@ Fixed member order is `format_version`, `id`, `title`, `schemas`, `entities`:
 
 ### Schema and field definition
 
-Schema member order is `id`, `key`, `fields`. The schema store member name must
-equal nested `id`.
+Schema member order is `id`, `key`, optional `field_order` and `fields`. The
+schema store member name must equal nested `id`. When present, `field_order`
+is an exact permutation of the schema's stable field IDs.
 
 ```json
 {
@@ -102,8 +106,10 @@ equal nested `id`.
 }
 ```
 
-Field-definition member order is `id`, `key`, `field_type`, `required`. The
-field store member name must equal nested `id`.
+Field-definition member order is `id`, `key`, `field_type`, `required` and
+optional `number_format`. The field store member name must equal nested `id`.
+Number fields admit the [R3 Number format](roproj-format-v3.md#optional-number-display-format-r3)
+object.
 
 ```json
 {
@@ -168,8 +174,10 @@ Reference values store a stable target `EntityId`:
 
 ### Bound expressions
 
-Expressions retain adjacent `op`, `args` order. Operators are `number`,
-`reference`, `add`, `subtract`, `multiply`, `divide`, `minimum`, and `maximum`.
+Expressions retain adjacent `op`, `args` order. The
+[shared bound expression list](format-freeze-vocabulary.md#shared-bound-expressions)
+enumerates the complete direct-ro/v2 set. Argument shapes follow the matching
+rows in the [v3 expression table](roproj-format-v3.md#entity-values-and-formulas).
 Binary `args` member order is `left`, then `right`.
 
 A formula reference stores stable IDs, not the human `[entity.field]` address:

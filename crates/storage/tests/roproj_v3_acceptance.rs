@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use tachiko_semantic_core::{
     ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate, Date, Document, Entity,
@@ -7,10 +8,65 @@ use tachiko_semantic_core::{
     Schema, Value, validate_document,
 };
 use tachiko_storage::{
-    CanonicalRoProjectV3, FormatError, decode_roproj_v2, decode_roproj_v3, encode_roproj_v1,
-    encode_roproj_v2, encode_roproj_v3, migrate_roproj_v1_to_v2, migrate_roproj_v1_to_v3,
-    migrate_roproj_v2_to_v3,
+    CanonicalRoProjectV3, FormatError, decode_roproj_v2, decode_roproj_v3,
+    decode_roproj_v3_with_presentation, encode_roproj_v1, encode_roproj_v2, encode_roproj_v3,
+    encode_roproj_v3_with_presentation, migrate_roproj_v1_to_v2, migrate_roproj_v1_to_v3,
+    migrate_roproj_v2_to_v3, read_canonical_roproj_v3,
 };
+
+const FREEZE_TREE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/format-freeze/landed.roproj"
+);
+
+#[test]
+fn freeze_corpus_reopens_older_and_landed_v3_bytes_exactly() {
+    let older = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/research/fixtures/issue-519-portable-package-v1-v3/input.roproj");
+    for source in [older.as_path(), Path::new(FREEZE_TREE)] {
+        let tree = read_canonical_roproj_v3(source).unwrap();
+        let (document, presentation) = decode_roproj_v3_with_presentation(&tree).unwrap();
+        assert_eq!(
+            encode_roproj_v3_with_presentation(&document, &presentation).unwrap(),
+            tree,
+            "{}",
+            source.display()
+        );
+    }
+}
+
+#[test]
+fn freeze_corpus_refuses_unknown_and_pending_v3_constructs() {
+    let tree = read_canonical_roproj_v3(Path::new(FREEZE_TREE)).unwrap();
+    for (path, old, new) in [
+        ("manifest.json", "collection_order", "future_order"),
+        ("schemas.json", "headerless", "future_schema_member"),
+        (
+            "schemas.json",
+            r#""type": "auto""#,
+            r#""type": "future_type""#,
+        ),
+        ("entities/3.jsonl", "deleted_reference", "future_op"),
+        (
+            "entities/3.jsonl",
+            r#""op":"deleted_reference","args":{}"#,
+            r#""op":"position_read","args":{"schema":"schema","field":"n","row":2}"#,
+        ),
+        ("presentation.jsonl", "hidden_rows", "future_table_member"),
+        (
+            "presentation.jsonl",
+            r#""kind":"rule""#,
+            r#""kind":"future_rule""#,
+        ),
+    ] {
+        let error =
+            CanonicalRoProjectV3::try_from_files(replace(&tree, path, old, new)).unwrap_err();
+        assert!(
+            matches!(error, FormatError::InvalidRoProjectRepresentation { .. }),
+            "{path} ({new}): {error:?}"
+        );
+    }
+}
 
 const NONEMPTY_DEFINITION_GOLDEN: &[u8] = br#"[
   {

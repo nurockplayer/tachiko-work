@@ -1,0 +1,9 @@
+{
+  "format": "tachiko.roproj",
+  "format_version": 3,
+  "document": {
+    "id": "format-freeze",
+    "title": "Format freeze"
+  },
+  "collection_order": ["schema", "blank"]
+}
