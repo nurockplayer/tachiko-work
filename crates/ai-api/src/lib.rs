@@ -13,9 +13,9 @@ pub use tachiko_workspace_engine::capability_discovery::{
 };
 use tachiko_workspace_engine::{
     CalculationError, CanonicalAuthoringProjectionError, DiffError, Document, EntityId, Expression,
-    ExpressionComplexityError, FieldId, FieldRef, Number, SemanticChange, ValidationReport,
-    ValidationRole, Value, WorkspaceError, analyze_formula as analyze_workspace_formula,
-    compare_documents, validate_field_value_suggestion,
+    ExpressionComplexityError, FieldRef, Number, SemanticChange, ValidationReport, ValidationRole,
+    Value, WorkspaceError, analyze_formula as analyze_workspace_formula, compare_documents,
+    validate_field_value_suggestion,
 };
 pub use tachiko_workspace_engine::{
     ChangeAnalysis, DocumentInspection, DownstreamImpact, EntityInspection, FieldAnalysis,
