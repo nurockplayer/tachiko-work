@@ -120,7 +120,6 @@ body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issu
 body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value	72
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	93
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	92
-body	crates/storage/src/direct_ro/v2.rs	write_expression	140
 body	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	93
 body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	118
 body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	89
@@ -287,7 +286,7 @@ branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="
 branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	15
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	26
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	24
-branches	crates/storage/src/direct_ro/v2.rs	write_expression	33
+branches	crates/storage/src/direct_ro/v2.rs	write_expression	24
 branches	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	22
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	30
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	29
@@ -525,7 +524,7 @@ file	crates/formula-engine/src/parser.rs		1129
 file	crates/merge-engine/src/lib.rs		859
 file	crates/semantic-core/src/model.rs		1515
 file	crates/semantic-core/src/validation.rs		1674
-file	crates/storage/src/direct_ro/v2.rs		1319
+file	crates/storage/src/direct_ro/v2.rs		1141
 file	crates/storage/src/portable_package/v1.rs		1042
 file	crates/storage/src/roproj/v1.rs		1399
 file	crates/storage/src/roproj/v2.rs		1593
@@ -600,7 +599,6 @@ reason	crates/semantic-core/src/instrumentation.rs	enabled[cfg(feature="capacity
 reason	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value allow(clippy::too_many_arguments)	1
 reason	crates/semantic-core/tests/diagnostic_contract.rs	duplicate_keys_identify_distinct_store_entries_when_declared_ids_match allow(clippy::too_many_lines)	1
 reason	crates/storage/src/direct_ro/v2.rs	deserialize_round_digits allow(clippy::cast_possible_truncation,clippy::cast_sign_loss)	1
-reason	crates/storage/src/direct_ro/v2.rs	write_expression allow(clippy::too_many_lines)	1
 reason	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	issue_175_admit_a0_a1 allow(dead_code) cfg_attr(test)	1
 reason	crates/storage/src/roproj/v1/issue_175_research.rs	admit_one_pass_host allow(clippy::too_many_lines)	1
 reason	crates/storage/src/roproj/v1/issue_175_research.rs	admit_one_pass_host_controlled allow(clippy::too_many_arguments,clippy::too_many_lines)	1
