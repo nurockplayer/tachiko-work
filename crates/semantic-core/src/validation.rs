@@ -1,8 +1,10 @@
 mod conditional_operand;
+mod constraint_declaration;
 mod lookup;
 mod numeric_target;
 mod schema_fields;
 use conditional_operand::validate_conditional_operand;
+use constraint_declaration::constraint_declaration_is_invalid;
 use lookup::validate_lookup;
 use numeric_target::numeric_target_mismatch;
 use schema_fields::validate_schema_fields;
@@ -686,22 +688,7 @@ fn validate_field_constraint(
             vec![subject.clone()],
         ));
     }
-    let invalid = match (&definition.field_type, &definition.constraint) {
-        (_, FieldConstraint::None) => false,
-        (FieldType::Text, FieldConstraint::TextLiteralSet { values }) => {
-            let total_bytes = values.iter().map(String::len).sum::<usize>();
-            values.is_empty()
-                || values.len() > 256
-                || values.iter().any(|value| value.len() > 1024)
-                || total_bytes > 65_536
-                || values
-                    .windows(2)
-                    .any(|pair| pair[0].as_bytes() >= pair[1].as_bytes())
-        }
-        (FieldType::Number, FieldConstraint::NumberInclusiveRange { min, max }) => min > max,
-        _ => true,
-    };
-    if invalid {
+    if constraint_declaration_is_invalid(&definition.field_type, &definition.constraint) {
         diagnostics.push(core_diagnostic(
             format!("{field_path}.constraint"),
             DiagnosticCode::FIELD_CONSTRAINT_DECLARATION,
