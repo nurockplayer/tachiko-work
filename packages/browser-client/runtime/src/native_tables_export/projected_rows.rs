@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tachiko_formula_engine::CellFailureCode;
 use tachiko_workspace_engine::formula_operations::FormulaCalculationOutcome;
@@ -7,6 +7,14 @@ use tachiko_workspace_engine::{Document, EntityId, FieldRef, Value};
 use crate::interop_adapter::xlsx_cells::CachedErrors;
 use crate::interop_adapter::{CellStyle, SourceCell, SourceValue};
 use crate::{CollectionSpec, ColumnSpec, DesignerError, DesignerRuntime};
+
+use super::formula_fidelity::lookup_recalculates;
+
+#[derive(Default)]
+pub(super) struct ProjectedFormulas {
+    pub(super) errors: CachedErrors,
+    pub(super) live_lookups: BTreeSet<(usize, usize)>,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ProjectionFormat {
@@ -21,29 +29,37 @@ pub(super) fn project_rows(
     spec: &CollectionSpec,
     format: ProjectionFormat,
     has_header: bool,
-) -> Result<(Vec<Vec<SourceCell>>, CachedErrors), DesignerError> {
+) -> Result<(Vec<Vec<SourceCell>>, ProjectedFormulas), DesignerError> {
     let computed = computed_formula_values(runtime, document, spec)?;
-    let mut errors = CachedErrors::new();
+    let mut formulas = ProjectedFormulas::default();
     let mut rows = Vec::with_capacity(spec.entities.len());
     for (row, entity) in spec.entities.iter().enumerate() {
         let mut cells = Vec::with_capacity(spec.columns.len());
         for (col, column) in spec.columns.iter().enumerate() {
             let stored = document.entities[entity].fields.get(&column.id);
             let (value, error) = match stored {
-                Some(Value::Formula(_)) => {
+                Some(Value::Formula(expression)) => {
                     let target = FieldRef::new(entity.clone(), column.id.clone());
-                    formula_value(&computed[&target], spec, &target, format)?
+                    let outcome = &computed[&target];
+                    let live_lookup = format == ProjectionFormat::Xlsx
+                        && lookup_recalculates(expression, &target, document, outcome);
+                    formulas
+                        .live_lookups
+                        .extend(live_lookup.then_some((row, col)));
+                    formula_value(outcome, spec, &target, format)?
                 }
                 other => (crate::interop_document::export_scalar(other)?, None),
             };
             if let Some(error) = error {
-                errors.insert((row + usize::from(has_header), col), error);
+                formulas
+                    .errors
+                    .insert((row + usize::from(has_header), col), error);
             }
             cells.push(styled_cell(runtime, spec, (entity, column), value, format));
         }
         rows.push(cells);
     }
-    Ok((rows, errors))
+    Ok((rows, formulas))
 }
 
 /// Read the resident's calculation outcomes by stable field identity.
