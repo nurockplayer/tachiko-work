@@ -574,7 +574,7 @@ file	crates/cli/src/commands.rs		1506
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
 file	crates/formula-engine/src/evaluation.rs		1283
-file	crates/formula-engine/src/lib.rs		3165
+file	crates/formula-engine/src/lib.rs		3117
 file	crates/formula-engine/src/parser.rs		1255
 file	crates/merge-engine/src/conflict_v2.rs		837
 file	crates/merge-engine/src/lib.rs		1068
@@ -589,7 +589,7 @@ file	crates/workspace-engine/src/analysis_operations.rs		1260
 file	crates/workspace-engine/src/formula_operations.rs		1219
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758
-file	crates/workspace-engine/src/resident_session.rs		1765
+file	crates/workspace-engine/src/resident_session.rs		1767
 file	packages/browser-client/runtime/src/host_bridge.rs		1080
 file	packages/browser-client/runtime/src/interop_adapter.rs		6474
 file	packages/browser-client/runtime/src/interop_document.rs		5619

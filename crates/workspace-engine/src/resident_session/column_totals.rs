@@ -1,5 +1,7 @@
+use std::{cmp::Ordering, iter::Peekable};
+
 use super::{ResidentColumnTotal, ResidentQueryResult, ResidentWorkspaceSession};
-use crate::{Entity, EntityId, FieldId, FieldRef, Number, Value, WorkspaceError};
+use crate::{EntityId, FieldId, FieldRef, Number, Value, WorkspaceError};
 
 impl ResidentWorkspaceSession {
     /// Fold each Number column over `members`, in the given order.
@@ -31,26 +33,26 @@ impl ResidentWorkspaceSession {
             // instead of looking each formula field up in the retained map.
             let mut values = values.iter().peekable();
             for (id, entity) in entities {
-                fold.add_entity(entity, |field| {
-                    let target = (id, field);
-                    while values
-                        .next_if(|(key, _)| (&key.entity, &key.field) < target)
-                        .is_some()
-                    {}
-                    values
-                        .peek()
-                        .filter(|(key, _)| (&key.entity, &key.field) == target)
-                        .and_then(|(_, value)| crate::calculated_field_number(value))
-                });
+                let mut stored = entity.fields.iter().peekable();
+                fold.add_entity(
+                    |field| sorted_value(&mut stored, |key| key.cmp(field)),
+                    |field| {
+                        sorted_value(&mut values, |key| {
+                            (&key.entity, &key.field).cmp(&(id, field))
+                        })
+                        .and_then(crate::calculated_field_number)
+                    },
+                );
             }
         } else {
             for id in members {
                 let entity = entities
                     .get(id)
                     .ok_or_else(|| WorkspaceError::MissingEntityId { entity: id.clone() })?;
-                fold.add_entity(entity, |field| {
-                    calculation.value(&FieldRef::new(id.clone(), field.clone()))
-                });
+                fold.add_entity(
+                    |field| entity.fields.get(field),
+                    |field| calculation.value(&FieldRef::new(id.clone(), field.clone())),
+                );
             }
         }
         Ok(ResidentQueryResult {
@@ -59,6 +61,24 @@ impl ResidentWorkspaceSession {
             value: fold.finish(),
         })
     }
+}
+
+/// Advance to a key in an ordered stream. Leave the match at the cursor so
+/// repeated requests for the same column see the same value.
+fn sorted_value<'a, K: 'a, V: 'a>(
+    entries: &mut Peekable<impl Iterator<Item = (&'a K, &'a V)>>,
+    compare: impl Fn(&K) -> Ordering,
+) -> Option<&'a V> {
+    while let Some((key, value)) = entries.peek().copied() {
+        match compare(key) {
+            Ordering::Equal => return Some(value),
+            Ordering::Greater => break,
+            Ordering::Less => {
+                entries.next();
+            }
+        }
+    }
+    None
 }
 
 struct ColumnTotalsFold<'a> {
@@ -74,13 +94,13 @@ impl<'a> ColumnTotalsFold<'a> {
         }
     }
 
-    fn add_entity(
+    fn add_entity<'entity>(
         &mut self,
-        entity: &Entity,
+        mut stored: impl FnMut(&FieldId) -> Option<&'entity Value>,
         mut calculated: impl FnMut(&FieldId) -> Option<Number>,
     ) {
         for (field, (sum, complete)) in self.fields.iter().zip(&mut self.totals) {
-            let Some(value) = entity.fields.get(field) else {
+            let Some(value) = stored(field) else {
                 continue;
             };
             let number = match value {

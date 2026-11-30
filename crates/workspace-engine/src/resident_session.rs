@@ -327,17 +327,19 @@ impl ResidentWorkspaceSession {
         &self,
         requested: &[EntityId],
     ) -> Result<ResidentQueryResult<Vec<EntityInspection>>, WorkspaceError> {
-        let requested = requested.iter().cloned().collect::<BTreeSet<_>>();
+        let mut requested = requested.iter().collect::<Vec<_>>();
+        requested.sort_unstable();
+        requested.dedup();
         let entities = requested
             .into_iter()
             .map(|id| {
                 let entity = self
                     .document
                     .entities
-                    .get(&id)
+                    .get(id)
                     .ok_or_else(|| WorkspaceError::MissingEntityId { entity: id.clone() })?;
                 Ok(EntityInspection {
-                    id,
+                    id: id.clone(),
                     key: entity.key.clone(),
                     schema: entity.schema.clone(),
                     fields: entity.fields.keys().cloned().collect(),
