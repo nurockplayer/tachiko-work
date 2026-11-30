@@ -131,7 +131,6 @@ body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issu
 body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	97
 body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	97
 body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value	72
-body	crates/semantic-core/src/validation.rs	validate_value	66
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	93
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	92
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::validate	99
@@ -147,7 +146,6 @@ body	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	110
 body	crates/storage/src/roproj/v3.rs	write_definition	65
 body	crates/storage/src/roproj/v3.rs	write_expression	215
 body	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::prepare_analysis	76
-body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::propose_formula_update	71
 body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_formula_reasoning	91
 body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_number_override_scenario	98
 body	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::scenario_target_outcome	83
@@ -565,14 +563,14 @@ file	crates/formula-engine/src/lib.rs		3115
 file	crates/formula-engine/src/parser.rs		1226
 file	crates/merge-engine/src/lib.rs		1068
 file	crates/semantic-core/src/model.rs		1515
-file	crates/semantic-core/src/validation.rs		1781
+file	crates/semantic-core/src/validation.rs		1776
 file	crates/storage/src/direct_ro/v2.rs		1392
 file	crates/storage/src/portable_package/v1.rs		1064
 file	crates/storage/src/roproj/v1.rs		1401
 file	crates/storage/src/roproj/v2.rs		1627
 file	crates/storage/src/roproj/v3.rs		2903
 file	crates/workspace-engine/src/analysis_operations.rs		1260
-file	crates/workspace-engine/src/formula_operations.rs		1219
+file	crates/workspace-engine/src/formula_operations.rs		1209
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758
 file	crates/workspace-engine/src/resident_session.rs		1767

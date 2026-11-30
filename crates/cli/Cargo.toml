@@ -21,14 +21,14 @@ clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-tachiko-storage = { version = "0.1.0", path = "../storage" }
-tachiko-workspace-engine = { version = "0.1.0", path = "../workspace-engine" }
+tachiko-storage = { version = "1.0.0", path = "../storage" }
+tachiko-workspace-engine = { version = "1.0.0", path = "../workspace-engine" }
 thiserror.workspace = true
 uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
-tachiko-storage = { version = "0.1.0", path = "../storage", features = ["issue-175-research"] }
-tachiko-workspace-engine = { version = "0.1.0", path = "../workspace-engine", features = ["issue-175-research"] }
+tachiko-storage = { version = "1.0.0", path = "../storage", features = ["issue-175-research"] }
+tachiko-workspace-engine = { version = "1.0.0", path = "../workspace-engine", features = ["issue-175-research"] }
 
 [lints]
 workspace = true
