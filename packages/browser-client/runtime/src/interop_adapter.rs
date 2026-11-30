@@ -788,7 +788,7 @@ pub(crate) fn native_tables_compatibility(
                 .precision_loss;
             }
             if ((cell.formula.is_some() || matches!(cell.value, SourceValue::Number { .. }))
-                && kind != NumberFormatKind::Number)
+                && !xlsx_cells::export_formula_format_supported(cell, kind))
                 || style
                     .alignment
                     .as_ref()
@@ -3330,7 +3330,7 @@ fn cell_value(
         return fail("Unknown semantic cell XML construct");
     }
     let format = checked_number_format(style)?;
-    if cell.child("f").is_some() && format != NumberFormatKind::Number {
+    if cell.child("f").is_some() && !xlsx_cells::source_formula_format_supported(cell, format) {
         return fail("Formula requires a uniform numeric number format");
     }
     let raw = cell.child("v").map_or("", |v| v.text.as_ref());
@@ -6087,7 +6087,7 @@ pub(crate) fn validate_output_for_profile(
             }
             for c in row {
                 let format = checked_number_format(&c.style)?;
-                if c.formula.is_some() && format != NumberFormatKind::Number {
+                if c.formula.is_some() && !xlsx_cells::export_formula_format_supported(c, format) {
                     return fail("Formula requires a uniform numeric number format");
                 }
                 if matches!(c.value, SourceValue::Number { .. })
