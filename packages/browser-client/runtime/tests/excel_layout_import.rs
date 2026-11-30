@@ -7,8 +7,8 @@ use tachiko_designer_runtime::interop_adapter::{
     export_xlsx, import_csv, import_xlsx_with,
 };
 use tachiko_designer_runtime::{
-    CalculationProjection, DesignerRequest, DesignerResponse, ImportFieldType, ImportSelection,
-    import_workbook,
+    CalculationProjection, DesignerError, DesignerRequest, DesignerResponse, ImportFieldType,
+    ImportSelection, import_workbook,
 };
 
 const OCCURRENCE: &str = "00000000-0000-4000-8000-000000000000";
@@ -436,9 +436,10 @@ fn household_summary_cells_bind_column_totals_and_export_as_sum_ranges() {
     );
     export_xlsx(&exported).expect("the exported household workbook is XLSX");
 
-    // A column minimum has no exact Excel spelling, so export refuses it.
+    // The imported footer makes presentation preflight check reopen before
+    // publishing. A column minimum has no exact Excel spelling.
     let summary = &imported.metadata.sheets[2];
-    runtime
+    let error = runtime
         .handle(DesignerRequest::FormulaUpdate {
             expected_revision: imported.opened.bootstrap.revision.clone(),
             target: tachiko_designer_runtime::FieldTarget {
@@ -447,12 +448,14 @@ fn household_summary_cells_bind_column_totals_and_export_as_sum_ranges() {
             },
             source: "[sheet_1.column_3:min]".into(),
         })
-        .unwrap();
+        .unwrap_err();
     assert!(
-        runtime
-            .export_workbook("resident/1", &imported.metadata)
-            .is_err()
+        matches!(error, DesignerError::ImportedSpreadsheetExport { finding }
+            if finding.message.contains("column minimum and maximum are outside the export mapping"))
     );
+    runtime
+        .export_workbook(&imported.opened.bootstrap.revision, &imported.metadata)
+        .expect("the rejected edit leaves the original workbook exportable");
 }
 
 #[test]
