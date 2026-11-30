@@ -5,8 +5,8 @@ use tachiko_formula_engine::CellFailureCode;
 use super::{
     FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck, OutputProfile, REL,
     Result, SourceCell, SourceSheet, SourceValue, SourceWorkbook, column_name, escape,
-    escape_xstring, fail, finding, future_ooxml_formula, grid_visibility, native_tables_compatibility,
-    output_style, worksheet_path, xml_part,
+    escape_xstring, fail, finding, future_ooxml_formula, grid_visibility,
+    native_tables_compatibility, output_style, worksheet_path, xml_part,
 };
 
 /// Cached XLSX errors by zero-based row and column, including the header.

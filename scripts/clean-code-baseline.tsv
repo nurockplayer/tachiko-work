@@ -520,7 +520,7 @@ file	crates/workspace-engine/src/formula_operations.rs		1121
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758
 file	crates/workspace-engine/src/resident_session.rs		1767
-file	packages/browser-client/runtime/src/host_bridge.rs		1079
+file	packages/browser-client/runtime/src/host_bridge.rs		1076
 file	packages/browser-client/runtime/src/interop_adapter.rs		6466
 file	packages/browser-client/runtime/src/interop_document.rs		5522
 file	packages/browser-client/runtime/src/lib.rs		13098
