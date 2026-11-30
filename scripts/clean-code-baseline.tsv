@@ -135,7 +135,6 @@ body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	93
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	92
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::validate	99
 body	crates/storage/src/direct_ro/v2.rs	write_expression	140
-body	crates/storage/src/portable_package/v1.rs	parse_local_record	73
 body	crates/storage/src/roproj/v1.rs	<ExpressionV1>::from_semantic	61
 body	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	93
 body	crates/storage/src/roproj/v2.rs	<ExpressionV2>::from_semantic	61
@@ -551,7 +550,7 @@ file	crates/merge-engine/src/lib.rs		1068
 file	crates/semantic-core/src/model.rs		1515
 file	crates/semantic-core/src/validation.rs		1776
 file	crates/storage/src/direct_ro/v2.rs		1392
-file	crates/storage/src/portable_package/v1.rs		1064
+file	crates/storage/src/portable_package/v1.rs		1042
 file	crates/storage/src/roproj/v1.rs		1401
 file	crates/storage/src/roproj/v2.rs		1595
 file	crates/storage/src/roproj/v3.rs		2903
