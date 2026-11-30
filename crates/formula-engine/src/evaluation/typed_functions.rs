@@ -49,7 +49,7 @@ pub(super) fn date(year: f64, month: f64, day: f64) -> Result<Date, CalculationF
     shift_date(first, day.trunc() - 1.0)
 }
 
-pub(super) fn format(value: CalculatedValue, pattern: &str) -> Result<String, CalculationFailure> {
+pub(super) fn format(value: &CalculatedValue, pattern: &str) -> Result<String, CalculationFailure> {
     let mut output = String::new();
     let mut remaining = pattern;
     while let Some(first) = remaining.chars().next() {
@@ -75,7 +75,7 @@ pub(super) fn format(value: CalculatedValue, pattern: &str) -> Result<String, Ca
                     .bytes()
                     .take_while(|byte| byte.eq_ignore_ascii_case(&(first as u8)))
                     .count();
-                date_token(&mut output, &value, first.to_ascii_lowercase(), length)?;
+                date_token(&mut output, value, first.to_ascii_lowercase(), length)?;
                 length
             }
             '0' | '#' | '%' => {
@@ -83,7 +83,7 @@ pub(super) fn format(value: CalculatedValue, pattern: &str) -> Result<String, Ca
                     .bytes()
                     .take_while(|byte| matches!(byte, b'0' | b'#' | b',' | b'.' | b'%'))
                     .count();
-                number_token(&mut output, &value, &remaining[..length])?;
+                number_token(&mut output, value, &remaining[..length])?;
                 length
             }
             ' ' | '/' | '-' | ':' | ',' | '.' | '(' | ')' | '+' | '$' => {
@@ -143,7 +143,7 @@ fn serial_epoch() -> Date {
 }
 
 fn serial_date(serial: f64) -> Result<Date, CalculationFailure> {
-    if serial < 1.0 || serial == 60.0 {
+    if serial < 1.0 || matches!(serial, 60.0) {
         return Err(CalculationFailure::TypeMismatch);
     }
     shift_date(serial_epoch(), serial - f64::from(u8::from(serial > 60.0)))

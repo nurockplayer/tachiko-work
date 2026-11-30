@@ -254,7 +254,7 @@ impl<V: ValueStore> Evaluation<'_, V> {
         match expression {
             Expression::TextLiteral(text) => Ok(CalculatedValue::Text(text.clone())),
             Expression::TextFormat { value, format } => {
-                typed_functions::format(self.calculated(value)?, format).map(CalculatedValue::Text)
+                typed_functions::format(&self.calculated(value)?, format).map(CalculatedValue::Text)
             }
             Expression::DateConstructor(arguments) => {
                 let [year, month, day] = arguments.as_ref();

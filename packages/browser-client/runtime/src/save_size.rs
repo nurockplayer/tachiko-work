@@ -904,6 +904,18 @@ fn expression_bytes(expression: &Expression) -> u64 {
     }
 }
 
+pub(super) fn ensure_current_document_profile(
+    document: &super::Document,
+    profile: super::DecodeProfile,
+) -> Result<(), super::DesignerError> {
+    match profile {
+        super::DecodeProfile::Admitted => super::ensure_v3_document_profile(document),
+        super::DecodeProfile::WorkingSize => {
+            super::ensure_document_profile(document, super::SessionProfile::WorkingSize)
+        }
+    }
+}
+
 #[cfg(test)]
 mod iferror_tests {
     use super::expression_bytes;
@@ -962,17 +974,5 @@ mod iferror_tests {
             expression_bytes(&expression),
             u64::try_from(written.len()).unwrap()
         );
-    }
-}
-
-pub(super) fn ensure_current_document_profile(
-    document: &super::Document,
-    profile: super::DecodeProfile,
-) -> Result<(), super::DesignerError> {
-    match profile {
-        super::DecodeProfile::Admitted => super::ensure_v3_document_profile(document),
-        super::DecodeProfile::WorkingSize => {
-            super::ensure_document_profile(document, super::SessionProfile::WorkingSize)
-        }
     }
 }

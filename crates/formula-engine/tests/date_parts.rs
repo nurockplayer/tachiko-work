@@ -163,7 +163,11 @@ fn blank_optional_text_equals_only_empty_string() {
         r#"IF([.text]="Bulk", "Wholesale", "Retail")"#,
         r#"IF([.text]="", "Retail", "Wholesale")"#,
     ] {
-        assert_typed_value(source, FieldType::Text, CalculatedValue::Text("Retail".into()));
+        assert_typed_value(
+            source,
+            FieldType::Text,
+            CalculatedValue::Text("Retail".into()),
+        );
     }
 }
 
@@ -173,7 +177,11 @@ fn blank_optional_text_differs_from_nonempty_text() {
         r#"IF([.text]<>"Bulk", "Retail", "Wholesale")"#,
         r#"IF(""<>[r.text], "Wholesale", "Retail")"#,
     ] {
-        assert_typed_value(source, FieldType::Text, CalculatedValue::Text("Retail".into()));
+        assert_typed_value(
+            source,
+            FieldType::Text,
+            CalculatedValue::Text("Retail".into()),
+        );
     }
 }
 

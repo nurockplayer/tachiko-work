@@ -120,9 +120,9 @@ pub(super) fn render(
 fn weekday_return_type(return_type: Option<&UnboundExpression>) -> Result<u8, FormulaBindError> {
     match return_type {
         None => Ok(1),
-        Some(UnboundExpression::Number(n)) if n.get() == 1.0 => Ok(1),
-        Some(UnboundExpression::Number(n)) if n.get() == 2.0 => Ok(2),
-        Some(UnboundExpression::Number(n)) if n.get() == 3.0 => Ok(3),
+        Some(UnboundExpression::Number(n)) if matches!(n.get(), 1.0) => Ok(1),
+        Some(UnboundExpression::Number(n)) if matches!(n.get(), 2.0) => Ok(2),
+        Some(UnboundExpression::Number(n)) if matches!(n.get(), 3.0) => Ok(3),
         _ => Err(FormulaBindError::TypeMismatch {
             message: "WEEKDAY return_type must be 1, 2 or 3".into(),
         }),
