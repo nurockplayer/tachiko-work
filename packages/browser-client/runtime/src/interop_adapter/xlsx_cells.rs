@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt::Write};
 
 use tachiko_formula_engine::CellFailureCode;
 
 use super::{
-    OutputProfile, SourceCell, SourceValue, SourceWorkbook, escape, escape_xstring,
-    future_ooxml_formula,
+    InteropError, OutputProfile, Result, SourceCell, SourceSheet, SourceValue, SourceWorkbook,
+    column_name, escape, escape_xstring, fail, future_ooxml_formula, grid_visibility, output_style,
 };
 
 /// Cached XLSX errors by zero-based row and column, including the header.
@@ -77,4 +77,102 @@ fn scalar(cell: &SourceCell, profile: OutputProfile, formula: String) -> (&'stat
         SourceValue::Boolean { value } => ("b", format!("{formula}<v>{}</v>", u8::from(*value))),
         SourceValue::Date { value } => ("d", format!("{formula}<v>{}</v>", escape(value))),
     }
+}
+
+pub(super) fn write_sheet_rows(
+    xml: &mut String,
+    sheet: &SourceSheet,
+    profile: OutputProfile,
+    style_keys: &[String],
+    errors: Option<&CachedErrors>,
+) -> Result<()> {
+    let offset = sheet.layout.rows_above_header as usize;
+    let footer = (!sheet.layout.export_footer.is_empty()).then_some(&sheet.layout.export_footer);
+    if offset + sheet.rows.len() + usize::from(sheet.has_header) + usize::from(footer.is_some())
+        > 1_048_576
+    {
+        return fail("XLSX rows exceed the worksheet boundary");
+    }
+    xml.push_str("<sheetData>");
+    if let Some(title) = &sheet.layout.title {
+        let text = escape_xstring(&title.text);
+        let row = title.row;
+        if row == 0 || row as usize > offset {
+            return fail("XLSX title row is outside the leading rows");
+        }
+        write!(xml, "<row r=\"{row}\"><c r=\"A{row}\" s=\"0\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{text}</t></is></c></row>")
+            .expect("worksheet XML sink is infallible");
+    }
+    let header = sheet
+        .columns
+        .iter()
+        .map(|c| SourceCell {
+            value: SourceValue::Text {
+                value: c.name.clone(),
+            },
+            ..SourceCell::default()
+        })
+        .collect::<Vec<_>>();
+    let rows = sheet
+        .has_header
+        .then_some(&header)
+        .into_iter()
+        .chain(&sheet.rows)
+        .chain(footer);
+    for (index, row) in rows.enumerate() {
+        let number = index + 1 + offset;
+        let hidden = index
+            .checked_sub(usize::from(sheet.has_header))
+            .is_some_and(|row| sheet.layout.hidden_rows.contains(&row));
+        write!(
+            xml,
+            "<row r=\"{number}\"{}>",
+            grid_visibility::hidden_xml(hidden)
+        )
+        .expect("worksheet XML sink is infallible");
+        write_sheet_cells(
+            xml,
+            row,
+            (index, number),
+            (sheet, profile, style_keys),
+            errors,
+        )?;
+        xml.push_str("</row>");
+    }
+    xml.push_str("</sheetData>");
+    Ok(())
+}
+
+fn write_sheet_cells(
+    xml: &mut String,
+    row: &[SourceCell],
+    (index, number): (usize, usize),
+    (sheet, profile, style_keys): (&SourceSheet, OutputProfile, &[String]),
+    errors: Option<&CachedErrors>,
+) -> Result<()> {
+    for (column, cell) in row.iter().enumerate() {
+        let address = format!("{}{number}", column_name(column));
+        let key = serde_json::to_string(&output_style(
+            cell,
+            sheet
+                .columns
+                .get(column)
+                .and_then(|column| column.number_format.as_ref()),
+        ))
+        .map_err(|error| InteropError::Invalid(error.to_string()))?;
+        let style = style_keys
+            .iter()
+            .position(|candidate| candidate == &key)
+            .unwrap_or(0);
+        let error = errors
+            .and_then(|sheet| sheet.get(&(index, column)))
+            .copied();
+        let (kind, body) = content(cell, profile, None, error);
+        write!(
+            xml,
+            "<c r=\"{address}\" s=\"{style}\" t=\"{kind}\">{body}</c>"
+        )
+        .expect("worksheet XML sink is infallible");
+    }
+    Ok(())
 }

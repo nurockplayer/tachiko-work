@@ -137,6 +137,7 @@ pub(crate) use sized_reply::encode_sized_reply;
 mod source_reuse;
 mod spreadsheet_overwrite;
 mod spreadsheet_request;
+mod xlsx_table_rows;
 pub use cell_style::{CellBorderTarget, CellStyleChange};
 mod table_projection;
 pub use table_projection::{
@@ -2520,6 +2521,7 @@ pub struct DesignerRuntime {
     presentation_saved_bytes: u64,
     imported: Option<imported_lifecycle::ImportedState>,
     xlsx_overwrite: Option<spreadsheet_overwrite::OverwriteProof>,
+    xlsx_source_rows: BTreeMap<SchemaId, xlsx_table_rows::SourceRows>,
     /// Remains true after Undo restores the untouched mapping.
     import_metadata_published: bool,
 }
@@ -3478,7 +3480,6 @@ impl DesignerRuntime {
         Ok((runtime, opened))
     }
 
-    /// Everything an occurrence admits before any whole-table projection.
     fn from_document_profile_baseline(
         document: Document,
         occurrence_id: &str,
@@ -3495,9 +3496,8 @@ impl DesignerRuntime {
                 (CapacityUsage::measure_for(&document, profile), None)
             }
         };
-        match profile {
-            SessionProfile::TextCapacity => ensure_capacity_document_encoding(&document)?,
-            SessionProfile::Ordinary | SessionProfile::WorkingSize => {}
+        if profile == SessionProfile::TextCapacity {
+            ensure_capacity_document_encoding(&document)?;
         }
         let validated = ValidatedResidentDocument::new(document)
             .map_err(|source| DesignerError::InvalidProjectWorkspace { source })?;
@@ -3550,11 +3550,11 @@ impl DesignerRuntime {
             imported: None,
             import_metadata_published: false,
             xlsx_overwrite: None,
+            xlsx_source_rows: BTreeMap::new(),
         })
     }
 
-    /// Replace the open-time presentation and record its encoded length for
-    /// the working-size saved-size bound.
+    /// Replace presentation and account for its encoded size.
     fn set_presentation(&mut self, presentation: PresentationStore) -> Result<(), DesignerError> {
         // Only a working-size session bounds its saved size, so only it pays
         // for encoding the presentation here.
