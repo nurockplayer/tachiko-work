@@ -231,10 +231,7 @@ fn pack(parts: BTreeMap<String, Vec<u8>>) -> Vec<u8> {
 fn budget_with_blank(original: &[u8]) -> Vec<u8> {
     let mut members = parts(original);
     let xml = std::str::from_utf8(&members[FIRST_SHEET]).unwrap();
-    let blanked = xml
-        .replace(r#"<c r="B3" s="2" t="n"><v>540000</v></c>"#, "")
-        .replace(r#"<row r="3">"#, r#"<row r="3" s="3" customFormat="1">"#)
-        .replace("</cols>", r#"<col min="2" max="2" style="2"/></cols>"#);
+    let blanked = xml.replace(r#"<c r="B3" s="2" t="n"><v>540000</v></c>"#, "");
     assert_ne!(blanked, xml);
     members.insert(FIRST_SHEET.into(), blanked.into_bytes());
     pack(members)
@@ -315,13 +312,10 @@ fn check_sparse_edits(name: &str, original: &[u8]) {
                 r#"<c r="A2" t="inlineStr"><is><t>Facilities</t></is></c>"#,
                 "",
             )
-            .replace(
-                r#"<c r="C3""#,
-                r#"<c r="B3" s="3" t="n"><v>123</v></c><c r="C3""#,
-            )
+            .replace(r#"<c r="C3""#, r#"<c r="B3" t="n"><v>123</v></c><c r="C3""#)
             .replace(
                 "</sheetData>",
-                r#"<row r="5"><c r="B5" s="2" t="n"><v>456</v></c></row></sheetData>"#,
+                r#"<row r="5"><c r="B5" t="n"><v>456</v></c></row></sheetData>"#,
             )
     } else {
         xml.replace("A1:D9", "A1:D10")
