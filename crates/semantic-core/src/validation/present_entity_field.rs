@@ -3,7 +3,10 @@ use crate::{
     Value,
 };
 
-use super::{core_diagnostic, validate_value};
+use super::{
+    core_diagnostic,
+    stored_value::{StoredValueValidation, validate_value},
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct EntityFieldValidation<'a> {
@@ -20,19 +23,18 @@ pub(super) fn validate_present_entity_field(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let EntityFieldValidation {
-        document,
-        schema,
-        entity_id,
+        schema, entity_id, ..
     } = context;
-    let field_path = || format!("entities.{entity_id}.fields.{field}");
-    let field_ref = || FieldRef::new(entity_id.clone(), field.clone());
     let Some(definition) = schema.fields.get(field) else {
         diagnostics.push(
             core_diagnostic(
-                field_path(),
+                format!("entities.{entity_id}.fields.{field}"),
                 DiagnosticCode::UNEXPECTED_FIELD,
                 format!("field '{field}' is not declared by schema '{}'", schema.id),
-                vec![SemanticSubject::EntityField(field_ref())],
+                vec![SemanticSubject::EntityField(FieldRef::new(
+                    entity_id.clone(),
+                    field.clone(),
+                ))],
             )
             .with_related_subjects(vec![SemanticSubject::SchemaField {
                 schema: schema.id.clone(),
@@ -42,12 +44,12 @@ pub(super) fn validate_present_entity_field(
         return;
     };
     validate_value(
-        document,
-        &field_ref,
+        StoredValueValidation {
+            context,
+            field_id: field,
+            definition,
+        },
         value,
-        &definition.field_type,
-        &definition.constraint,
-        &field_path,
         include_formula_references,
         diagnostics,
     );
