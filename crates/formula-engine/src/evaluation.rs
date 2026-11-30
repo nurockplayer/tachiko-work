@@ -2,6 +2,7 @@ use std::borrow::Cow;
 mod conditional;
 mod decimal_carry;
 mod lookup;
+mod lookup_key;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -151,32 +152,16 @@ impl ColumnCache {
             if entity.schema != column.schema {
                 continue;
             }
-            let calculated;
-            let cell = match entity.fields.get(&column.field) {
-                Some(Value::Formula(_)) if auto => {
-                    let reference = FieldRef::new(entity_id.clone(), column.field.clone());
-                    let Some(value) = values.calculated_value(&reference) else {
-                        self.lookup_indexes.insert(column.clone(), Err(reference));
-                        return;
-                    };
-                    calculated = value;
-                    calculated_criterion_cell(&calculated)
+            match lookup_key::cell_key(entity_id, entity, column, values, auto) {
+                Ok(Some(key)) => {
+                    index.entry(key).or_insert_with(|| entity_id.clone());
                 }
-                Some(Value::Number(_) | Value::Formula(_)) => {
-                    let reference = FieldRef::new(entity_id.clone(), column.field.clone());
-                    let Some(value) = values.number_value(&reference) else {
-                        continue;
-                    };
-                    CriterionCell::Number(value.get())
+                Ok(None) => {}
+                Err(reference) => {
+                    self.lookup_indexes.insert(column.clone(), Err(reference));
+                    return;
                 }
-                Some(Value::Text(text)) => CriterionCell::Text(text),
-                Some(Value::Boolean(value)) => CriterionCell::Boolean(*value),
-                Some(Value::Date(value)) => CriterionCell::Date(*value),
-                None | Some(Value::Reference(_)) => continue,
-            };
-            index
-                .entry(exact_key(cell))
-                .or_insert_with(|| entity_id.clone());
+            }
         }
         self.lookup_indexes.insert(column.clone(), Ok(index));
         #[cfg(test)]
