@@ -166,7 +166,7 @@ body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::keyed_grou
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_collection	77
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_entity	64
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_schema_field	98
-body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_candidate	505
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_candidate	497
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_remove_collection	68
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_remove_schema_field	143
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::preview_profile	75
@@ -175,8 +175,7 @@ body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::publish_ca
 body	crates/workspace-engine/src/patch_lifecycle.rs	admit_command_names	88
 body	crates/workspace-engine/src/patch_lifecycle.rs	command_payload_approx_bytes	82
 body	crates/workspace-engine/src/patch_lifecycle.rs	scope_covers	68
-body	crates/workspace-engine/src/resident_session.rs	<ResidentPublicationAuthority<'_,Time> as SemanticPublicationAuthority>::publish_if_current	67
-body	crates/workspace-engine/src/resident_session.rs	<ResidentPublicationAuthority<'_,Time> as SemanticPublicationAuthority>::publish_owned_if_current	61
+body	crates/workspace-engine/src/resident_session.rs	<ResidentPublicationAuthority<'_,Time> as SemanticPublicationAuthority>::publish_if_current	66
 body	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>::query_selection_statistics	68
 body	crates/workspace-engine/src/resident_session.rs	collect_entity_projection_changes	79
 body	crates/workspace-engine/src/resident_session.rs	collect_schema_projection_changes	95
@@ -242,7 +241,7 @@ body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::dispatch	526
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::duplicate_collection	92
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::edit_cells	86
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::export_project_with_metadata	64
-body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::from_document_profile_baseline	76
+body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::from_document_profile_baseline	68
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::history_edit	95
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::paste_cell_inputs	161
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::publish_commands_with_imported	323
@@ -255,7 +254,7 @@ body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::restore_formu
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::working_value_edit_totals	99
 body	packages/browser-client/runtime/src/lib.rs	admit_imported_project	69
 body	packages/browser-client/runtime/src/lib.rs	build_duplicate_collection	68
-body	packages/browser-client/runtime/src/lib.rs	collection_specs	70
+body	packages/browser-client/runtime/src/lib.rs	collection_specs	68
 body	packages/browser-client/runtime/src/lib.rs	constraint_failure	74
 body	packages/browser-client/runtime/src/lib.rs	decode_project_bundle_for	85
 body	packages/browser-client/runtime/src/lib.rs	decode_project_files	64
@@ -362,7 +361,6 @@ branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::restor
 branches	crates/workspace-engine/src/patch_lifecycle.rs	admit_command_names	16
 branches	crates/workspace-engine/src/patch_lifecycle.rs	command_payload_approx_bytes	21
 branches	crates/workspace-engine/src/patch_lifecycle.rs	duplicate_constraint_write	22
-branches	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>::query_column_totals	14
 branches	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>::query_selection_statistics	14
 branches	crates/workspace-engine/src/resident_session.rs	collect_entity_projection_changes	33
 branches	crates/workspace-engine/src/resident_session.rs	collect_schema_projection_changes	43
@@ -571,7 +569,7 @@ file	crates/cli/src/commands.rs		1506
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
 file	crates/formula-engine/src/evaluation.rs		1268
-file	crates/formula-engine/src/lib.rs		3165
+file	crates/formula-engine/src/lib.rs		3117
 file	crates/formula-engine/src/parser.rs		1231
 file	crates/merge-engine/src/lib.rs		1068
 file	crates/semantic-core/src/model.rs		1515
@@ -585,11 +583,11 @@ file	crates/workspace-engine/src/analysis_operations.rs		1260
 file	crates/workspace-engine/src/formula_operations.rs		1219
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758
-file	crates/workspace-engine/src/resident_session.rs		1806
+file	crates/workspace-engine/src/resident_session.rs		1767
 file	packages/browser-client/runtime/src/host_bridge.rs		1080
 file	packages/browser-client/runtime/src/interop_adapter.rs		6474
 file	packages/browser-client/runtime/src/interop_document.rs		5619
-file	packages/browser-client/runtime/src/lib.rs		13117
+file	packages/browser-client/runtime/src/lib.rs		13098
 file	packages/browser-client/runtime/src/save_size.rs		922
 file	packages/browser-client/runtime/src/wasm.rs		1222
 inline-test	crates/formula-engine/src/lib.rs	causal_visits[cfg(test)]	16
@@ -632,7 +630,7 @@ pub	crates/workspace-engine/src/analysis_operations.rs		62
 pub	crates/workspace-engine/src/formula_operations.rs		69
 pub	crates/workspace-engine/src/lib.rs		177
 pub	crates/workspace-engine/src/patch_lifecycle.rs		186
-pub	crates/workspace-engine/src/resident_session.rs		79
+pub	crates/workspace-engine/src/resident_session.rs		78
 pub	packages/browser-client/runtime/src/interop_adapter.rs		81
 pub	packages/browser-client/runtime/src/interop_document.rs		74
 pub	packages/browser-client/runtime/src/lib.rs		294

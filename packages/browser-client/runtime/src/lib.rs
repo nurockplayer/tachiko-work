@@ -11,6 +11,7 @@ mod positional_insert_tests;
 mod row_removal;
 mod translate_a1;
 mod window_totals;
+mod working_admission;
 pub use translate_a1::{
     A1GeometryInput, A1RefusalCode, A1SheetGeometry, A1TokenSpan, A1Translation, A1TranslationNote,
     RenderA1FormulaInput, TranslateA1FormulaInput,
@@ -3455,7 +3456,12 @@ impl DesignerRuntime {
         document: Document,
         occurrence_id: &str,
     ) -> Result<Self, DesignerError> {
-        Self::from_document_profile_baseline(document, occurrence_id, SessionProfile::WorkingSize)
+        Self::from_document_profile_baseline(
+            document,
+            occurrence_id,
+            SessionProfile::WorkingSize,
+            None,
+        )
     }
 
     fn from_document_profile_with_opened(
@@ -3463,7 +3469,7 @@ impl DesignerRuntime {
         occurrence_id: &str,
         profile: SessionProfile,
     ) -> Result<(Self, OpenedProjection), DesignerError> {
-        let runtime = Self::from_document_profile_baseline(document, occurrence_id, profile)?;
+        let runtime = Self::from_document_profile_baseline(document, occurrence_id, profile, None)?;
         runtime.ensure_supported_project()?;
         let opened = OpenedProjection {
             bootstrap: runtime.bootstrap_projection(),
@@ -3477,22 +3483,12 @@ impl DesignerRuntime {
         document: Document,
         occurrence_id: &str,
         profile: SessionProfile,
+        saved_bytes: Option<u64>,
     ) -> Result<Self, DesignerError> {
         let (capacity_usage, working_admission) = match profile {
-            // The same three checks `ensure_document_profile` runs for this
-            // profile, in the same order, keeping the totals the first and
-            // third derive so later value edits can start from them.
             SessionProfile::WorkingSize => {
-                let usage = capacity::check_document_for(&document, profile)?;
-                let strings = ensure_working_size_strings(&document)?;
-                capacity::check_working_saved_bytes(&document, 0)?;
-                (
-                    usage,
-                    Some(WorkingAdmission {
-                        saved_bytes: save_size::saved_bytes_upper_bound(&document),
-                        strings,
-                    }),
-                )
+                let (usage, admission) = working_admission::admit(&document, saved_bytes)?;
+                (usage, Some(admission))
             }
             SessionProfile::Ordinary | SessionProfile::TextCapacity => {
                 ensure_document_profile(&document, profile)?;
@@ -4503,7 +4499,6 @@ impl DesignerRuntime {
                 SessionProfile::TextCapacity => Vec::new(),
                 SessionProfile::Ordinary | SessionProfile::WorkingSize => self
                     .session
-                    .export_snapshot()
                     .document()
                     .keyed_grouped_sum_definitions
                     .keys()
@@ -5826,7 +5821,7 @@ impl DesignerRuntime {
         display: bool,
     ) -> Result<(Vec<RowProjection>, bool), DesignerError> {
         let entities = self.session.query_entities(entities_in_order)?;
-        let mut row_bytes = Vec::new();
+        let mut row_bytes = ProjectionByteCounter(0);
         let mut rows = Vec::with_capacity(entities_in_order.len());
         let mut targets = Vec::with_capacity(spec.columns.len());
         for (stored_position, id) in stored_positions.iter().zip(entities_in_order) {
@@ -5844,10 +5839,10 @@ impl DesignerRuntime {
                 // oversized reply still refuses.
                 attach_display_text(spec, &self.presentation, &mut row);
             }
-            row_bytes.clear();
+            row_bytes.0 = 0;
             serde_json::to_writer(&mut row_bytes, &row)
                 .map_err(|error| view_encoding_failure("row", &error))?;
-            let row_bytes = row_bytes.len() + 1;
+            let row_bytes = row_bytes.0 + 1;
             let maximum = table_window_byte_limit(self.profile);
             if used.saturating_add(row_bytes) > maximum {
                 match self.profile {
@@ -9798,13 +9793,9 @@ fn admit_portable_ro_working_size(
     let tree = verified.tree();
     let document = decode_roproj_v3(tree)?;
     let presentation = presentation_from_tree(tree)?;
-    capacity::check_working_saved_bytes(
-        &document,
-        save_size::presentation_saved_bytes(&presentation)?,
-    )?;
-    let mut candidate = DesignerRuntime::from_document_working_size(document, occurrence_id)?;
+    let mut candidate =
+        DesignerRuntime::from_saved_working_size(document, occurrence_id, presentation)?;
     candidate.opened_from_v3 = true;
-    candidate.set_presentation(presentation)?;
     let opened = candidate.opened_window()?;
     Ok((candidate, opened))
 }
@@ -9889,13 +9880,9 @@ fn admit_project_working_size(
         opened_from_v3,
         presentation,
     } = decode_project_bundle_working_size(input)?;
-    capacity::check_working_saved_bytes(
-        &document,
-        save_size::presentation_saved_bytes(&presentation)?,
-    )?;
-    let mut candidate = DesignerRuntime::from_document_working_size(document, occurrence_id)?;
+    let mut candidate =
+        DesignerRuntime::from_saved_working_size(document, occurrence_id, presentation)?;
     candidate.opened_from_v3 = opened_from_v3;
-    candidate.set_presentation(presentation)?;
     let opened = candidate.opened_window()?;
     Ok((candidate, opened))
 }
@@ -10024,13 +10011,9 @@ pub(crate) fn admit_imported_project_working_size(
         opened_from_v3,
         presentation,
     } = decode_imported_project(input, DecodeProfile::WorkingSize)?;
-    capacity::check_working_saved_bytes(
-        &document,
-        save_size::presentation_saved_bytes(&presentation)?,
-    )?;
-    let mut candidate = DesignerRuntime::from_document_working_size(document, occurrence_id)?;
+    let mut candidate =
+        DesignerRuntime::from_saved_working_size(document, occurrence_id, presentation)?;
     candidate.opened_from_v3 = opened_from_v3;
-    candidate.set_presentation(presentation)?;
     candidate.validate_saved_collection_order(metadata)?;
     interop_document::validate_saved_open_closure(&candidate, metadata)?;
     candidate.attach_imported_metadata(metadata);
@@ -11289,19 +11272,17 @@ fn collection_specs(document: &Document) -> BTreeMap<String, CollectionSpec> {
         .schemas
         .values()
         .map(|schema| {
-            let canonical_entities = document
+            let mut ordered = document
                 .entities
                 .values()
                 .filter(|entity| entity.schema == schema.id)
+                .collect::<Vec<_>>();
+            let canonical_entities = ordered.iter().map(|entity| entity.id.clone()).collect();
+            ordered.sort_by(|left, right| tachiko_workspace_engine::compare_row_order(left, right));
+            let entities = ordered
+                .into_iter()
                 .map(|entity| entity.id.clone())
                 .collect::<Vec<_>>();
-            let mut entities = canonical_entities.clone();
-            entities.sort_by(|left, right| {
-                tachiko_workspace_engine::compare_row_order(
-                    &document.entities[left],
-                    &document.entities[right],
-                )
-            });
             let stored_indices = entities
                 .iter()
                 .enumerate()
