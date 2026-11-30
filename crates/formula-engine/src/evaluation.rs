@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 mod conditional;
+mod criterion_index_cell;
 mod decimal_carry;
 mod lookup;
 mod lookup_key;
@@ -19,6 +20,7 @@ use crate::{
 use conditional::{ConditionalCriteria, reduce};
 #[cfg(test)]
 use conditional_walks::{bypass_caches, record_row, record_walk};
+use criterion_index_cell::criterion_cell;
 
 /// In a normal build the walk counters and the forced-walk switch do not exist.
 #[cfg(not(test))]
@@ -116,23 +118,9 @@ impl ColumnCache {
             let Some(value) = entity.fields.get(&column.field) else {
                 continue;
             };
-            let cell = match value {
-                Value::Number(_) | Value::Formula(_) => {
-                    let reference = FieldRef::new(entity_id.clone(), column.field.clone());
-                    let Some(value) = values.number_value(&reference) else {
-                        // The walk fails at this row whatever its key says.
-                        index.scan = true;
-                        continue;
-                    };
-                    CriterionCell::Number(value.get())
-                }
-                Value::Text(text) => CriterionCell::Text(text),
-                Value::Boolean(boolean) => CriterionCell::Boolean(*boolean),
-                Value::Date(date) => CriterionCell::Date(*date),
-                Value::Reference(_) => {
-                    index.scan = true;
-                    continue;
-                }
+            let Some(cell) = criterion_cell(value, entity_id, column, values) else {
+                index.scan = true;
+                continue;
             };
             for key in cell.keys() {
                 index

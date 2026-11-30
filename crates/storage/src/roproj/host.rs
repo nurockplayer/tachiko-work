@@ -21,6 +21,7 @@ use super::v3::{
 };
 use crate::FormatError;
 
+mod entity_entry;
 mod path_suffix;
 mod root_entry_types;
 
@@ -639,32 +640,7 @@ fn collect_entity_records(
 ) -> Result<usize, FormatError> {
     let mut accepted_files = 0;
     for entry in read_directory(directory)? {
-        let path = entry.path();
-        let metadata = fs::symlink_metadata(&path).map_err(|source| FormatError::Read {
-            path: path.clone(),
-            source,
-        })?;
-        if metadata.file_type().is_file() {
-            if path.extension().and_then(|extension| extension.to_str()) != Some("jsonl") {
-                return invalid_layout(&path, "entity input file must have the .jsonl extension");
-            }
-            accepted_files += 1;
-            append_jsonl_records(&path, records)?;
-        } else if metadata.file_type().is_dir() {
-            let descendants = collect_entity_records(&path, records)?;
-            if descendants == 0 {
-                return invalid_layout(
-                    &path,
-                    "nested entity directory has no accepted regular .jsonl descendant",
-                );
-            }
-            accepted_files += descendants;
-        } else {
-            return invalid_layout(
-                &path,
-                "entity input must be an ordinary directory or regular .jsonl file",
-            );
-        }
+        accepted_files += entity_entry::admit_entity_entry(&entry.path(), records)?;
     }
     Ok(accepted_files)
 }
