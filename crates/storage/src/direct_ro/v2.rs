@@ -9,9 +9,9 @@ use tachiko_semantic_core::{
     MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, Number, Schema, SchemaId, SchemaKey, Value,
 };
 
+mod expression_children;
+
 pub(crate) const FORMAT_VERSION: u32 = 2;
-const UNSUPPORTED_FORMULA: &str =
-    "lookups, deleted references and conditional aggregates are not representable in direct .ro/v2";
 
 #[derive(Debug)]
 pub(crate) enum CodecError {
@@ -837,72 +837,7 @@ fn validate_semantic_expression(expression: &Expression) -> Result<(), CodecErro
                 "formula expression exceeds {MAX_EXPRESSION_NODES}-node limit"
             ));
         }
-        match node {
-            Expression::Add { left, right }
-            | Expression::Subtract { left, right }
-            | Expression::Multiply { left, right }
-            | Expression::Divide { left, right }
-            | Expression::Minimum { left, right }
-            | Expression::Maximum { left, right }
-            | Expression::Compare { left, right, .. }
-            | Expression::IfError {
-                value: left,
-                fallback: right,
-            } => {
-                stack.extend([(right.as_ref(), depth + 1), (left.as_ref(), depth + 1)]);
-            }
-            Expression::If {
-                condition,
-                then_value,
-                else_value,
-            } => {
-                let children = [else_value, then_value, condition];
-                stack.extend(children.map(|child| (child.as_ref(), depth + 1)));
-            }
-            Expression::And(expressions) | Expression::Or(expressions) => {
-                stack.extend(expressions.iter().map(|expression| (expression, depth + 1)));
-            }
-            Expression::Not(expression) | Expression::Abs(expression) => {
-                stack.push((expression, depth + 1));
-            }
-            Expression::Round { value, digits }
-            | Expression::RoundUp { value, digits }
-            | Expression::RoundDown { value, digits } => {
-                if *digits > 10 {
-                    return invalid(format!(
-                        "ROUND digits must be between 0 and 10, found {digits}"
-                    ));
-                }
-                stack.push((value, depth + 1));
-            }
-            Expression::IsBlank(expression) => {
-                if !matches!(
-                    expression.as_ref(),
-                    Expression::Reference(_)
-                        | Expression::SameRowReference(_)
-                        | Expression::AnchoredReference(_)
-                        | Expression::AnchoredSameRowReference(_)
-                ) {
-                    return invalid("ISBLANK requires a field reference".to_owned());
-                }
-                stack.push((expression, depth + 1));
-            }
-            Expression::DatePart { .. } | Expression::Weekday { .. } | Expression::Days { .. } => {
-                return invalid("date functions are not representable in direct .ro/v2".to_owned());
-            }
-            Expression::Lookup { .. }
-            | Expression::ColumnConditional { .. }
-            | Expression::DeletedReference {} => {
-                return invalid(UNSUPPORTED_FORMULA.to_owned());
-            }
-            Expression::Number(_)
-            | Expression::Reference(_)
-            | Expression::SameRowReference(_)
-            | Expression::AnchoredReference(_)
-            | Expression::AnchoredSameRowReference(_)
-            | Expression::ColumnTotal(_)
-            | Expression::ColumnAggregate { .. } => {}
-        }
+        expression_children::push_children(node, depth + 1, &mut stack)?;
     }
     Ok(())
 }

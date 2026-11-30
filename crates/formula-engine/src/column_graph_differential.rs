@@ -791,7 +791,12 @@ mod reference {
             );
             for (owner, expression) in formulas {
                 for column in crate::extract_column_totals(expression) {
-                    columns.fill(&document, &legacy_values, &expected.failures, &column);
+                    columns.fill(
+                        &document,
+                        &legacy_values,
+                        (&expected.failures, &BTreeMap::new()),
+                        &column,
+                    );
                 }
                 let independent = Interpreter {
                     document: &document,

@@ -19,6 +19,7 @@ use crate::{
 mod central_directory;
 mod local_header;
 mod record_validation;
+mod version_token;
 
 const PACKAGE_FORMAT: &str = "tachiko.portable-package";
 const PACKAGE_FORMAT_VERSION: u32 = 1;
@@ -744,10 +745,7 @@ fn parse_manifest(source: &[u8]) -> Result<ParsedManifest, PortablePackageError>
             return invalid_manifest("format_version is not a lexical positive integer");
         }
     };
-    if version.is_empty()
-        || version.starts_with('0')
-        || !version.bytes().all(|byte| byte.is_ascii_digit())
-    {
+    if !version_token::is_lexical_positive_integer(&version) {
         return invalid_manifest("format_version is not a lexical positive integer");
     }
     if version != PACKAGE_FORMAT_VERSION.to_string() {
@@ -757,10 +755,7 @@ fn parse_manifest(source: &[u8]) -> Result<ParsedManifest, PortablePackageError>
     let manifest: PackageManifestV1<'_> = serde_json::from_str(text)
         .map_err(|_| invalid_manifest_error("package.json does not match package v1"))?;
     let payload_version = manifest.payload_format_version.get();
-    if payload_version.is_empty()
-        || payload_version.starts_with('0')
-        || !payload_version.bytes().all(|byte| byte.is_ascii_digit())
-    {
+    if !version_token::is_lexical_positive_integer(payload_version) {
         return invalid_manifest("payload_format_version is not a lexical positive integer");
     }
     if manifest.format != PACKAGE_FORMAT || manifest.format_version != PACKAGE_FORMAT_VERSION {

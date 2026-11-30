@@ -1,0 +1,125 @@
+[
+  {
+    "id": "blank",
+    "key": "blank",
+    "headerless": true,
+    "fields": []
+  },
+  {
+    "id": "schema",
+    "key": "ledger",
+    "display_name": "Ledger",
+    "headerless": true,
+    "field_order": ["n", "d", "t", "b", "a", "r", "f"],
+    "fields": [
+      {
+        "id": "a",
+        "key": "a",
+        "field_type": {
+          "type": "auto"
+        },
+        "required": false,
+        "constraint": {
+          "type": "none"
+        },
+        "number_format": {
+          "decimals": 2,
+          "kind": {
+            "type": "currency",
+            "code": "USD"
+          },
+          "thousands_separator": true
+        }
+      },
+      {
+        "id": "b",
+        "key": "b",
+        "field_type": {
+          "type": "boolean"
+        },
+        "required": false,
+        "constraint": {
+          "type": "none"
+        }
+      },
+      {
+        "id": "d",
+        "key": "d",
+        "field_type": {
+          "type": "date"
+        },
+        "required": false,
+        "constraint": {
+          "type": "none"
+        },
+        "date_format": "ymd_cjk"
+      },
+      {
+        "id": "f",
+        "key": "f",
+        "field_type": {
+          "type": "number"
+        },
+        "required": false,
+        "constraint": {
+          "type": "none"
+        },
+        "number_format": {
+          "decimals": 2,
+          "kind": {
+            "type": "plain"
+          },
+          "thousands_separator": true
+        }
+      },
+      {
+        "id": "n",
+        "key": "n",
+        "display_name": "Amount",
+        "field_type": {
+          "type": "number"
+        },
+        "required": false,
+        "constraint": {
+          "type": "number_inclusive_range",
+          "min": 1,
+          "max": 10
+        },
+        "number_format": {
+          "decimals": 2,
+          "kind": {
+            "type": "percent"
+          },
+          "thousands_separator": true
+        }
+      },
+      {
+        "id": "r",
+        "key": "r",
+        "field_type": {
+          "type": "reference",
+          "schema": "schema"
+        },
+        "required": false,
+        "constraint": {
+          "type": "none"
+        }
+      },
+      {
+        "id": "t",
+        "key": "t",
+        "field_type": {
+          "type": "text"
+        },
+        "required": false,
+        "constraint": {
+          "type": "text_literal_set",
+          "values": [
+            "Unchanged",
+            "封筒"
+          ]
+        }
+      }
+    ]
+  }
+]

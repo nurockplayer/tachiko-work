@@ -1,5 +1,5 @@
 //! Classifier-backed Auto authoring; values and implied display publish together.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tachiko_workspace_engine::{
     ClassifiedDateDisplay, ClassifiedInput, DateFormat, DateOrder, StyleId, classify_input,
@@ -8,8 +8,8 @@ use tachiko_workspace_engine::{
 use crate::{
     AutoDateOrder, CellStyle, ColumnSpec, DesignerError, DesignerRuntime, Document, EntityId,
     FieldId, FieldRef, FieldType, HistoryAction, HistoryEntry, NumberFormat, PresentationStore,
-    PublicationProjection, ScalarEditInput, SemanticCommand, SessionProfile, prune_presentation,
-    save_size, table_error, validate_presentation,
+    PublicationProjection, ScalarEditInput, SchemaId, SemanticCommand, SessionProfile,
+    prune_presentation, save_size, table_error, validate_presentation,
 };
 
 fn classified(input: &str, order: Option<AutoDateOrder>) -> ClassifiedInput {
@@ -125,9 +125,25 @@ pub(super) fn collect_display(
     });
 }
 
-impl CellDisplay {
+#[derive(Clone, Debug, Default)]
+pub(super) struct InputStyles {
+    pub(super) cells: Vec<CellDisplay>,
+    pub(super) columns: Option<(SchemaId, BTreeMap<FieldId, StyleId>)>,
+}
+
+impl InputStyles {
     pub(super) fn approx_bytes(&self) -> usize {
-        self.field.entity.as_str().len() + self.field.field.as_str().len() + 256
+        self.cells
+            .iter()
+            .map(|cell| cell.field.entity.as_str().len() + cell.field.field.as_str().len() + 256)
+            .sum::<usize>()
+            + self.columns.as_ref().map_or(0, |(schema, columns)| {
+                schema.as_str().len()
+                    + columns
+                        .iter()
+                        .map(|(field, style)| field.as_str().len() + style.as_str().len())
+                        .sum::<usize>()
+            })
     }
 }
 
@@ -185,12 +201,27 @@ pub(super) fn cell_style(store: &PresentationStore, field: &FieldRef) -> Option<
         .cloned()
 }
 
-fn with_displays(
+pub(super) fn with_displays(
     store: &PresentationStore,
-    displays: &[CellDisplay],
-) -> Result<PresentationStore, DesignerError> {
+    styles: &InputStyles,
+) -> Result<Option<PresentationStore>, DesignerError> {
+    if styles.cells.is_empty() && styles.columns.is_none() {
+        return Ok(None);
+    }
     let mut result = store.clone();
-    for display in displays {
+    if let Some((schema, columns)) = &styles.columns {
+        if columns.is_empty() {
+            result.tables.remove(schema);
+        } else {
+            result
+                .tables
+                .entry(schema.clone())
+                .or_default()
+                .column_styles
+                .clone_from(columns);
+        }
+    }
+    for display in &styles.cells {
         let key = (display.field.entity.clone(), display.field.field.clone());
         result.cells.remove(&key);
         if let Some(style) = &display.style {
@@ -212,7 +243,7 @@ fn with_displays(
         .cloned()
         .collect();
     result.styles.retain(|id, _| used.contains(id));
-    Ok(result)
+    Ok(Some(result))
 }
 
 pub(super) fn admit_presentation(
@@ -236,12 +267,12 @@ impl DesignerRuntime {
         &mut self,
         expected: &str,
         commands: &[SemanticCommand],
-        styles: &[CellDisplay],
+        styles: &InputStyles,
+        imported: Option<&crate::imported_lifecycle::ImportedState>,
     ) -> Result<PublicationProjection, DesignerError> {
-        if styles.is_empty() {
-            return self.publish_commands(expected, commands);
-        }
-        let presentation = with_displays(&self.presentation, styles)?;
+        let Some(presentation) = with_displays(&self.presentation, styles)? else {
+            return self.publish_commands_with_imported(expected, commands, imported, None, None);
+        };
         if commands.is_empty() {
             validate_presentation(
                 &prune_presentation(&presentation, self.session.document()),
@@ -256,6 +287,7 @@ impl DesignerRuntime {
                 schema_fields: Vec::new(),
                 entities: Vec::new(),
                 fields: styles
+                    .cells
                     .iter()
                     .map(|style| crate::field_target(&style.field))
                     .collect(),
@@ -269,7 +301,7 @@ impl DesignerRuntime {
         let mut publication = self.publish_commands_with_imported(
             expected,
             commands,
-            None,
+            imported,
             None,
             Some(presentation),
         )?;
@@ -280,7 +312,12 @@ impl DesignerRuntime {
         // semantic invalidation; list it so its new display republishes.
         publication.fields = std::mem::take(&mut publication.fields)
             .into_iter()
-            .chain(styles.iter().map(|style| crate::field_target(&style.field)))
+            .chain(
+                styles
+                    .cells
+                    .iter()
+                    .map(|style| crate::field_target(&style.field)),
+            )
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -323,7 +360,11 @@ impl DesignerRuntime {
         if styles.is_empty() {
             return self.record_edit(expected, forward, inverse);
         }
-        let publication = self.publish_input_commands(expected, &forward, &styles)?;
+        let styles = InputStyles {
+            cells: styles,
+            columns: None,
+        };
+        let publication = self.publish_input_commands(expected, &forward, &styles, None)?;
         self.record_history_entry(HistoryEntry::new(
             HistoryAction::InputCommands {
                 commands: forward,
@@ -331,7 +372,10 @@ impl DesignerRuntime {
             },
             HistoryAction::InputCommands {
                 commands: inverse,
-                styles: undo,
+                styles: InputStyles {
+                    cells: undo,
+                    columns: None,
+                },
             },
         ));
         Ok(publication)

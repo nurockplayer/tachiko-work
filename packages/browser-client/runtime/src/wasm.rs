@@ -783,7 +783,7 @@ fn export_spreadsheet(
             SessionProfile::TextCapacity => {}
         }
     }
-    let mut workbook = runtime.export_imported_workbook(
+    let (mut workbook, errors) = runtime.export_imported_workbook(
         revision,
         &export_metadata,
         match format {
@@ -823,8 +823,8 @@ fn export_spreadsheet(
             });
             bytes
         }
-        SpreadsheetFormat::Xlsx => {
-            export_xlsx_for_profile(&workbook, profile).map_err(|error| match error {
+        SpreadsheetFormat::Xlsx => export_xlsx_for_profile((&workbook, errors.as_slice()), profile)
+            .map_err(|error| match error {
                 InteropError::Capacity(capacity) | InteropError::CapacityLowerBound(capacity)
                     if profile == OutputProfile::WorkingSize =>
                 {
@@ -833,8 +833,7 @@ fn export_spreadsheet(
                 other => {
                     crate::interop_document::imported_export_error("workbook", &other.to_string())
                 }
-            })?
-        }
+            })?,
     };
     crate::enforce_project_transfer_limit(bytes.len())?;
     let receipt = SpreadsheetExportProjection {
