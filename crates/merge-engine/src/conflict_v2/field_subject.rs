@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use tachiko_semantic_core::{Document, Schema, SchemaId};
 
 use super::{
-    ConflictFacetV2, ConflictTarget, MergeConflictV2, MergeValueV2, SchemaFieldSubjectV2,
-    subject_presence_conflicts,
+    ConflictFacetV2, ConflictFactsV2, ConflictTarget, MergeConflictV2, MergeValueV2,
+    SchemaFieldSubjectV2, subject_presence_conflicts,
 };
 
 #[derive(Clone, Copy)]
@@ -40,9 +40,17 @@ pub(super) fn add_field_subject_conflicts(
                     field: field_id,
                 },
                 ConflictFacetV2::Subject,
-                b.map(|field| MergeValueV2::SchemaFieldSubject(SchemaFieldSubjectV2::from(field))),
-                l.map(|field| MergeValueV2::SchemaFieldSubject(SchemaFieldSubjectV2::from(field))),
-                r.map(|field| MergeValueV2::SchemaFieldSubject(SchemaFieldSubjectV2::from(field))),
+                ConflictFactsV2 {
+                    base: b.map(|field| {
+                        MergeValueV2::SchemaFieldSubject(SchemaFieldSubjectV2::from(field))
+                    }),
+                    left: l.map(|field| {
+                        MergeValueV2::SchemaFieldSubject(SchemaFieldSubjectV2::from(field))
+                    }),
+                    right: r.map(|field| {
+                        MergeValueV2::SchemaFieldSubject(SchemaFieldSubjectV2::from(field))
+                    }),
+                },
             ));
         }
     }

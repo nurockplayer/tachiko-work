@@ -5,7 +5,6 @@ args	crates/diff-engine/src/canonical_delta.rs	canonical_delta_scoped	6
 args	crates/diff-engine/src/lib.rs	compare_entities	6
 args	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	6
 args	crates/formula-engine/src/lib.rs	render_bound_binary	6
-args	crates/merge-engine/src/conflict_v2.rs	<MergeConflictV2>::new	6
 args	crates/merge-engine/src/lib.rs	merge_entities	6
 args	crates/merge-engine/src/lib.rs	merge_entity	7
 args	crates/merge-engine/src/lib.rs	merge_field_definition	7
