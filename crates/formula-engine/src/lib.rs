@@ -9,6 +9,7 @@ use full_calculation::full_calculation_parts;
 mod lookup_binding;
 mod parser;
 mod partitioned;
+mod typed_nodes;
 
 /// Test-only counts of actual full calculation executions on this thread.
 #[cfg(feature = "test-instrumentation")]
@@ -146,12 +147,18 @@ fn field_type<'a>(document: &'a Document, field: &FieldRef) -> Option<&'a FieldT
 }
 
 fn formula_type_is_valid(document: &Document, owner: &FieldRef, expression: &Expression) -> bool {
-    let auto = field_type(document, owner) == Some(&FieldType::Auto);
-    match expression.expression_type_with_auto(auto) {
-        Some(FormulaExpressionType::Number) => true,
-        Some(FormulaExpressionType::Condition) => auto,
-        None => false,
-    }
+    use FormulaExpressionType::{Condition, Date, Number, Text};
+    let field = field_type(document, owner);
+    matches!(
+        (
+            expression.expression_type_with_auto(field == Some(&FieldType::Auto)),
+            field
+        ),
+        (Some(Number), _)
+            | (Some(Condition | Date | Text), Some(FieldType::Auto))
+            | (Some(Text), Some(FieldType::Text))
+            | (Some(Date), Some(FieldType::Date))
+    )
 }
 
 /// Resolve one human address to a numeric stable target.
@@ -545,47 +552,14 @@ fn bind_node(
             value: Box::new(bind_node(document, index, owner, value)?),
             digits: bind_round_digits(digits, "ROUNDDOWN")?,
         },
-        UnboundExpression::DatePart { part, operand } => Expression::DatePart {
-            part: *part,
-            operand: Box::new(bind_date_reference(
-                document,
-                index,
-                owner,
-                operand,
-                &part.as_str().to_ascii_uppercase(),
-            )?),
-        },
-        UnboundExpression::Weekday {
-            operand,
-            return_type,
-        } => {
-            let return_type = match return_type.as_deref() {
-                None => 1,
-                Some(UnboundExpression::Number(n))
-                    if (1.0..=3.0).contains(&n.get()) && n.get().fract() == 0.0 =>
-                {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    {
-                        n.get() as u8
-                    }
-                }
-                _ => {
-                    return Err(FormulaBindError::TypeMismatch {
-                        message: "WEEKDAY return_type must be 1, 2 or 3".into(),
-                    });
-                }
-            };
-            Expression::Weekday {
-                operand: Box::new(bind_date_reference(
-                    document, index, owner, operand, "WEEKDAY",
-                )?),
-                return_type,
-            }
+        UnboundExpression::DatePart { .. }
+        | UnboundExpression::Weekday { .. }
+        | UnboundExpression::Days { .. }
+        | UnboundExpression::TextLiteral(_)
+        | UnboundExpression::TextFormat { .. }
+        | UnboundExpression::DateConstructor(_) => {
+            typed_nodes::bind(document, index, owner, expression)?
         }
-        UnboundExpression::Days { end, start } => Expression::Days {
-            end: Box::new(bind_date_reference(document, index, owner, end, "DAYS")?),
-            start: Box::new(bind_date_reference(document, index, owner, start, "DAYS")?),
-        },
         UnboundExpression::IsBlank(reference) => Expression::IsBlank(Box::new(
             bind_blank_reference(document, index, owner, reference)?,
         )),
@@ -923,27 +897,14 @@ fn render_bound(
             "ROUNDDOWN({}, {digits})",
             render_bound(value, owner, addresses, columns)
         ),
-        Expression::DatePart { part, operand } => format!(
-            "{}({})",
-            part.as_str().to_ascii_uppercase(),
-            render_bound(operand, owner, addresses, columns)
-        ),
-        Expression::Weekday {
-            operand,
-            return_type,
-        } => {
-            let operand = render_bound(operand, owner, addresses, columns);
-            if *return_type == 1 {
-                format!("WEEKDAY({operand})")
-            } else {
-                format!("WEEKDAY({operand}, {return_type})")
-            }
+        Expression::DatePart { .. }
+        | Expression::Weekday { .. }
+        | Expression::Days { .. }
+        | Expression::TextLiteral(_)
+        | Expression::TextFormat { .. }
+        | Expression::DateConstructor(_) => {
+            typed_nodes::render(expression, owner, addresses, columns)
         }
-        Expression::Days { end, start } => format!(
-            "DAYS({}, {})",
-            render_bound(end, owner, addresses, columns),
-            render_bound(start, owner, addresses, columns)
-        ),
         Expression::IsBlank(value) => format!(
             "ISBLANK({})",
             render_bound(value, owner, addresses, columns)
@@ -2618,10 +2579,7 @@ fn pregraph_failures(
         if failures.contains_key(field) {
             continue;
         }
-        let mut invalid_targets = BTreeMap::new();
-        if let Some(failure) = reference_failure(document, field, true) {
-            invalid_targets.insert(field.clone(), failure);
-        }
+        let mut invalid_targets = typed_nodes::owner_reference_failures(document, field, value);
         if let Value::Formula(expression) = value {
             let unconditional = expression.unconditional_references(field);
             let mut checks = expression
@@ -2918,7 +2876,8 @@ fn evaluate_formula<V: ValueStore>(
                 .calculated(expression)
                 .and_then(|value| match (kind, &value) {
                     (FieldType::Number, CalculatedValue::Number(_))
-                    | (FieldType::Date, CalculatedValue::Date(_)) => Ok(value),
+                    | (FieldType::Date, CalculatedValue::Date(_))
+                    | (FieldType::Text, CalculatedValue::Text(_)) => Ok(value),
                     _ => Err(CalculationFailure::TypeMismatch),
                 })
         } else {
@@ -3198,5 +3157,12 @@ mod causal_visits {
 impl tachiko_semantic_core::FormulaValueLookup for PartitionedMap<FieldRef, CalculatedValue> {
     fn formula_value(&self, field: &FieldRef) -> Option<&Number> {
         self.get(field).and_then(CalculatedValue::number)
+    }
+
+    fn formula_text(&self, field: &FieldRef) -> Option<&str> {
+        match self.get(field) {
+            Some(CalculatedValue::Text(value)) => Some(value),
+            _ => None,
+        }
     }
 }

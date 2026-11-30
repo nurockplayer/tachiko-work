@@ -1,5 +1,7 @@
 //! Private bounded file adapter. This module never evaluates formulas or executes source content.
+mod formula_inventory;
 mod grid_visibility;
+use formula_inventory::{guarded_date_call, known_formula_function};
 pub use grid_visibility::{SourceLayout, SourceTitle};
 use grid_visibility::{
     column_grid, data_row_visibility, hidden_attribute, inventory_grid_attributes,
@@ -905,7 +907,7 @@ fn compatible_formula(
         } else if let Some(suffix) = concat!(
             "SUM( AVERAGE( COUNT( SUMIF( SUMIFS( AVERAGEIF( AVERAGEIFS( COUNTIF( COUNTIFS( ",
             "MIN( MAX( IF( AND( OR( NOT( ROUND( ISBLANK( ",
-            "INDEX( MATCH( IFNA( SUBSTITUTE( #REF!"
+            "INDEX( MATCH( IFNA( SUBSTITUTE( TEXT( DATE( #REF!"
         )
         .split_ascii_whitespace()
         .find_map(|prefix| remaining.strip_prefix(prefix))
@@ -1011,21 +1013,11 @@ fn strip_quoted_formula_reference<'a>(
 
 /// Consume one written criterion string literal, doubled quotes included.
 fn strip_criterion_literal<'a>(
-    mut remaining: &'a str,
+    remaining: &'a str,
     refuse: &dyn Fn() -> FidelityFinding,
 ) -> std::result::Result<&'a str, FidelityFinding> {
-    remaining = &remaining[1..];
-    loop {
-        let character = remaining.chars().next().ok_or_else(refuse)?;
-        remaining = &remaining[character.len_utf8()..];
-        if character == '"' {
-            if remaining.starts_with('"') {
-                remaining = &remaining[1..];
-            } else {
-                return Ok(remaining);
-            }
-        }
-    }
+    let length = crate::interop_document::formula_string_length(remaining).ok_or_else(refuse)?;
+    Ok(&remaining[length..])
 }
 
 pub(crate) fn validate_native_tables_xlsx(
@@ -5793,16 +5785,22 @@ fn future_ooxml_formula(formula: &str, writing: bool) -> String {
 pub(crate) fn unsupported_formula_function(source: &str, column_aggregates: bool) -> bool {
     // Inventory function names only, without parsing or evaluating expression semantics.
     let mut token = String::new();
-    let mut quoted = false;
+    let mut quoted = None;
     let mut chars = source.char_indices().peekable();
     while let Some((index, c)) = chars.next() {
-        if c == '\'' {
-            quoted = !quoted;
-            token.clear();
-            continue;
-        }
-        if quoted {
-            continue;
+        match quoted {
+            Some(quote) => {
+                if c == quote {
+                    quoted = None;
+                }
+                continue;
+            }
+            None if matches!(c, '\'' | '"') => {
+                quoted = Some(c);
+                token.clear();
+                continue;
+            }
+            None => {}
         }
         if c.is_ascii_alphanumeric() || c == '_' || c == '.' {
             token.push(c);
@@ -5838,20 +5836,7 @@ pub(crate) fn unsupported_formula_function(source: &str, column_aggregates: bool
                     token.clear();
                     continue;
                 }
-                let date_call = matches!(name, "YEAR" | "MONTH" | "DAY" | "WEEKDAY" | "DAYS")
-                    .then(|| call_argument(&source[index..]))
-                    .flatten()
-                    .and_then(|(argument, consumed)| {
-                        split_arguments(argument).map(|parts| (parts, consumed))
-                    })
-                    .filter(|(parts, _)| {
-                        let date_count = if name == "DAYS" { 2 } else { 1 };
-                        parts
-                            .iter()
-                            .take(date_count)
-                            .any(|(_, part)| guarded_date_cell(part).is_some())
-                    });
-                if let Some((parts, consumed)) = date_call {
+                if let Some((parts, consumed)) = guarded_date_call(name, &source[index..]) {
                     let date_count = if name == "DAYS" { 2 } else { 1 };
                     for (part_index, (_, part)) in parts.iter().enumerate() {
                         if part_index < date_count && guarded_date_cell(part).is_some() {
@@ -5870,46 +5855,7 @@ pub(crate) fn unsupported_formula_function(source: &str, column_aggregates: bool
                     token.clear();
                     continue;
                 }
-                let allowed = matches!(
-                    name,
-                    "MIN"
-                        | "MAX"
-                        | "IF"
-                        | "AND"
-                        | "OR"
-                        | "NOT"
-                        | "IFERROR"
-                        | "YEAR"
-                        | "MONTH"
-                        | "DAY"
-                        | "WEEKDAY"
-                        | "DAYS"
-                        | "ABS"
-                        | "ROUNDUP"
-                        | "ROUNDDOWN"
-                        | "ROUND"
-                        | "ISBLANK"
-                        | "TRUE"
-                        | "FALSE"
-                        | "VLOOKUP"
-                        | "XLOOKUP"
-                        | "INDEX"
-                        | "MATCH"
-                        | "IFNA"
-                ) || (column_aggregates
-                    && matches!(
-                        name,
-                        "SUM"
-                            | "AVERAGE"
-                            | "COUNT"
-                            | "SUMIF"
-                            | "SUMIFS"
-                            | "AVERAGEIF"
-                            | "AVERAGEIFS"
-                            | "COUNTIF"
-                            | "COUNTIFS"
-                    ));
-                if !allowed {
+                if !known_formula_function(name, column_aggregates) {
                     return true;
                 }
             }
@@ -5918,8 +5864,9 @@ pub(crate) fn unsupported_formula_function(source: &str, column_aggregates: bool
             token.clear();
         }
     }
-    false
+    quoted == Some('"')
 }
+
 fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")

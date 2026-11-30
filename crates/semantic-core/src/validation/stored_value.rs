@@ -41,7 +41,10 @@ pub(super) fn validate_value(
         | (FieldType::Text, Value::Text(_))
         | (FieldType::Boolean, Value::Boolean(_))
         | (FieldType::Date, Value::Date(_)) => {}
-        (FieldType::Auto | FieldType::Number | FieldType::Date, Value::Formula(expression)) => {
+        (
+            FieldType::Auto | FieldType::Number | FieldType::Date | FieldType::Text,
+            Value::Formula(expression),
+        ) => {
             if include_formula_references {
                 validate_expression(document, &field(), expression, &path(), diagnostics);
             }
@@ -91,4 +94,11 @@ fn type_mismatch(path: String, field: FieldRef, expected: &FieldType, value: &Va
     )
     .with_fact(DiagnosticFact::new("expected_kind", expected_kind))
     .with_fact(DiagnosticFact::new("actual_kind", actual_kind))
+}
+
+pub(super) fn allows_formula(field: &FieldType) -> bool {
+    matches!(
+        field,
+        FieldType::Auto | FieldType::Number | FieldType::Date | FieldType::Text
+    )
 }

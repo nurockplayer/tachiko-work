@@ -10,6 +10,7 @@ use crate::interop_adapter::xlsx_cells::CachedErrors;
 
 mod formula_cells;
 mod working_import;
+pub(crate) use formula_cells::formula_string_length;
 use formula_cells::{copy_non_reference_token, export_formula_cell, prepare_import_formula_maps};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -2937,26 +2938,7 @@ fn translate_a1_inner(
                             return Ok(());
                         }
                     }
-                    if matches!(
-                        name.as_str(),
-                        "MIN"
-                            | "MAX"
-                            | "IF"
-                            | "AND"
-                            | "OR"
-                            | "NOT"
-                            | "ROUND"
-                            | "IFERROR"
-                            | "YEAR"
-                            | "MONTH"
-                            | "DAY"
-                            | "WEEKDAY"
-                            | "DAYS"
-                            | "ABS"
-                            | "ROUNDUP"
-                            | "ROUNDDOWN"
-                            | "ISBLANK"
-                    ) {
+                    if formula_cells::translatable_function(&name) {
                         output.push_str(&name.to_ascii_lowercase());
                         return Ok(());
                     }
@@ -5384,27 +5366,14 @@ fn export_in(
             "ROUNDDOWN({},{digits})",
             export_in(value, owner, addresses, columns, present)?
         )),
-        Expression::DatePart { part, operand } => Ok(format!(
-            "{}({})",
-            part.as_str().to_ascii_uppercase(),
-            export_date_argument(operand, owner, addresses, columns, present)?
-        )),
-        Expression::Weekday {
-            operand,
-            return_type,
-        } => {
-            let operand = export_date_argument(operand, owner, addresses, columns, present)?;
-            if *return_type == 1 {
-                Ok(format!("WEEKDAY({operand})"))
-            } else {
-                Ok(format!("WEEKDAY({operand},{return_type})"))
-            }
+        Expression::DatePart { .. }
+        | Expression::Weekday { .. }
+        | Expression::Days { .. }
+        | Expression::TextLiteral(_)
+        | Expression::TextFormat { .. }
+        | Expression::DateConstructor(_) => {
+            formula_cells::export_typed(expression, owner, addresses, columns, present)
         }
-        Expression::Days { end, start } => Ok(format!(
-            "DAYS({},{})",
-            export_date_argument(end, owner, addresses, columns, present)?,
-            export_date_argument(start, owner, addresses, columns, present)?
-        )),
         Expression::IsBlank(reference) => Ok(format!(
             "ISBLANK({})",
             export_in(reference, owner, addresses, columns, present)?

@@ -23,6 +23,8 @@ pub(super) fn copy_non_reference_token(
         DELETED_REFERENCE.len()
     } else if ch.is_ascii_digit() || ch == '.' {
         number_token_length(rest.as_bytes())
+    } else if ch == '"' {
+        formula_string_length(rest).ok_or_else(|| tracker_error("unterminated formula string"))?
     } else {
         geometry.operator(ch)?;
         ch.len_utf8()
@@ -30,6 +32,17 @@ pub(super) fn copy_non_reference_token(
     output.push_str(&rest[..length]);
     *cursor += length;
     Ok(deleted_reference)
+}
+
+pub(crate) fn formula_string_length(source: &str) -> Option<usize> {
+    let mut cursor = 1;
+    loop {
+        cursor += source[cursor..].find('"')? + 1;
+        if source.as_bytes().get(cursor) != Some(&b'"') {
+            return Some(cursor);
+        }
+        cursor += 1;
+    }
 }
 
 // Keep the spelling of scientific notation through the shared formula parser.
@@ -107,6 +120,18 @@ pub(super) fn export_formula_cell(
             },
             None,
         ),
+        Some(FormulaCalculationOutcome::Text(value)) => (
+            SourceValue::Text {
+                value: value.clone(),
+            },
+            None,
+        ),
+        Some(FormulaCalculationOutcome::Date(date)) => (
+            SourceValue::Date {
+                value: date.to_string(),
+            },
+            None,
+        ),
         Some(FormulaCalculationOutcome::CellFailure(failure))
             if !values_only && failure.code == CellFailureCode::Reference =>
         {
@@ -114,7 +139,7 @@ pub(super) fn export_formula_cell(
         }
         _ => {
             return Err(tracker_error(
-                "formula export requires a complete authoritative Number result",
+                "formula export requires a complete authoritative scalar result",
             ));
         }
     };
@@ -133,4 +158,80 @@ pub(super) fn export_formula_cell(
         });
     }
     Ok((value, Some(formula), error))
+}
+
+fn excel_string_literal(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
+}
+
+pub(super) fn translatable_function(name: &str) -> bool {
+    matches!(
+        name,
+        "MIN"
+            | "MAX"
+            | "IF"
+            | "AND"
+            | "OR"
+            | "NOT"
+            | "ROUND"
+            | "IFERROR"
+            | "YEAR"
+            | "MONTH"
+            | "DAY"
+            | "WEEKDAY"
+            | "DAYS"
+            | "ABS"
+            | "ROUNDUP"
+            | "ROUNDDOWN"
+            | "ISBLANK"
+            | "TEXT"
+            | "DATE"
+    )
+}
+pub(super) fn export_typed(
+    expression: &Expression,
+    owner: &FieldRef,
+    addresses: &BTreeMap<FieldRef, super::ExportCell>,
+    columns: &BTreeMap<super::ColumnRef, super::ExportColumn>,
+    present: &BTreeSet<FieldRef>,
+) -> Result<String, DesignerError> {
+    use super::{export_date_argument, export_function, export_in};
+    match expression {
+        Expression::DatePart { part, operand } => Ok(format!(
+            "{}({})",
+            part.as_str().to_ascii_uppercase(),
+            export_date_argument(operand, owner, addresses, columns, present)?
+        )),
+        Expression::Weekday {
+            operand,
+            return_type,
+        } => {
+            let operand = export_date_argument(operand, owner, addresses, columns, present)?;
+            if *return_type == 1 {
+                Ok(format!("WEEKDAY({operand})"))
+            } else {
+                Ok(format!("WEEKDAY({operand},{return_type})"))
+            }
+        }
+        Expression::Days { end, start } => Ok(format!(
+            "DAYS({},{})",
+            export_date_argument(end, owner, addresses, columns, present)?,
+            export_date_argument(start, owner, addresses, columns, present)?
+        )),
+        Expression::TextLiteral(text) => Ok(excel_string_literal(text)),
+        Expression::TextFormat { value, format } => Ok(format!(
+            "TEXT({},{})",
+            export_in(value, owner, addresses, columns, present)?,
+            excel_string_literal(format),
+        )),
+        Expression::DateConstructor(arguments) => export_function(
+            "DATE",
+            arguments.as_ref(),
+            owner,
+            addresses,
+            columns,
+            present,
+        ),
+        _ => unreachable!("typed formula node"),
+    }
 }

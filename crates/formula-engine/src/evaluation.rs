@@ -7,6 +7,7 @@ mod failed_reference_columns;
 mod lookup;
 mod lookup_key;
 mod sum_partials;
+mod typed_functions;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -251,6 +252,19 @@ impl<V: ValueStore> Evaluation<'_, V> {
         expression: &Expression,
     ) -> Result<CalculatedValue, CalculationFailure> {
         match expression {
+            Expression::TextLiteral(text) => Ok(CalculatedValue::Text(text.clone())),
+            Expression::TextFormat { value, format } => {
+                typed_functions::format(self.calculated(value)?, format).map(CalculatedValue::Text)
+            }
+            Expression::DateConstructor(arguments) => {
+                let [year, month, day] = arguments.as_ref();
+                typed_functions::date(
+                    self.number(year)?.get(),
+                    self.number(month)?.get(),
+                    self.number(day)?.get(),
+                )
+                .map(CalculatedValue::Date)
+            }
             Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
                 self.calculated_reference(reference)
             }
@@ -281,28 +295,7 @@ impl<V: ValueStore> Evaluation<'_, V> {
                 let left = arithmetic_operand(self.calculated(left)?)?;
                 let right = arithmetic_operand(self.calculated(right)?)?;
                 let subtract = matches!(expression, Expression::Subtract { .. });
-                match (left, right) {
-                    (CalculatedValue::Number(a), CalculatedValue::Number(b)) => {
-                        number_result(if subtract {
-                            a.get() - b.get()
-                        } else {
-                            a.get() + b.get()
-                        })
-                        .map(CalculatedValue::Number)
-                    }
-                    (CalculatedValue::Date(a), CalculatedValue::Date(b)) if subtract => {
-                        number_result(f64::from(days_from_civil(a) - days_from_civil(b)))
-                            .map(CalculatedValue::Number)
-                    }
-                    (CalculatedValue::Date(date), CalculatedValue::Number(days)) => {
-                        shift_date(date, if subtract { -days.get() } else { days.get() })
-                            .map(CalculatedValue::Date)
-                    }
-                    (CalculatedValue::Number(days), CalculatedValue::Date(date)) if !subtract => {
-                        shift_date(date, days.get()).map(CalculatedValue::Date)
-                    }
-                    _ => Err(CalculationFailure::TypeMismatch),
-                }
+                typed_functions::add_subtract(left, right, subtract)
             }
             _ => self
                 .number_expression(expression)

@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use tachiko_formula_engine::{
-    CalculationOutcome, bind_expression, calculate_complete, parse_expression, project_expression,
+    CalculatedValue, CalculationOutcome, bind_expression, calculate_complete, parse_expression,
+    project_expression,
 };
 use tachiko_semantic_core::{
     Date, Document, DocumentId, Entity, EntityId, EntityKey, FieldConstraint, FieldDefinition,
@@ -79,7 +80,19 @@ fn document() -> Document {
 }
 
 fn calculate(source: &str) -> CalculationOutcome {
+    calculate_typed(source, FieldType::Number)
+}
+
+fn calculate_typed(source: &str, kind: FieldType) -> CalculationOutcome {
     let mut document = document();
+    document
+        .schemas
+        .get_mut("schema")
+        .unwrap()
+        .fields
+        .get_mut("output")
+        .unwrap()
+        .field_type = kind;
     let owner = FieldRef::new("r", "output");
     let expression =
         bind_expression(&document, &owner, &parse_expression(source).unwrap()).unwrap();
@@ -90,6 +103,49 @@ fn calculate(source: &str) -> CalculationOutcome {
         .fields
         .insert(FieldId::from("output"), Value::Formula(expression));
     calculate_complete(&document)
+}
+
+#[test]
+fn typed_excel_functions_calculate_in_declared_columns() {
+    for (source, expected) in [
+        (r#"IF(4 >= 4, "Bulk", "Retail")"#, "Bulk"),
+        (r#"IF(3 >= 4, "Bulk", "Retail")"#, "Retail"),
+        (r#"IF(4 >= 4, "Got ""it""", "Retail")"#, "Got \"it\""),
+        (r#"TEXT([.d], "mmm yyyy")"#, "Nov 2026"),
+        (
+            r#"TEXT(DATE(2026,11,1), "dddd ddd mmmm mm dd d yy yyyy")"#,
+            "Sunday Sun November 11 01 1 26 2026",
+        ),
+        (r#"TEXT(12.5, "0")"#, "13"),
+        (r#"TEXT(12.345, "0.00")"#, "12.35"),
+        (r##"TEXT(-1234, "#,##0")"##, "-1,234"),
+        (r#"TEXT(0.125, "0%")"#, "13%"),
+        (r#"TEXT(10, "0.00"" USD""")"#, "10.00 USD"),
+    ] {
+        assert_typed_value(
+            source,
+            FieldType::Text,
+            CalculatedValue::Text(expected.into()),
+        );
+    }
+    for source in ["DATE(2026,11,1)", "DATE(126,10,32)"] {
+        assert_typed_value(
+            source,
+            FieldType::Date,
+            CalculatedValue::Date(Date::new(2026, 11, 1).unwrap()),
+        );
+    }
+}
+
+fn assert_typed_value(source: &str, kind: FieldType, expected: CalculatedValue) {
+    let CalculationOutcome::Complete(result) = calculate_typed(source, kind) else {
+        panic!("calculation failed: {source}");
+    };
+    assert_eq!(
+        result.calculated_value(&FieldRef::new("r", "output")),
+        Some(expected),
+        "{source}"
+    );
 }
 
 #[test]

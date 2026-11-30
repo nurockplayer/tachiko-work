@@ -2386,8 +2386,10 @@ pub(crate) fn value_matches_type(value_kind: SemanticValueKind, field_type: &Fie
         ) | (
             SemanticValueKind::Formula | SemanticValueKind::Date,
             FieldType::Date
-        ) | (SemanticValueKind::Text, FieldType::Text)
-            | (SemanticValueKind::Boolean, FieldType::Boolean)
+        ) | (
+            SemanticValueKind::Text | SemanticValueKind::Formula,
+            FieldType::Text
+        ) | (SemanticValueKind::Boolean, FieldType::Boolean)
             | (SemanticValueKind::Reference, FieldType::Reference { .. })
             | (
                 SemanticValueKind::Number
@@ -2472,7 +2474,7 @@ pub(crate) fn formula_update_target_rule(
     }
     if !matches!(
         definition.field_type,
-        FieldType::Auto | FieldType::Number | FieldType::Date
+        FieldType::Auto | FieldType::Number | FieldType::Date | FieldType::Text
     ) {
         return Err(WorkspaceError::NonNumericFormulaField {
             field: field.clone(),
@@ -2599,7 +2601,7 @@ fn check_formula_restore_candidate(
     let definition = field_definition(document, field)?;
     if !matches!(
         definition.field_type,
-        FieldType::Auto | FieldType::Number | FieldType::Date
+        FieldType::Auto | FieldType::Number | FieldType::Date | FieldType::Text
     ) {
         return Err(WorkspaceError::NonNumericFormulaField {
             field: field.clone(),
@@ -3550,73 +3552,9 @@ fn preflight_entity_formulas(entity_id: &EntityId, entity: &Entity) -> Result<()
     Ok(())
 }
 
-fn drop_expression_iteratively(expression: Expression) {
-    let mut stack = vec![expression];
-    while let Some(expression) = stack.pop() {
-        match expression {
-            Expression::Add { left, right }
-            | Expression::Subtract { left, right }
-            | Expression::Multiply { left, right }
-            | Expression::Divide { left, right }
-            | Expression::Minimum { left, right }
-            | Expression::Maximum { left, right }
-            | Expression::Compare { left, right, .. }
-            | Expression::Days {
-                end: left,
-                start: right,
-            }
-            | Expression::IfError {
-                value: left,
-                fallback: right,
-            } => {
-                stack.extend([*right, *left]);
-            }
-            Expression::If {
-                condition,
-                then_value,
-                else_value,
-            } => {
-                stack.push(*else_value);
-                stack.push(*then_value);
-                stack.push(*condition);
-            }
-            Expression::And(arguments) | Expression::Or(arguments) => stack.extend(arguments),
-            Expression::Not(value)
-            | Expression::Abs(value)
-            | Expression::Round { value, .. }
-            | Expression::RoundUp { value, .. }
-            | Expression::RoundDown { value, .. }
-            | Expression::DatePart { operand: value, .. }
-            | Expression::Weekday { operand: value, .. }
-            | Expression::IsBlank(value) => stack.push(*value),
-            Expression::Lookup {
-                key, if_missing, ..
-            } => {
-                stack.push(*key);
-                stack.extend(if_missing.map(|value| *value));
-            }
-            Expression::ColumnConditional { criteria, .. } => {
-                stack.extend(
-                    criteria
-                        .into_iter()
-                        .filter_map(|criterion| criterion.value.map(|expression| *expression)),
-                );
-            }
-            Expression::Number(_)
-            | Expression::DeletedReference {}
-            | Expression::Reference(_)
-            | Expression::SameRowReference(_)
-            | Expression::AnchoredReference(_)
-            | Expression::AnchoredSameRowReference(_)
-            | Expression::ColumnTotal(_)
-            | Expression::ColumnAggregate { .. } => {}
-        }
-    }
-}
-
 fn drop_value_iteratively(value: Value) {
     match value {
-        Value::Formula(expression) => drop_expression_iteratively(expression),
+        Value::Formula(expression) => formula_projection::drop_expression_iteratively(expression),
         Value::Number(_)
         | Value::Text(_)
         | Value::Boolean(_)

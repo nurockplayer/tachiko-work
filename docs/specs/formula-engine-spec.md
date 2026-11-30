@@ -449,6 +449,14 @@ IF/IFERROR/AND/OR/NOT/ROUND/ABS/ROUNDUP/ROUNDDOWN/ISBLANK and the same compariso
 may be written as their equivalent Number. Existing arithmetic, binary min/max,
 and same-row references retain their meanings and bounds.
 
+### Typed Excel functions in v4
+
+Double-quoted text literals use doubled quotes for a quote inside the value.
+`IF` can return Text from either branch. `TEXT(value, "format")` formats
+a Number or Date as Text, and `DATE(year, month, day)` returns a Date. A
+declared target checks the calculated type. The [v4 DTO delta](roproj-format-v4.md)
+lists the supported format codes and date rules.
+
 ## Deterministic Number contract
 
 The following rules are Accepted under ADR-0018.

@@ -1,0 +1,60 @@
+use super::*;
+
+impl ExpressionV1 {
+    pub(super) fn from_semantic(expression: &Expression) -> Result<Self, FormatError> {
+        Ok(match expression {
+            Expression::Number(number) => Self::Number(NumberV1(number.get())),
+            Expression::Reference(target) => Self::Reference(FieldRefV1::from_semantic(target)),
+            Expression::SameRowReference(_)
+            | Expression::AnchoredReference(_)
+            | Expression::AnchoredSameRowReference(_) => {
+                return invalid_representation(SAME_ROW_REFERENCE_REFUSAL.to_owned());
+            }
+            Expression::Compare { .. }
+            | Expression::If { .. }
+            | Expression::And(_)
+            | Expression::Or(_)
+            | Expression::Not(_)
+            | Expression::Round { .. }
+            | Expression::IfError { .. }
+            | Expression::Abs(_)
+            | Expression::RoundUp { .. }
+            | Expression::RoundDown { .. }
+            | Expression::DatePart { .. }
+            | Expression::Weekday { .. }
+            | Expression::Days { .. }
+            | Expression::IsBlank(_) => {
+                return invalid_representation(CONDITIONAL_EXPRESSION_REFUSAL.to_owned());
+            }
+            Expression::Lookup { .. }
+            | Expression::ColumnConditional { .. }
+            | Expression::TextLiteral(_)
+            | Expression::TextFormat { .. }
+            | Expression::DateConstructor(_)
+            | Expression::DeletedReference {} => {
+                return invalid_representation(LOOKUP_EXPRESSION_REFUSAL.to_owned());
+            }
+            Expression::ColumnTotal(_) | Expression::ColumnAggregate { .. } => {
+                return invalid_representation(COLUMN_TOTAL_REFUSAL.to_owned());
+            }
+            Expression::Add { left, right } => {
+                Self::Add(BinaryArgumentsV1::from_semantic(left, right)?)
+            }
+            Expression::Subtract { left, right } => {
+                Self::Subtract(BinaryArgumentsV1::from_semantic(left, right)?)
+            }
+            Expression::Multiply { left, right } => {
+                Self::Multiply(BinaryArgumentsV1::from_semantic(left, right)?)
+            }
+            Expression::Divide { left, right } => {
+                Self::Divide(BinaryArgumentsV1::from_semantic(left, right)?)
+            }
+            Expression::Minimum { left, right } => {
+                Self::Minimum(BinaryArgumentsV1::from_semantic(left, right)?)
+            }
+            Expression::Maximum { left, right } => {
+                Self::Maximum(BinaryArgumentsV1::from_semantic(left, right)?)
+            }
+        })
+    }
+}

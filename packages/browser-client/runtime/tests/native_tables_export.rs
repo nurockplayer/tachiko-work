@@ -1999,6 +1999,88 @@ fn native_tables_formula_cells_export_formulas_to_xlsx_and_computed_values_to_cs
 }
 
 #[test]
+fn typed_excel_formulas_survive_portable_save_reopen_and_xlsx_export() {
+    let mut document = Document::empty("typed-formulas", "Typed formulas");
+    add_table(
+        &mut document,
+        "typed",
+        "typed",
+        "Typed",
+        vec![
+            field("a-qty", FieldType::Number, true),
+            field("b-date", FieldType::Date, true),
+            field("c-band", FieldType::Text, false),
+            field("d-month", FieldType::Text, false),
+        ],
+        vec![vec![
+            Some(Value::Number(Number::new(4.0).unwrap())),
+            Some(Value::Date(Date::new(2026, 11, 1).unwrap())),
+            None,
+            None,
+        ]],
+    );
+    let mut host = host_for(document);
+    for (index, (field, text)) in [
+        ("b-date", "DATE(2026,11,1)"),
+        ("c-band", r#"IF(A2>=4,"Bulk","Retail")"#),
+        ("d-month", r#"TEXT(B2,"mmm yyyy")"#),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let revision = format!("resident/{index}");
+        let translated = request_json(
+            &mut host,
+            &json!({
+                "type": "translate_a1_formula", "expected_revision": revision,
+                "collection_id": "typed", "row_entity_id": "typed-r000", "target_field_id": field,
+                "text": text, "geometry": {"header_row": 1, "rows": ["typed-r000"],
+                    "columns": ["a-qty", "b-date", "c-band", "d-month"]}
+            }),
+        );
+        let applied = request_json(
+            &mut host,
+            &json!({
+                "type": "formula_update", "expected_revision": revision,
+                "target": {"entity": "typed-r000", "field": field},
+                "source": translated["response"]["payload"]["source"]
+            }),
+        );
+        assert_eq!(applied["status"], "ok", "{applied}");
+    }
+    let HostReply { reply, bytes } = host.export_portable_ro(b"resident/3");
+    let saved = bytes.unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&reply)));
+    assert!(xml(&saved, "package.json").contains("\"payload_format_version\": 4"));
+    let reopened: Json =
+        serde_json::from_slice(&host.open_portable_ro(&saved, NEXT.as_bytes())).unwrap();
+    assert_eq!(reopened["status"], "ok", "{reopened}");
+    let (reply, bytes) = export(&mut host, "resident/0", "typed", "xlsx");
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let bytes = bytes.unwrap();
+    let sheet = xml(&bytes, "xl/worksheets/sheet1.xml");
+    assert!(
+        sheet.contains("<f>DATE(2026,11,1)</f><v>2026-11-01</v>"),
+        "{sheet}"
+    );
+    assert!(sheet.contains("</f><v>Bulk</v>"), "{sheet}");
+    assert!(sheet.contains("</f><v>Nov 2026</v>"), "{sheet}");
+    let imported = import_xlsx(&bytes).unwrap();
+    let cells = &imported.sheets[0].rows[0];
+    assert_eq!(
+        cells[2].formula.as_deref(),
+        Some(r#"IF((A2>=4),"Bulk","Retail")"#)
+    );
+    assert_eq!(cells[3].formula.as_deref(), Some(r#"TEXT(B2,"mmm yyyy")"#));
+}
+
+fn request_json(host: &mut DesignerHost, input: &Json) -> Json {
+    let reply: Json =
+        serde_json::from_slice(&host.request(&serde_json::to_vec(input).unwrap())).unwrap();
+    assert_eq!(reply["status"], "ok", "{input}: {reply}");
+    reply
+}
+
+#[test]
 fn native_xlsx_writes_formulas_with_cached_errors_for_sheet_n16() {
     let mut document = Document::empty("formula-errors", "Formula errors");
     let number = |value| Expression::Number(Number::new(value).unwrap());

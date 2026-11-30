@@ -1,0 +1,121 @@
+use super::{
+    AddressIndex, Document, Expression, FieldRef, FieldType, FormulaBindError, UnboundExpression,
+    Value, bind_date_reference, bind_node, parser, render_bound, render_bound_function,
+};
+
+pub(super) fn bind(
+    document: &Document,
+    index: &AddressIndex,
+    owner: &FieldRef,
+    expression: &UnboundExpression,
+) -> Result<Expression, FormulaBindError> {
+    Ok(match expression {
+        UnboundExpression::TextLiteral(text) => Expression::TextLiteral(text.clone()),
+        UnboundExpression::TextFormat { value, format } => Expression::TextFormat {
+            value: Box::new(bind_node(document, index, owner, value)?),
+            format: format.clone(),
+        },
+        UnboundExpression::DateConstructor(arguments) => {
+            let [year, month, day] = arguments.as_ref();
+            Expression::DateConstructor(Box::new([
+                bind_node(document, index, owner, year)?,
+                bind_node(document, index, owner, month)?,
+                bind_node(document, index, owner, day)?,
+            ]))
+        }
+        UnboundExpression::DatePart { part, operand } => Expression::DatePart {
+            part: *part,
+            operand: Box::new(bind_date_reference(
+                document,
+                index,
+                owner,
+                operand,
+                &part.as_str().to_ascii_uppercase(),
+            )?),
+        },
+        UnboundExpression::Weekday {
+            operand,
+            return_type,
+        } => {
+            let return_type = weekday_return_type(return_type.as_deref())?;
+            Expression::Weekday {
+                operand: Box::new(bind_date_reference(
+                    document, index, owner, operand, "WEEKDAY",
+                )?),
+                return_type,
+            }
+        }
+        UnboundExpression::Days { end, start } => Expression::Days {
+            end: Box::new(bind_date_reference(document, index, owner, end, "DAYS")?),
+            start: Box::new(bind_date_reference(document, index, owner, start, "DAYS")?),
+        },
+        _ => unreachable!("typed formula node"),
+    })
+}
+pub(super) fn render(
+    expression: &Expression,
+    owner: &FieldRef,
+    addresses: &BTreeMap<FieldRef, FieldAddress>,
+    columns: &BTreeMap<ColumnRef, ColumnAddress>,
+) -> String {
+    match expression {
+        Expression::DatePart { part, operand } => format!(
+            "{}({})",
+            part.as_str().to_ascii_uppercase(),
+            render_bound(operand, owner, addresses, columns)
+        ),
+        Expression::Weekday {
+            operand,
+            return_type,
+        } => {
+            let operand = render_bound(operand, owner, addresses, columns);
+            if *return_type == 1 {
+                format!("WEEKDAY({operand})")
+            } else {
+                format!("WEEKDAY({operand}, {return_type})")
+            }
+        }
+        Expression::TextLiteral(text) => parser::format_string_literal(text),
+        Expression::TextFormat { value, format } => format!(
+            "TEXT({}, {})",
+            render_bound(value, owner, addresses, columns),
+            parser::format_string_literal(format),
+        ),
+        Expression::DateConstructor(arguments) => {
+            render_bound_function("DATE", arguments.as_ref(), owner, addresses, columns)
+        }
+        Expression::Days { end, start } => format!(
+            "DAYS({}, {})",
+            render_bound(end, owner, addresses, columns),
+            render_bound(start, owner, addresses, columns)
+        ),
+        _ => unreachable!("typed formula node"),
+    }
+}
+
+fn weekday_return_type(return_type: Option<&UnboundExpression>) -> Result<u8, FormulaBindError> {
+    match return_type {
+        None => Ok(1),
+        Some(UnboundExpression::Number(n)) if n.get() == 1.0 => Ok(1),
+        Some(UnboundExpression::Number(n)) if n.get() == 2.0 => Ok(2),
+        Some(UnboundExpression::Number(n)) if n.get() == 3.0 => Ok(3),
+        _ => Err(FormulaBindError::TypeMismatch {
+            message: "WEEKDAY return_type must be 1, 2 or 3".into(),
+        }),
+    }
+}
+
+pub(super) fn owner_reference_failures(
+    document: &Document,
+    field: &FieldRef,
+    value: &Value,
+) -> super::BTreeMap<FieldRef, super::ReferenceFailure> {
+    let text_formula = matches!(
+        (value, super::field_type(document, field)),
+        (Value::Formula(_), Some(FieldType::Text))
+    );
+    super::reference_failure(document, field, !text_formula)
+        .map(|failure| (field.clone(), failure))
+        .into_iter()
+        .collect()
+}

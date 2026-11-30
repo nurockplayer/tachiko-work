@@ -1,0 +1,84 @@
+use super::*;
+
+/// Decode a canonical v3 or v4 tree. Upgrading its semantic document is identity.
+///
+/// # Errors
+///
+/// Returns format or semantic errors when the tree is invalid.
+pub fn decode_current(tree: &CanonicalRoProjectV3) -> Result<Document, FormatError> {
+    decode_with_limit(tree, ROPROJ_V4_FORMAT_VERSION)
+}
+
+/// Encode with the lowest supported version that represents the document.
+///
+/// # Errors
+///
+/// Returns semantic, presentation, or representation errors.
+pub fn encode_current(
+    document: &Document,
+    store: &PresentationStore,
+) -> Result<CanonicalRoProjectV3, FormatError> {
+    encode_presented(document, store, document_version(document))
+}
+
+/// Lowest project format that can preserve the document's expression vocabulary.
+#[must_use]
+pub fn document_version(document: &Document) -> u32 {
+    for value in document
+        .entities
+        .values()
+        .flat_map(|entity| entity.fields.values())
+    {
+        if let Value::Formula(expression) = value {
+            if expression_uses_v4(expression) {
+                return ROPROJ_V4_FORMAT_VERSION;
+            }
+        }
+    }
+    ROPROJ_V3_FORMAT_VERSION
+}
+
+fn expression_uses_v4(expression: &Expression) -> bool {
+    let mut pending = vec![expression];
+    while let Some(node) = pending.pop() {
+        if matches!(
+            node,
+            Expression::TextLiteral(_)
+                | Expression::TextFormat { .. }
+                | Expression::DateConstructor(_)
+        ) {
+            return true;
+        }
+        pending.extend(node.children());
+    }
+    false
+}
+pub(super) fn check_expression_version(
+    document: &Document,
+    version: u32,
+) -> Result<(), FormatError> {
+    if version < ROPROJ_V4_FORMAT_VERSION && document_version(document) > version {
+        return invalid_representation(
+            "typed TEXT, DATE and text literal expressions require .roproj/v4".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+impl CanonicalRoProjectV3 {
+    /// Admit v3 or v4 with the caller's resource profile.
+    ///
+    /// # Errors
+    ///
+    /// Returns format or profile errors before releasing the document.
+    pub fn try_from_current_files_with_profile<E>(
+        files: Vec<(String, Vec<u8>)>,
+        profile: impl FnOnce(&Document) -> Result<(), E>,
+    ) -> Result<(Self, Document), CanonicalRoProjectV3AdmissionError<E>> {
+        Self::admit_files(files, ROPROJ_V4_FORMAT_VERSION, profile, |error| {
+            FormatError::InvalidRoProjectRepresentation {
+                message: format!("invalid keyed grouped-sum definition: {error}"),
+            }
+        })
+    }
+}
