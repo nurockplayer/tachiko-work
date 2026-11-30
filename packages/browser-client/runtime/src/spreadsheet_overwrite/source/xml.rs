@@ -28,6 +28,18 @@ pub(super) fn has_formulas(bytes: &[u8]) -> bool {
     }
 }
 
+pub(super) fn has_table_parts(bytes: &[u8]) -> Result<bool, DesignerError> {
+    let mut scan = Tags::new(bytes);
+    while let Some(tag) = scan.next()? {
+        if tag.depth == 1 && tag.is(b"tableParts") && !tag.empty {
+            return Ok(scan
+                .next_within(2)?
+                .is_some_and(|part| part.is(b"tablePart")));
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn trailing_summary(
     bytes: &[u8],
     header: usize,

@@ -27,6 +27,7 @@ pub(super) struct Original {
     paths: Vec<String>,
     offsets: Vec<u32>,
     summary_rows: Vec<Option<usize>>,
+    table_sheets: Vec<bool>,
     has_formulas: bool,
 }
 
@@ -74,6 +75,10 @@ impl Original {
         } else {
             vec![None; paths.len()]
         };
+        let table_sheets = paths
+            .iter()
+            .map(|path| xml::has_table_parts(&parts[path]))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             bytes: bytes.to_vec(),
             baseline: runtime.session.document().clone(),
@@ -81,6 +86,7 @@ impl Original {
             paths,
             offsets,
             summary_rows,
+            table_sheets,
             has_formulas,
         })
     }
@@ -108,12 +114,8 @@ impl Original {
             ) else {
                 return Ok(None);
             };
-            if let Some(row) = self.summary_rows[index].filter(|_| !changes.appended.is_empty()) {
-                return Err(refusal(vec![finding(
-                    "xlsx_source_summary_append",
-                    &format!("{}!{row}:{row}", sheet.name),
-                    "Appending rows here would leave the original summary formula above the new data.",
-                )]));
+            if !changes.appended.is_empty() {
+                self.check_append(index, &sheet.name)?;
             }
             if changes.has_unsupported_values() {
                 return Ok(None);
@@ -124,6 +126,24 @@ impl Original {
             return Ok(None);
         }
         self.write(runtime.profile, sheets, edits).map(Some)
+    }
+
+    fn check_append(&self, index: usize, sheet_name: &str) -> Result<(), DesignerError> {
+        if self.table_sheets[index] {
+            return Err(refusal(vec![finding(
+                "xlsx_source_table_append",
+                sheet_name,
+                "Appending rows here would leave the original Excel table range unchanged. Use Save a copy to keep the new rows.",
+            )]));
+        }
+        if let Some(row) = self.summary_rows[index] {
+            return Err(refusal(vec![finding(
+                "xlsx_source_summary_append",
+                &format!("{sheet_name}!{row}:{row}"),
+                "Appending rows here would leave the original summary formula above the new data.",
+            )]));
+        }
+        Ok(())
     }
 
     fn write(
