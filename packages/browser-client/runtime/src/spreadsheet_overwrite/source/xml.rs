@@ -1,4 +1,4 @@
-use std::{io::Write, ops::Range, str};
+use std::{collections::BTreeMap, io::Write, ops::Range, str};
 
 use quick_xml::{
     NsReader, Reader,
@@ -8,7 +8,7 @@ use quick_xml::{
 
 use crate::{DesignerError, interop_adapter::coordinate};
 
-use super::{CellEdits, WORKBOOK, column_name, contents, finding, package_error, refusal};
+use super::{SheetEdits, WORKBOOK, column_name, contents, finding, package_error, refusal};
 
 const MAIN: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
@@ -28,43 +28,301 @@ pub(super) fn has_formulas(bytes: &[u8]) -> bool {
 pub(super) fn worksheet(
     bytes: &[u8],
     name: &str,
-    mut edits: CellEdits<'_>,
+    edits: SheetEdits<'_>,
     strings: &[bool],
 ) -> Result<(Vec<u8>, bool), DesignerError> {
     let mut scan = Tags::new(bytes);
+    let mut worksheet = Worksheet {
+        name,
+        strings,
+        edits,
+        columns: Vec::new(),
+        patches: Vec::new(),
+        added: Vec::new(),
+        replaced_shared: false,
+    };
+    let mut dimension = None;
+    while let Some(tag) = scan.next()? {
+        match tag.depth {
+            1 if tag.is(b"dimension") => dimension = Some(tag),
+            1 if tag.is(b"cols") && !tag.empty => worksheet.column_styles(&mut scan)?,
+            1 if tag.is(b"sheetData") => {
+                worksheet.sheet_data(&mut scan, &tag)?;
+                break;
+            }
+            _ => {}
+        }
+    }
+    if let Some(dimension) = dimension {
+        worksheet.expand_dimension(&dimension)?;
+    }
+    Ok((
+        apply_patches(bytes, worksheet.patches),
+        worksheet.replaced_shared,
+    ))
+}
+
+type Styles = Vec<(Range<usize>, String)>;
+type Patches = Vec<(Range<usize>, Vec<u8>)>;
+
+struct Worksheet<'a> {
+    name: &'a str,
+    strings: &'a [bool],
+    edits: SheetEdits<'a>,
+    columns: Styles,
+    patches: Patches,
+    added: Vec<(usize, usize)>,
+    replaced_shared: bool,
+}
+
+impl Worksheet<'_> {
+    fn column_styles(&mut self, scan: &mut Tags<'_>) -> Result<(), DesignerError> {
+        while let Some(tag) = scan.next_within(2)? {
+            if tag.is(b"col") {
+                if let Some(style) = decoded_attr(&tag.node, b"style")? {
+                    let first = decoded_attr(&tag.node, b"min")?.unwrap_or_else(|| "1".into());
+                    let last = decoded_attr(&tag.node, b"max")?.unwrap_or_else(|| "1".into());
+                    let first = first.parse::<usize>().map_err(package_error)?;
+                    let last = last.parse::<usize>().map_err(package_error)?;
+                    self.columns.push((first - 1..last, style));
+                }
+            }
+            scan.payload(&tag)?;
+        }
+        Ok(())
+    }
+
+    fn sheet_data(&mut self, scan: &mut Tags<'_>, data: &Tag<'_>) -> Result<(), DesignerError> {
+        let mut positions = BTreeMap::new();
+        if !data.empty {
+            while let Some(tag) = scan.next_within(2)? {
+                let row = index(&tag, b"r")?;
+                positions.insert(row, tag.span.start);
+                if self
+                    .edits
+                    .cells
+                    .range((row, 0)..=(row, usize::MAX))
+                    .next()
+                    .is_some()
+                {
+                    self.row(scan, &tag, row)?;
+                } else {
+                    scan.payload(&tag)?;
+                }
+            }
+        }
+        let first_appended = positions.last_key_value().map_or(0, |(&row, _)| row + 1);
+        for (index, cells) in std::mem::take(&mut self.edits.appended)
+            .into_iter()
+            .enumerate()
+        {
+            let row = first_appended + index;
+            for (column, value) in cells {
+                self.edits.cells.insert((row, column), Some(value));
+            }
+        }
+        self.insert_rows(data, &positions, scan.close)
+    }
+
+    fn insert_rows(
+        &mut self,
+        data: &Tag<'_>,
+        positions: &BTreeMap<usize, usize>,
+        close: usize,
+    ) -> Result<(), DesignerError> {
+        let row_name = child_name(data, "row");
+        let cell_name = child_name(data, "c");
+        let mut rows = Vec::new();
+        while let Some((&(row, _), _)) = self.edits.cells.first_key_value() {
+            let mut row_xml = Vec::new();
+            self.insert_cells(&mut row_xml, &cell_name, None, (row, 0..usize::MAX))?;
+            let target = positions
+                .range(row..)
+                .next()
+                .map_or(close, |(_, &start)| start);
+            write!(rows, "<{row_name} r=\"{}\">", row + 1).expect("Vec write");
+            rows.extend(row_xml);
+            write!(rows, "</{row_name}>").expect("Vec write");
+            if !data.empty {
+                self.patches
+                    .push((target..target, std::mem::take(&mut rows)));
+            }
+        }
+        if data.empty && !rows.is_empty() {
+            self.expand_empty(data, &rows);
+        }
+        Ok(())
+    }
+
+    fn row(&mut self, scan: &mut Tags<'_>, tag: &Tag<'_>, row: usize) -> Result<(), DesignerError> {
+        let style = row_style(tag)?;
+        let cell_name = child_name(tag, "c");
+        let mut positions = BTreeMap::new();
+        if !tag.empty {
+            while let Some(cell) = scan.next_within(3)? {
+                let address = decoded_attr(&cell.node, b"r")?.expect("admitted cell address");
+                let (_, column) = coordinate(&address).map_err(package_error)?;
+                positions.insert(column, cell.span.start);
+                self.replace_cell(scan, &cell, (row, column), &address)?;
+            }
+        }
+        let mut added = Vec::new();
+        let mut first = 0;
+        for (column, target) in positions.into_iter().chain([(usize::MAX, scan.close)]) {
+            self.insert_cells(
+                &mut added,
+                &cell_name,
+                style.as_deref(),
+                (row, first..column),
+            )?;
+            if !tag.empty && !added.is_empty() {
+                self.patches
+                    .push((target..target, std::mem::take(&mut added)));
+            }
+            first = column.saturating_add(1);
+        }
+        if tag.empty && !added.is_empty() {
+            self.expand_empty(tag, &added);
+        }
+        Ok(())
+    }
+
+    fn replace_cell(
+        &mut self,
+        scan: &mut Tags<'_>,
+        cell: &Tag<'_>,
+        key: (usize, usize),
+        address: &str,
+    ) -> Result<(), DesignerError> {
+        let (body, end) = scan.payload(cell)?;
+        if let Some(value) = self.edits.cells.remove(&key) {
+            let location = format!("{}!{address}", self.name);
+            self.replaced_shared |= validate_cell(&cell.node, body, self.strings, &location)?;
+            let (kind, content) = contents(value, &location)?;
+            let mut updated = Vec::new();
+            write_cell(&mut updated, &cell.node, kind, &content);
+            self.patches.push((cell.span.start..end, updated));
+        }
+        Ok(())
+    }
+
+    fn insert_cells(
+        &mut self,
+        output: &mut Vec<u8>,
+        cell_name: &str,
+        row_style: Option<&str>,
+        (row, columns): (usize, Range<usize>),
+    ) -> Result<(), DesignerError> {
+        let range = (row, columns.start)..(row, columns.end);
+        while let Some((&key, _)) = self.edits.cells.range(range.clone()).next() {
+            let value = self.edits.cells.remove(&key).expect("selected edit");
+            let Some(value) = value else { continue };
+            let address = address(key);
+            coordinate(&address).map_err(package_error)?;
+            let mut cell = BytesStart::new(cell_name);
+            cell.push_attribute(("r", address.as_str()));
+            let style = row_style.or_else(|| {
+                self.columns
+                    .iter()
+                    .find(|(columns, _)| columns.contains(&key.1))
+                    .map(|(_, style)| style.as_str())
+            });
+            if let Some(style) = style {
+                cell.push_attribute(("s", style));
+            }
+            let (kind, content) = contents(Some(value), &format!("{}!{address}", self.name))?;
+            write_cell(output, &cell, kind, &content);
+            self.added.push(key);
+        }
+        Ok(())
+    }
+
+    fn expand_empty(&mut self, tag: &Tag<'_>, children: &[u8]) {
+        let mut replacement = vec![b'>'];
+        replacement.extend_from_slice(children);
+        replacement.extend_from_slice(b"</");
+        replacement.extend_from_slice(tag.node.name().as_ref());
+        replacement.push(b'>');
+        self.patches
+            .push((tag.span.end - 2..tag.span.end, replacement));
+    }
+
+    fn expand_dimension(&mut self, dimension: &Tag<'_>) -> Result<(), DesignerError> {
+        let attribute = dimension
+            .node
+            .try_get_attribute("ref")
+            .map_err(package_error)?
+            .expect("admitted dimension reference");
+        let reference = attribute.unescape_value().map_err(package_error)?;
+        let (first, last) = reference
+            .split_once(':')
+            .unwrap_or((&reference, &reference));
+        let mut first = coordinate(first).map_err(package_error)?;
+        let mut last = coordinate(last).map_err(package_error)?;
+        let original = (first, last);
+        for &(row, column) in &self.added {
+            first = (first.0.min(row), first.1.min(column));
+            last = (last.0.max(row), last.1.max(column));
+        }
+        if (first, last) != original {
+            // quick-xml borrows the raw attribute value from the opening tag.
+            let offset = attribute.value.as_ptr().addr() - dimension.node.as_ptr().addr();
+            let start = dimension.span.start + 1 + offset;
+            let range = start..start + attribute.value.len();
+            self.patches.push((
+                range,
+                format!("{}:{}", address(first), address(last)).into_bytes(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn index(tag: &Tag<'_>, name: &[u8]) -> Result<usize, DesignerError> {
+    decoded_attr(&tag.node, name)?
+        .expect("admitted worksheet index")
+        .parse::<usize>()
+        .map_err(package_error)?
+        .checked_sub(1)
+        .ok_or_else(|| package_error("Worksheet indices must be positive"))
+}
+
+fn row_style(tag: &Tag<'_>) -> Result<Option<String>, DesignerError> {
+    if matches!(
+        decoded_attr(&tag.node, b"customFormat")?.as_deref(),
+        Some("1" | "true")
+    ) {
+        return decoded_attr(&tag.node, b"s");
+    }
+    Ok(None)
+}
+
+fn address((row, column): (usize, usize)) -> String {
+    format!("{}{}", column_name(column), row + 1)
+}
+
+fn child_name(parent: &Tag<'_>, local: &str) -> String {
+    let name = parent.node.name();
+    name.prefix().map_or_else(
+        || local.to_owned(),
+        |prefix| {
+            let prefix = str::from_utf8(prefix.as_ref()).expect("UTF-8 tag prefix");
+            format!("{prefix}:{local}")
+        },
+    )
+}
+
+fn apply_patches(bytes: &[u8], mut patches: Patches) -> Vec<u8> {
+    patches.sort_by_key(|(range, _)| (range.start, range.end));
     let mut output = Vec::with_capacity(bytes.len());
     let mut previous = 0;
-    let mut sheet_data = false;
-    let mut replaced_shared = false;
-    while let Some(tag) = scan.next()? {
-        if tag.depth == 1 {
-            sheet_data = tag.is(b"sheetData");
-        }
-        if tag.depth != 3 || !sheet_data || !tag.is(b"c") {
-            continue;
-        }
-        let address = decoded_attr(&tag.node, b"r")?.expect("admitted cell address");
-        let key = coordinate(&address).map_err(package_error)?;
-        let Some(value) = edits.remove(&key) else {
-            continue;
-        };
-        let location = format!("{name}!{address}");
-        let (body, end) = scan.payload(&tag)?;
-        replaced_shared |= validate_cell(&tag.node, body, strings, &location)?;
-        let (kind, content) = contents(value, &location)?;
-        output.extend_from_slice(&bytes[previous..tag.span.start]);
-        write_cell(&mut output, &tag.node, kind, &content);
-        previous = end;
-    }
-    if let Some((&(row, column), _)) = edits.first_key_value() {
-        return Err(cell_refusal(
-            "xlsx_source_cell_missing",
-            &format!("{name}!{}{}", column_name(column), row + 1),
-            "This edit requires adding a source cell to the worksheet.",
-        ));
+    for (range, change) in patches {
+        output.extend_from_slice(&bytes[previous..range.start]);
+        output.extend(change);
+        previous = range.end;
     }
     output.extend_from_slice(&bytes[previous..]);
-    Ok((output, replaced_shared))
+    output
 }
 
 fn validate_cell(
@@ -164,6 +422,18 @@ fn plain_value_tag(
 
 fn write_cell(output: &mut Vec<u8>, tag: &BytesStart<'_>, kind: &str, content: &str) {
     let mut opening = tag_with_attrs(tag, &[b"t"]);
+    if content.is_empty() {
+        if tag
+            .try_get_attribute("s")
+            .expect("admitted cell attributes")
+            .is_some()
+        {
+            output.push(b'<');
+            output.extend_from_slice(&opening);
+            output.extend_from_slice(b"/>");
+        }
+        return;
+    }
     opening.push_attribute(("t", kind));
     let name = tag.name();
     let qualified = str::from_utf8(name.as_ref()).expect("UTF-8 source tag");
@@ -301,6 +571,7 @@ struct Tags<'a> {
     bytes: &'a [u8],
     reader: NsReader<&'a [u8]>,
     depth: usize,
+    close: usize,
 }
 
 impl<'a> Tags<'a> {
@@ -309,6 +580,7 @@ impl<'a> Tags<'a> {
             bytes,
             reader: NsReader::from_reader(bytes),
             depth: 0,
+            close: 0,
         }
     }
 
@@ -317,6 +589,10 @@ impl<'a> Tags<'a> {
     }
 
     fn next(&mut self) -> Result<Option<Tag<'a>>, DesignerError> {
+        self.next_within(0)
+    }
+
+    fn next_within(&mut self, child_depth: usize) -> Result<Option<Tag<'a>>, DesignerError> {
         loop {
             let start = self.offset();
             let event = self.reader.read_event().map_err(package_error)?;
@@ -326,6 +602,10 @@ impl<'a> Tags<'a> {
                 Event::Start(node) | Event::Empty(node) => node,
                 Event::End(_) => {
                     self.depth -= 1;
+                    if depth == child_depth {
+                        self.close = start;
+                        return Ok(None);
+                    }
                     continue;
                 }
                 Event::Eof => return Ok(None),

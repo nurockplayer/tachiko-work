@@ -32,6 +32,27 @@ pub(super) struct Original {
 type CellEdits<'a> = BTreeMap<(usize, usize), Option<&'a Value>>;
 type ExportedEdits = Option<(Vec<u8>, Vec<FidelityFinding>)>;
 
+#[derive(Default)]
+struct SheetEdits<'a> {
+    cells: CellEdits<'a>,
+    appended: Vec<Vec<(usize, &'a Value)>>,
+}
+
+impl SheetEdits<'_> {
+    fn is_empty(&self) -> bool {
+        self.cells.is_empty() && self.appended.is_empty()
+    }
+
+    fn has_unsupported_values(&self) -> bool {
+        self.cells
+            .values()
+            .copied()
+            .flatten()
+            .chain(self.appended.iter().flatten().map(|&(_, value)| value))
+            .any(|value| matches!(value, Value::Formula(_) | Value::Reference(_)))
+    }
+}
+
 impl Original {
     pub(super) fn new(
         runtime: &DesignerRuntime,
@@ -68,21 +89,20 @@ impl Original {
         let sheets = &imported.metadata.sheets;
         let mut edits = Vec::with_capacity(sheets.len());
         for (index, sheet) in sheets.iter().enumerate() {
-            let changes = cell_edits(
+            let Some(changes) = sheet_edits(
                 &self.baseline,
                 document,
                 sheet,
                 self.offsets[index] as usize,
-            );
-            if changes
-                .values()
-                .any(|value| matches!(value, Some(Value::Formula(_) | Value::Reference(_))))
-            {
+            ) else {
+                return Ok(None);
+            };
+            if changes.has_unsupported_values() {
                 return Ok(None);
             }
             edits.push(changes);
         }
-        if edits.iter().all(BTreeMap::is_empty) {
+        if edits.iter().all(SheetEdits::is_empty) {
             return Ok(None);
         }
         self.write(runtime.profile, sheets, edits).map(Some)
@@ -92,7 +112,7 @@ impl Original {
         &self,
         profile: SessionProfile,
         sheets: &[InteropSheetMetadata],
-        edits: Vec<CellEdits<'_>>,
+        edits: Vec<SheetEdits<'_>>,
     ) -> Result<(Vec<u8>, Vec<FidelityFinding>), DesignerError> {
         let working = profile == SessionProfile::WorkingSize;
         let parts = archive(&self.bytes, working).map_err(package_error)?;
@@ -141,12 +161,44 @@ fn same_structure(before: &Document, after: &Document) -> bool {
     before.title == after.title
         && before.schemas == after.schemas
         && before.keyed_grouped_sum_definitions == after.keyed_grouped_sum_definitions
-        && before.entities.len() == after.entities.len()
         && before.entities.iter().all(|(id, row)| {
             after.entities.get(id).is_some_and(|current| {
                 current.key == row.key && current.schema == row.schema && current.rank == row.rank
             })
         })
+}
+
+fn sheet_edits<'a>(
+    before: &Document,
+    after: &'a Document,
+    sheet: &InteropSheetMetadata,
+    offset: usize,
+) -> Option<SheetEdits<'a>> {
+    let mut appended = Vec::new();
+    for row in after.entities.values().filter(|row| {
+        row.schema.as_str() == sheet.schema_id && !before.entities.contains_key(&row.id)
+    }) {
+        // Unranked additions follow the source rows in the imported projection.
+        if row.rank.is_some() || row.fields.is_empty() {
+            return None;
+        }
+        appended.push(
+            sheet
+                .columns
+                .iter()
+                .enumerate()
+                .filter_map(|(column, field)| {
+                    row.fields
+                        .get(field.field_id.as_str())
+                        .map(|value| (column, value))
+                })
+                .collect(),
+        );
+    }
+    Some(SheetEdits {
+        cells: cell_edits(before, after, sheet, offset),
+        appended,
+    })
 }
 
 fn cell_edits<'a>(

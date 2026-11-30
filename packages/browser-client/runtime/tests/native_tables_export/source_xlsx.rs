@@ -7,7 +7,7 @@ use std::{
 use serde_json::{Value, json};
 use tachiko_designer_runtime::{
     host_bridge::{DesignerHost, HostReply},
-    interop_adapter::{SourceSheet, SourceValue, import_xlsx},
+    interop_adapter::{ImportOptions, SourceSheet, SourceValue, import_xlsx, import_xlsx_with},
 };
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -83,10 +83,12 @@ fn plain_number(text: &str) -> bool {
         .is_ok_and(|number| number.to_string() == normalized)
 }
 
-fn edit_and_save(original: &[u8]) -> (usize, String, HostReply) {
-    let source = import_xlsx(original).unwrap();
+fn open(
+    original: &[u8],
+    source: &[SourceSheet],
+    keep_summary_rows: bool,
+) -> (DesignerHost, Value, Vec<Vec<&'static str>>) {
     let types: Vec<Vec<_>> = source
-        .sheets
         .iter()
         .map(|sheet| {
             (0..sheet.columns.len())
@@ -100,12 +102,18 @@ fn edit_and_save(original: &[u8]) -> (usize, String, HostReply) {
         &mut host,
         &json!({
             "type":"import", "format":"xlsx", "install":true, "occurrence_id":OCCURRENCE,
-            "csv_options":{"delimiter":",", "header":true},
+            "csv_options":{"delimiter":",", "header":true, "keep_summary_rows":keep_summary_rows},
             "selection":{"column_types":types, "extra_columns":extra_columns}
         }),
         original,
     )
     .reply);
+    (host, opened, types)
+}
+
+fn edit_and_save(original: &[u8]) -> (usize, String, HostReply) {
+    let source = import_xlsx(original).unwrap();
+    let (mut host, opened, types) = open(original, &source.sheets, false);
     let ids = &opened["metadata"]["sheets"][0];
     let (column, text) = source.sheets[0].rows[0]
         .iter()
@@ -150,9 +158,12 @@ fn check_saved(original: &[u8], column: usize, text: String, saved: HostReply) {
     let mut expected = import_xlsx(original).unwrap().sheets;
     expected[0].rows[0][column].value = SourceValue::Text { value: text };
     assert_eq!(import_xlsx(&output).unwrap().sheets, expected);
+    check_untouched_parts(original, &output, &receipt);
+}
 
+fn check_untouched_parts(original: &[u8], output: &[u8], receipt: &Value) {
     let before = parts(original);
-    let after = parts(&output);
+    let after = parts(output);
     assert!(before.keys().eq(after.keys()));
     assert_ne!(before[FIRST_SHEET], after[FIRST_SHEET]);
     for (path, original) in before
@@ -194,12 +205,7 @@ fn xlsx_overwrite_refuses_edit_that_flattens_rich_text() {
         )
         .into_bytes(),
     );
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    for (path, bytes) in original {
-        zip.start_file(path, SimpleFileOptions::default()).unwrap();
-        zip.write_all(&bytes).unwrap();
-    }
-    let (_, _, saved) = edit_and_save(&zip.finish().unwrap().into_inner());
+    let (_, _, saved) = edit_and_save(&pack(original));
     assert!(saved.bytes.is_none());
     let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
     assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
@@ -211,6 +217,125 @@ fn xlsx_overwrite_refuses_edit_that_flattens_rich_text() {
         wire["error"]["diagnostics"][0]["path"], "Budget!A2",
         "{wire}"
     );
+}
+
+fn pack(parts: BTreeMap<String, Vec<u8>>) -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, bytes) in parts {
+        zip.start_file(path, SimpleFileOptions::default()).unwrap();
+        zip.write_all(&bytes).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+fn budget_with_blank(original: &[u8]) -> Vec<u8> {
+    let mut members = parts(original);
+    let xml = std::str::from_utf8(&members[FIRST_SHEET]).unwrap();
+    let blanked = xml
+        .replace(r#"<c r="B3" s="2" t="n"><v>540000</v></c>"#, "")
+        .replace(r#"<row r="3">"#, r#"<row r="3" s="3" customFormat="1">"#)
+        .replace("</cols>", r#"<col min="2" max="2" style="2"/></cols>"#);
+    assert_ne!(blanked, xml);
+    members.insert(FIRST_SHEET.into(), blanked.into_bytes());
+    pack(members)
+}
+
+fn edit_blank_append_and_clear(
+    host: &mut DesignerHost,
+    ids: &Value,
+    rows: (usize, usize),
+    column: usize,
+) -> HostReply {
+    let field = &ids["columns"][1]["field_id"];
+    let edited = ok(&host.request(&serde_json::to_vec(&json!({
+        "type":"edit_cells", "expected_revision":"resident/0",
+        "edits":[
+            {"target":{"entity":ids["rows"][rows.0]["entity_id"], "field":field},
+             "input":{"kind":"number","input":"123"}},
+            {"target":{"entity":ids["rows"][rows.1]["entity_id"], "field":ids["columns"][column]["field_id"]},
+             "input":{"kind":"clear"}}
+        ]
+    })).unwrap()));
+    let appended = ok(&host.request(&serde_json::to_vec(&json!({
+        "type":"insert_row", "expected_revision":edited["resulting_revision"], "collection":"sheet_1",
+        "initializers":[{"field":field, "input":{"kind":"number","input":"456"}}]
+    })).unwrap()));
+    let expected = ok(&host.observe_occurrence());
+    assert_eq!(expected["revision"], appended["resulting_revision"]);
+    send(
+        host,
+        &json!({"type":"export_xlsx_overwrite", "expected":expected}),
+        &[],
+    )
+}
+
+fn check_sparse_edits(name: &str, original: &[u8]) {
+    let budget = name == "10-department-budget";
+    let (filled, cleared, clear_column) = if budget { (1, 0, 0) } else { (5, 1, 2) };
+    let options = ImportOptions {
+        keep_summary_rows: !budget,
+        ..ImportOptions::default()
+    };
+    let source = import_xlsx_with(original, &options).unwrap();
+    let (mut host, opened, _) = open(original, &source.sheets, options.keep_summary_rows);
+    assert_eq!(source.sheets[0].rows[filled][1].value, SourceValue::Empty);
+    assert_ne!(
+        source.sheets[0].rows[cleared][clear_column].value,
+        SourceValue::Empty
+    );
+    let saved = edit_blank_append_and_clear(
+        &mut host,
+        &opened["metadata"]["sheets"][0],
+        (filled, cleared),
+        clear_column,
+    );
+    let receipt = ok(&saved.reply);
+    let output = saved.bytes.unwrap();
+    let reopened = import_xlsx_with(&output, &options).unwrap();
+    let rows = &reopened.sheets[0].rows;
+    assert_eq!(rows.len(), source.sheets[0].rows.len() + 1);
+    assert_eq!(rows[filled][1].value, SourceValue::Number { value: 123.0 });
+    assert_eq!(
+        rows.last().unwrap()[1].value,
+        SourceValue::Number { value: 456.0 }
+    );
+    assert_eq!(rows[cleared][clear_column].value, SourceValue::Empty);
+    check_untouched_parts(original, &output, &receipt);
+    let before = parts(original);
+    let after = parts(&output);
+    for (path, bytes) in &before {
+        if path != FIRST_SHEET && (budget || path != "xl/workbook.xml") {
+            assert_eq!(&after[path], bytes, "{path}");
+        }
+    }
+    let xml = std::str::from_utf8(&before[FIRST_SHEET]).unwrap();
+    let expected = if budget {
+        xml.replace("A1:E4", "A1:E5")
+            .replace(
+                r#"<c r="A2" t="inlineStr"><is><t>Facilities</t></is></c>"#,
+                "",
+            )
+            .replace(
+                r#"<c r="C3""#,
+                r#"<c r="B3" s="3" t="n"><v>123</v></c><c r="C3""#,
+            )
+            .replace(
+                "</sheetData>",
+                r#"<row r="5"><c r="B5" s="2" t="n"><v>456</v></c></row></sheetData>"#,
+            )
+    } else {
+        xml.replace("A1:D9", "A1:D10")
+            .replace(
+                r#"<c r="C5" s="2" t="n"><v>48</v></c>"#,
+                r#"<c r="C5" s="2"/>"#,
+            )
+            .replace(r#"<c r="D9""#, r#"<c r="B9" t="n"><v>123</v></c><c r="D9""#)
+            .replace(
+                "</sheetData>",
+                r#"<row r="10"><c r="B10" t="n"><v>456</v></c></row></sheetData>"#,
+            )
+    };
+    assert_eq!(after[FIRST_SHEET], expected.as_bytes());
 }
 
 #[test]
@@ -238,6 +363,11 @@ fn xlsx_overwrite_audit_corpus() {
         "24-title-and-total",
     ] {
         let original = std::fs::read(Path::new(&directory).join(format!("{name}.xlsx"))).unwrap();
+        match name {
+            "10-department-budget" => check_sparse_edits(name, &budget_with_blank(&original)),
+            "01-sheet-invoice" => check_sparse_edits(name, &original),
+            _ => {}
+        }
         let (column, text, saved) = edit_and_save(&original);
         if saved.bytes.is_some() {
             check_saved(&original, column, text, saved);
