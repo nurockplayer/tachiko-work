@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "tachiko-diff-engine"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "tachiko-formula-engine",
  "tachiko-semantic-core",
@@ -422,7 +422,7 @@ dependencies = [
 
 [[package]]
 name = "tachiko-formula-engine"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "tachiko-semantic-core",
  "thiserror",
@@ -430,7 +430,7 @@ dependencies = [
 
 [[package]]
 name = "tachiko-merge-engine"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "tachiko-formula-engine",
  "tachiko-semantic-core",
@@ -438,14 +438,14 @@ dependencies = [
 
 [[package]]
 name = "tachiko-semantic-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "tachiko-storage"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "renamore",
  "ryu-js",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "tachiko-workspace-engine"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "tachiko-diff-engine",

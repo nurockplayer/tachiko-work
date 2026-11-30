@@ -3,6 +3,8 @@
 //! These Rust shapes are in-process implementation details. They preserve the
 //! Accepted logical behavior without defining a public wire or SDK contract.
 
+mod update_disclosure;
+
 use std::collections::BTreeSet;
 
 use tachiko_formula_engine::FormulaBindError;
@@ -612,19 +614,7 @@ impl PatchLifecycle {
             }
         };
         let command = FormulaUpdateCommand::new(document, request.target, expression);
-        let mut disclosure = BTreeSet::new();
-        for field in std::iter::once(command.target()).chain(command.references()) {
-            disclosure.insert(
-                self.field_requirement(document, OperationFamily::FormulaUpdate, field)
-                    .unwrap_or_else(|_| {
-                        document_requirement(
-                            document_scope,
-                            document,
-                            OperationFamily::FormulaUpdate,
-                        )
-                    }),
-            );
-        }
+        let disclosure = self.update_disclosure_requirements(document_scope, document, &command);
         self.require_query_for_admission(&request.originator, &disclosure, now)?;
 
         match self.propose(
