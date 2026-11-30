@@ -2,6 +2,7 @@
 
 mod decode;
 mod fill;
+mod record_header;
 mod style_members;
 mod table_maps;
 
@@ -11,29 +12,23 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tachiko_semantic_core::{
     BorderSide, CellAlignment, CellFill, CellStyle, ConditionalRule, DateFormat, EntityId, FieldId,
-    FooterAggregate, MAX_EXPRESSION_DEPTH, PresentationStore, RuleId, SchemaId, StyleId,
-    TablePresentation,
+    FooterAggregate, PresentationStore, RuleId, SchemaId, StyleId, TablePresentation,
 };
 
 use self::decode::{decode_cell, decode_rule, decode_style, decode_table};
 use self::fill::{FillV3, deserialize_fill, validate_clear_fill_bindings, write_fill};
+use self::record_header::read_record_header;
 use self::style_members::{write_borders, write_date_format, write_number_format};
 use self::table_maps::{write_column_styles, write_footer};
 use crate::{
     FormatError,
     number_format::NumberFormatDto,
     roproj::v3::{
-        ExpressionV3, compact_member_prefix, deserialize_roproj, ensure_increasing,
-        invalid_representation, map_frontend_error, require_id, write_expression,
-        write_json_string,
+        ExpressionV3, compact_member_prefix, ensure_increasing, invalid_representation, require_id,
+        write_expression, write_json_string,
     },
-    strict_json::inspect_roproj,
 };
 
-// A deepest valid record is: rule -> condition -> 63 conditional aggregates,
-// each adding `args`, `criteria`, a criterion and the expression under `value`,
-// then a last conditional whose innermost container is a criterion's `column`.
-const PRESENTATION_MAX_JSON_NESTING: usize = 1 + 4 * (MAX_EXPRESSION_DEPTH - 1) + 5;
 const PRESENTATION_PATH: &str = "presentation.jsonl";
 
 /// The stable style ID: the first 32 lowercase hex digits of the SHA-256 of the
@@ -143,23 +138,7 @@ fn parse_presentation(bytes: &[u8]) -> Result<PresentationStore, FormatError> {
     let mut previous_rule: Option<String> = None;
     let mut previous_cell: Option<(String, String)> = None;
     for (record_index, record) in body.split('\n').enumerate() {
-        if record.is_empty() {
-            return invalid_representation(
-                "presentation.jsonl contains a blank JSONL record".to_owned(),
-            );
-        }
-        let path = format!("{PRESENTATION_PATH}:{}", record_index + 1);
-        inspect_roproj(record, PRESENTATION_MAX_JSON_NESTING)
-            .map_err(|error| map_frontend_error(&path, error))?;
-        let probe: KindProbe = deserialize_roproj(&path, record)?;
-        let kind = record_kind(&probe.kind)?;
-        if let Some(previous) = previous_kind {
-            if kind < previous {
-                return invalid_representation(
-                    "presentation records are not in style, table, rule, cell order".to_owned(),
-                );
-            }
-        }
+        let (path, kind) = read_record_header(record, record_index, previous_kind)?;
         previous_kind = Some(kind);
         match kind {
             KIND_STYLE => decode_style(&path, record, &mut previous_style, &mut store)?,
@@ -184,21 +163,6 @@ const KIND_STYLE: u8 = 0;
 const KIND_TABLE: u8 = 1;
 const KIND_RULE: u8 = 2;
 const KIND_CELL: u8 = 3;
-
-fn record_kind(kind: &str) -> Result<u8, FormatError> {
-    match kind {
-        "style" => Ok(KIND_STYLE),
-        "table" => Ok(KIND_TABLE),
-        "rule" => Ok(KIND_RULE),
-        "cell" => Ok(KIND_CELL),
-        other => invalid_representation(format!("unknown presentation record kind '{other}'")),
-    }
-}
-
-#[derive(Deserialize)]
-struct KindProbe {
-    kind: String,
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
