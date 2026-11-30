@@ -311,7 +311,6 @@ branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	26
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	24
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::validate	33
 branches	crates/storage/src/direct_ro/v2.rs	write_expression	33
-branches	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	28
 branches	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	22
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	30
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	29
@@ -487,7 +486,6 @@ depth	crates/formula-engine/src/lib.rs	pregraph_failures	5
 depth	crates/semantic-core/src/model.rs	<Expression>::reference_uses	4
 depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	4
 depth	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	4
-depth	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	6
 depth	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	5
 depth	crates/storage/src/roproj/v3.rs	write_constraint	4
 depth	crates/workspace-engine/src/lib.rs	preflight_formula_projections	4

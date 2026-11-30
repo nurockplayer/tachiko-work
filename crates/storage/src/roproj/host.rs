@@ -23,6 +23,7 @@ use crate::FormatError;
 
 mod entity_entry;
 mod path_suffix;
+mod root_entry_inventory;
 mod root_entry_types;
 
 static NEXT_STAGING_DIRECTORY: AtomicU64 = AtomicU64::new(0);
@@ -553,55 +554,32 @@ fn require_exact_root_entries_inner(
     definitions: bool,
     presentation: bool,
 ) -> Result<(), FormatError> {
-    let mut found_manifest = false;
-    let mut found_schemas = false;
-    let mut found_entities = false;
-    let mut found_definitions = false;
-    let mut found_presentation = false;
-    for entry in read_directory(root)? {
-        let name = entry.file_name();
-        if name == "manifest.json" {
-            found_manifest = true;
-        } else if name == "schemas.json" {
-            found_schemas = true;
-        } else if name == "entities" {
-            found_entities = true;
-        } else if definitions && name == "definitions.json" {
-            found_definitions = true;
-        } else if presentation && name == ROPROJ_V3_PRESENTATION_PATH {
-            found_presentation = true;
-        } else {
-            return invalid_layout(
-                &entry.path(),
-                "unknown top-level child in canonical .roproj/v1",
-            );
-        }
-    }
-    if !found_manifest {
+    let found = root_entry_inventory::inventory_root_entries(root, definitions, presentation)?;
+    if !found.manifest {
         return invalid_layout(
             &root.join("manifest.json"),
             "required regular file is missing",
         );
     }
-    if !found_schemas {
+    if !found.schemas {
         return invalid_layout(
             &root.join("schemas.json"),
             "required regular file is missing",
         );
     }
-    if !found_entities {
+    if !found.entities {
         return invalid_layout(
             &root.join("entities"),
             "required ordinary directory is missing",
         );
     }
-    if definitions && !found_definitions {
+    if definitions && !found.definitions {
         return invalid_layout(
             &root.join("definitions.json"),
             "required regular file is missing",
         );
     }
-    root_entry_types::require_root_entry_types(root, definitions, found_presentation)
+    root_entry_types::require_root_entry_types(root, definitions, found.presentation)
 }
 
 pub(super) fn require_exact_entity_entries(entities: &Path) -> Result<(), FormatError> {
