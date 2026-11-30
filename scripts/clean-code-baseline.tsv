@@ -8,9 +8,6 @@ args	crates/formula-engine/src/lib.rs	render_bound_binary	6
 args	crates/merge-engine/src/conflict_v2.rs	<MergeConflictV2>::new	6
 args	crates/merge-engine/src/lib.rs	merge_entities	6
 args	crates/merge-engine/src/lib.rs	merge_entity	7
-args	crates/merge-engine/src/lib.rs	merge_field_definition	7
-args	crates/merge-engine/src/lib.rs	merge_schema	6
-args	crates/merge-engine/src/lib.rs	merge_schema_fields	6
 args	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	6
 args	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value	9
 args	crates/semantic-core/src/validation.rs	validate_column_conditional	6
@@ -543,7 +540,7 @@ file	crates/diff-engine/src/lib.rs		974
 file	crates/formula-engine/src/evaluation.rs		1237
 file	crates/formula-engine/src/lib.rs		3115
 file	crates/formula-engine/src/parser.rs		1185
-file	crates/merge-engine/src/lib.rs		1068
+file	crates/merge-engine/src/lib.rs		969
 file	crates/semantic-core/src/model.rs		1515
 file	crates/semantic-core/src/validation.rs		1776
 file	crates/storage/src/direct_ro/v2.rs		1392

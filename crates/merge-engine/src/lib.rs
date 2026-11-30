@@ -2,6 +2,7 @@
 
 mod conflict_v2;
 mod entity_field_selection;
+mod schema_field_merge;
 mod v1_support;
 
 pub use conflict_v2::{
@@ -21,6 +22,7 @@ use tachiko_semantic_core::{
 };
 
 use entity_field_selection::EntityFieldSelection;
+use schema_field_merge::merge_schema_fields;
 
 pub const SEMANTIC_CONFLICT_V1: &str = "tachiko.semantic-conflict/v1";
 
@@ -603,9 +605,12 @@ fn merge_schemas(
             theirs.get(&schema_id),
         ) {
             (Some(base), Some(ours), Some(theirs)) => {
-                if let Some(schema) =
-                    merge_schema(document, &schema_id, base, ours, theirs, conflicts)
-                {
+                if let Some(schema) = merge_schema(
+                    document,
+                    &schema_id,
+                    ThreeWay::new(base, ours, theirs),
+                    conflicts,
+                ) {
                     schemas.insert(schema_id, schema);
                 } else {
                     complete = false;
@@ -636,17 +641,14 @@ fn merge_schemas(
 fn merge_schema(
     document: &DocumentId,
     schema_id: &SchemaId,
-    base: &Schema,
-    ours: &Schema,
-    theirs: &Schema,
+    inputs: ThreeWay<&Schema>,
     conflicts: &mut Vec<MergeConflict>,
 ) -> Option<Schema> {
+    let ThreeWay { base, ours, theirs } = inputs;
     let fields = merge_schema_fields(
         document,
         schema_id,
-        &base.fields,
-        &ours.fields,
-        &theirs.fields,
+        ThreeWay::new(&base.fields, &ours.fields, &theirs.fields),
         conflicts,
     );
     let key = merge_scalar(
@@ -667,107 +669,6 @@ fn merge_schema(
         key: key?,
         display_name: None,
         fields: fields?,
-    })
-}
-
-fn merge_schema_fields(
-    document: &DocumentId,
-    schema_id: &SchemaId,
-    base: &BTreeMap<FieldId, FieldDefinition>,
-    ours: &BTreeMap<FieldId, FieldDefinition>,
-    theirs: &BTreeMap<FieldId, FieldDefinition>,
-    conflicts: &mut Vec<MergeConflict>,
-) -> Option<BTreeMap<FieldId, FieldDefinition>> {
-    let field_ids: BTreeSet<_> = base
-        .keys()
-        .chain(ours.keys())
-        .chain(theirs.keys())
-        .cloned()
-        .collect();
-    let mut fields = BTreeMap::new();
-    let mut complete = true;
-
-    for field_id in field_ids {
-        match (
-            base.get(&field_id),
-            ours.get(&field_id),
-            theirs.get(&field_id),
-        ) {
-            (Some(base), Some(ours), Some(theirs)) => {
-                if let Some(field) = merge_field_definition(
-                    document, schema_id, &field_id, base, ours, theirs, conflicts,
-                ) {
-                    fields.insert(field_id, field);
-                } else {
-                    complete = false;
-                }
-            }
-            (base, ours, theirs) => match merge_optional(
-                ConflictCoordinate::new(
-                    document,
-                    ConflictTarget::SchemaField {
-                        schema: schema_id.clone(),
-                        field: field_id.clone(),
-                    },
-                    ConflictFacet::Subject,
-                ),
-                ThreeWay::new(base, ours, theirs),
-                |field| MergeValue::SchemaFieldSubject(SchemaFieldSubject::from(field)),
-                conflicts,
-            ) {
-                OptionalChoice::Chosen(Some(field)) => {
-                    fields.insert(field_id, field);
-                }
-                OptionalChoice::Chosen(None) => {}
-                OptionalChoice::Conflict => complete = false,
-            },
-        }
-    }
-
-    complete.then_some(fields)
-}
-
-fn merge_field_definition(
-    document: &DocumentId,
-    schema_id: &SchemaId,
-    field_id: &FieldId,
-    base: &FieldDefinition,
-    ours: &FieldDefinition,
-    theirs: &FieldDefinition,
-    conflicts: &mut Vec<MergeConflict>,
-) -> Option<FieldDefinition> {
-    let target = || ConflictTarget::SchemaField {
-        schema: schema_id.clone(),
-        field: field_id.clone(),
-    };
-    let key = merge_scalar(
-        ConflictCoordinate::new(document, target(), ConflictFacet::Key),
-        ThreeWay::new(&base.key, &ours.key, &theirs.key),
-        |key| MergeValue::FieldKey(key.clone()),
-        conflicts,
-    );
-    let field_type = merge_scalar(
-        ConflictCoordinate::new(document, target(), ConflictFacet::FieldType),
-        ThreeWay::new(&base.field_type, &ours.field_type, &theirs.field_type),
-        |field_type| MergeValue::FieldType(field_type.clone()),
-        conflicts,
-    );
-    let required = merge_scalar(
-        ConflictCoordinate::new(document, target(), ConflictFacet::Requiredness),
-        ThreeWay::new(&base.required, &ours.required, &theirs.required),
-        |required| MergeValue::Required(*required),
-        conflicts,
-    );
-
-    Some(FieldDefinition {
-        id: field_id.clone(),
-        key: key?,
-        display_name: None,
-        number_format: None,
-        date_format: None,
-        field_type: field_type?,
-        required: required?,
-        constraint: tachiko_semantic_core::FieldConstraint::None,
     })
 }
 
