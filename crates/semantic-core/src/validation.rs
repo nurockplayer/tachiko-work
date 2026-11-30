@@ -5,12 +5,12 @@ mod numeric_target;
 mod present_entity_field;
 mod reference_diagnostic;
 mod schema_fields;
+mod stored_value;
 use conditional_operand::validate_conditional_operand;
 use constraint_declaration::constraint_declaration_is_invalid;
 use lookup::validate_lookup;
 use numeric_target::numeric_target_mismatch;
 use present_entity_field::{EntityFieldValidation, validate_present_entity_field};
-use reference_diagnostic::reference_schema_mismatch;
 use schema_fields::validate_schema_fields;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -686,77 +686,6 @@ fn validate_field_order(schema: &Schema, schema_path: &str, diagnostics: &mut Ve
             vec![SemanticSubject::Schema(schema.id.clone())],
         ));
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn validate_value(
-    document: &Document,
-    field: &impl Fn() -> FieldRef,
-    value: &Value,
-    expected: &FieldType,
-    constraint: &FieldConstraint,
-    path: &impl Fn() -> String,
-    include_formula_references: bool,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    match (expected, value) {
-        (
-            FieldType::Auto,
-            Value::Number(_) | Value::Text(_) | Value::Boolean(_) | Value::Date(_),
-        )
-        | (FieldType::Number, Value::Number(_))
-        | (FieldType::Text, Value::Text(_))
-        | (FieldType::Boolean, Value::Boolean(_))
-        | (FieldType::Date, Value::Date(_)) => {}
-        (FieldType::Auto | FieldType::Number | FieldType::Date, Value::Formula(expression)) => {
-            if include_formula_references {
-                validate_expression(document, &field(), expression, &path(), diagnostics);
-            }
-        }
-        (FieldType::Reference { schema }, Value::Reference(entity_id)) => {
-            let Some(target) = document.entities.get(entity_id) else {
-                diagnostics.push(
-                    core_diagnostic(
-                        path(),
-                        DiagnosticCode::MISSING_REFERENCE,
-                        format!("referenced entity stable id '{entity_id}' does not exist"),
-                        vec![SemanticSubject::EntityField(field())],
-                    )
-                    .with_related_subjects(vec![SemanticSubject::Entity(entity_id.clone())]),
-                );
-                return;
-            };
-            if &target.schema != schema {
-                diagnostics.push(reference_schema_mismatch(
-                    path,
-                    field,
-                    entity_id,
-                    schema,
-                    &target.schema,
-                ));
-            }
-        }
-        _ => diagnostics.push(
-            core_diagnostic(
-                path(),
-                DiagnosticCode::TYPE_MISMATCH,
-                format!(
-                    "field '{}' expects {}, but found {}",
-                    field(),
-                    field_type_name(expected),
-                    value_type_name(value)
-                ),
-                vec![SemanticSubject::EntityField(field())],
-            )
-            .with_fact(DiagnosticFact::new(
-                "expected_kind",
-                field_type_name(expected),
-            ))
-            .with_fact(DiagnosticFact::new("actual_kind", value_type_name(value))),
-        ),
-    }
-
-    validate_stored_value_constraint(constraint, value, || (field(), path()), diagnostics);
 }
 
 fn validate_stored_value_constraint(
