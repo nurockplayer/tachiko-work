@@ -2415,7 +2415,7 @@ fn xlsx_blank_cells_keep_exact_positions_beside_present_zero_and_false() {
 }
 
 #[test]
-fn native_xlsx_exports_deleted_reference_with_cached_ref_error() {
+fn native_xlsx_roundtrips_deleted_reference_with_cached_ref_error() {
     let mut document = Document::empty("deleted-reference", "Deleted reference");
     add_table(
         &mut document,
@@ -2431,7 +2431,6 @@ fn native_xlsx_exports_deleted_reference_with_cached_ref_error() {
             ))))],
         ],
     );
-    document.schemas.get_mut("errors").unwrap().headerless = true;
     let mut host = host_for(document);
     let deleted = host.request(
         json!({
@@ -2445,9 +2444,37 @@ fn native_xlsx_exports_deleted_reference_with_cached_ref_error() {
     assert_eq!(deleted["status"], "ok", "{deleted}");
     let (reply, bytes) = export(&mut host, "resident/1", "errors", "xlsx");
     assert_eq!(reply["status"], "ok", "{reply}");
-    let sheet = xml(&bytes.unwrap(), "xl/worksheets/sheet1.xml");
-    assert!(
-        sheet.contains(r#"<c r="A1" s="0" t="e"><f>#REF!</f><v>#REF!</v></c>"#),
-        "{sheet}"
+    let bytes = bytes.unwrap();
+    let mut imported = DesignerHost::new();
+    let imported_reply = imported.spreadsheet(
+        &serde_json::to_vec(&json!({
+            "type":"import", "format":"xlsx", "csv_options":{"delimiter":",", "header":true},
+            "selection":{"column_types":[["number"]], "extra_columns":[[]]},
+            "occurrence_id":NEXT, "install":true,
+        }))
+        .unwrap(),
+        &bytes,
     );
+    let reply: Json = serde_json::from_slice(&imported_reply.reply).unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    assert_finding(&reply, "deleted_reference_column_auto", "converted");
+    let payload = &reply["response"]["payload"];
+    let reexported = imported.spreadsheet(
+        &serde_json::to_vec(&json!({
+            "type":"export", "expected_revision":"resident/0", "format":"xlsx",
+            "metadata": payload["metadata"],
+            "collection": payload["opened"]["bootstrap"]["default_collection"],
+        }))
+        .unwrap(),
+        &[],
+    );
+    let reply: Json = serde_json::from_slice(&reexported.reply).unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    for bytes in [&bytes, &reexported.bytes.unwrap()] {
+        let sheet = xml(bytes, "xl/worksheets/sheet1.xml");
+        assert!(
+            sheet.contains(r#"<c r="A2" s="0" t="e"><f>#REF!</f><v>#REF!</v></c>"#),
+            "{sheet}"
+        );
+    }
 }

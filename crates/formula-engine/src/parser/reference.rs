@@ -1,6 +1,6 @@
 use tachiko_semantic_core::{ColumnAggregateFunction, FieldKey, is_valid_identifier};
 
-use super::{FormulaParseError, Parser, UnboundExpression, invalid_identifier_position};
+use super::{FormulaParseError, Parser, UnboundExpression};
 
 pub(super) enum Suffix {
     Cell,
@@ -60,4 +60,21 @@ impl Parser<'_> {
             None => (inner, Suffix::Cell),
         })
     }
+}
+
+pub(super) fn invalid_identifier_position(identifier: &str, start: usize) -> usize {
+    let mut characters = identifier.char_indices();
+    let Some((_, first)) = characters.next() else {
+        return start;
+    };
+    if !first.is_ascii_lowercase() && !first.is_ascii_digit() {
+        return start;
+    }
+    characters
+        .find(|(_, character)| {
+            !character.is_ascii_lowercase()
+                && !character.is_ascii_digit()
+                && !matches!(character, '_' | '-')
+        })
+        .map_or(start, |(offset, _)| start + offset)
 }

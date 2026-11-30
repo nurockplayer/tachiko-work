@@ -52,6 +52,12 @@ and reads after editing in the browser runtime (#1079).
 
 ### Changes since 0.1.0
 
+- Reopen and resubmit formulas containing `#REF!` after a row deletion, with
+  or without edits. Supported XLSX exports retain the typed cached `#REF!`
+  error, and reimport restores the live formula. If a Number-selected column
+  contains one of these formulas, import uses Auto and records the conversion
+  in the import ledger (#1019).
+
 - Cut and paste into unallocated worksheet space with `moveCellsAt`. Work
   allocates the destination and moves the cells in one Undo step (#1013).
 

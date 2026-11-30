@@ -442,6 +442,38 @@ fn blank_workbook_first_adjacent_writes_are_tagged_headerless_and_undo_exactly()
 }
 
 #[test]
+fn deleted_reference_formula_can_be_resubmitted_after_row_removal() {
+    let mut runtime = blank();
+    write(&mut runtime, 1, 1, "2");
+    let first_row = window(&mut runtime).rows[0].id.clone();
+    let first_key = runtime.session.document().entities[first_row.as_str()]
+        .key
+        .clone();
+    write(&mut runtime, 2, 1, &format!("=[{first_key}.column_1]+1"));
+    let revision = runtime.current_revision().to_owned();
+    runtime
+        .remove_table_rows(&revision, "sheet", &[first_row])
+        .unwrap();
+    let table = window(&mut runtime);
+    let field = &table.rows[0].fields[0];
+    let source = &field.formula.as_ref().unwrap().source;
+    assert_eq!(source, "(#REF! + 1)");
+    assert_eq!(field.display.as_deref(), Some("#REF!"));
+
+    write(&mut runtime, 1, 1, &format!("={source}+2"));
+    let table = window(&mut runtime);
+    let field = &table.rows[0].fields[0];
+    assert_eq!(field.formula.as_ref().unwrap().source, "((#REF! + 1) + 2)");
+    assert_eq!(
+        field.calculated,
+        Some(CalculationProjection::Failure {
+            code: "reference".into(),
+            message: "#REF!".into(),
+        })
+    );
+}
+
+#[test]
 fn blank_workbook_positional_append_stays_below_surviving_row_after_reopen() {
     let mut runtime = blank();
     write(&mut runtime, 1, 1, "Deleted");
