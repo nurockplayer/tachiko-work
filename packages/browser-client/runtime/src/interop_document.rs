@@ -6,8 +6,11 @@ use super::{
     ScalarEditInput, StoredValueProjection,
 };
 use crate::capacity::SessionProfile;
+use crate::interop_adapter::xlsx_cells::CachedErrors;
 
+mod formula_cells;
 mod working_import;
+use formula_cells::{copy_non_reference_token, export_formula_cell, prepare_import_formula_maps};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use tachiko_formula_engine::{
@@ -1186,23 +1189,7 @@ fn import_workbook_document(
         };
         pending.insert(target, (source, references, (sheet_index, row, column)));
     }
-    let mut referenced = BTreeMap::<EntityId, BTreeSet<FieldId>>::new();
-    for (target, (_, references, _)) in &pending {
-        referenced
-            .entry(target.entity.clone())
-            .or_default()
-            .insert(target.field.clone());
-        for reference in &references.cells {
-            referenced
-                .entry(reference.entity.clone())
-                .or_default()
-                .insert(reference.field.clone());
-        }
-    }
-    // Guards wrap existing references; neither binding nor guarding introduces
-    // another cell. Column ranges still cover every row in the metadata.
-    let export_maps = export_a1_maps(&document, &metadata, Some(&referenced));
-    drop(referenced);
+    let export_maps = prepare_import_formula_maps(&mut document, &metadata, &pending, &mut ledger);
     // Binding only replaces field values, so one index serves every formula.
     let index = AddressIndex::build(&document)
         .map_err(|error| tracker_error(&format!("workbook addresses do not resolve: {error}")))?;
@@ -1266,7 +1253,7 @@ fn finish_import(
         ImportedOutput::Projection,
         Some(export_maps),
     ) {
-        Ok(exported) => exported,
+        Ok((exported, _)) => exported,
         Err(error) if promote => {
             let candidate = DesignerRuntime::from_document_profile(
                 runtime.session.export_snapshot().into_document(),
@@ -2180,12 +2167,14 @@ fn export_a1_maps(
 pub(super) struct FormulaReferences {
     pub(super) cells: BTreeSet<FieldRef>,
     pub(super) columns: BTreeSet<ColumnRef>,
+    deleted_reference: bool,
 }
 
 impl FormulaReferences {
     fn extend(&mut self, nested: Self) {
         self.cells.extend(nested.cells);
         self.columns.extend(nested.columns);
+        self.deleted_reference |= nested.deleted_reference;
     }
 }
 
@@ -3038,31 +3027,9 @@ fn translate_a1_inner(
                     return Err(tracker_error("invalid source formula token"));
                 }
                 output.push_str(&geometry.cell(sheet_index, address, document, &mut references)?);
-            } else if ch.is_ascii_digit() || ch == '.' {
-                // Keep numeric spelling for the existing Rust parser, including
-                // scientific notation; never reinterpret an exponent as A1.
-                let start = cursor;
-                cursor += ch.len_utf8();
-                while cursor < source.len()
-                    && (source.as_bytes()[cursor].is_ascii_digit()
-                        || source.as_bytes()[cursor] == b'.')
-                {
-                    cursor += 1;
-                }
-                if cursor < source.len() && matches!(source.as_bytes()[cursor], b'e' | b'E') {
-                    cursor += 1;
-                    if cursor < source.len() && matches!(source.as_bytes()[cursor], b'+' | b'-') {
-                        cursor += 1;
-                    }
-                    while cursor < source.len() && source.as_bytes()[cursor].is_ascii_digit() {
-                        cursor += 1;
-                    }
-                }
-                output.push_str(&source[start..cursor]);
             } else {
-                geometry.operator(ch)?;
-                output.push(ch);
-                cursor += ch.len_utf8();
+                references.deleted_reference |=
+                    copy_non_reference_token(source, ch, &mut cursor, &mut output, geometry)?;
             }
             Ok(())
         })();
@@ -4060,6 +4027,7 @@ impl DesignerRuntime {
         self.check_revision(expected_revision)?;
         let metadata = self.metadata_for_export(metadata)?;
         self.export_imported_workbook(expected_revision, metadata, ImportedOutput::Projection)
+            .map(|(workbook, _)| workbook)
     }
 
     /// The admitted runtime profile also governs encoding, even when rebuilt
@@ -4079,7 +4047,7 @@ impl DesignerRuntime {
         expected_revision: &str,
         metadata: &InteropMetadata,
         output: ImportedOutput<'_>,
-    ) -> Result<SourceWorkbook, DesignerError> {
+    ) -> Result<(SourceWorkbook, Vec<CachedErrors>), DesignerError> {
         self.export_imported_workbook_with_maps(expected_revision, metadata, output, None)
     }
 
@@ -4092,7 +4060,7 @@ impl DesignerRuntime {
         metadata: &InteropMetadata,
         output: ImportedOutput<'_>,
         export_maps: Option<&ExportA1Maps>,
-    ) -> Result<SourceWorkbook, DesignerError> {
+    ) -> Result<(SourceWorkbook, Vec<CachedErrors>), DesignerError> {
         self.check_revision(expected_revision)?;
         let document = self.session.document();
         let (metadata, ledger) = current_import_metadata(document, metadata, output, self.profile)?;
@@ -4104,7 +4072,7 @@ impl DesignerRuntime {
             SessionProfile::Ordinary | SessionProfile::WorkingSize => {}
         }
         let profile = self.imported_output_profile();
-        let mut workbook = self
+        let (mut workbook, cached_errors) = self
             .rebuild_workbook_from_metadata(
                 expected_revision,
                 document,
@@ -4161,7 +4129,7 @@ impl DesignerRuntime {
             })?
         };
         workbook.ledger.extend(ledger);
-        Ok(workbook)
+        Ok((workbook, cached_errors))
     }
 
     /// Export the one stock Tracker profile without fabricating import provenance.
@@ -4356,7 +4324,7 @@ impl DesignerRuntime {
         metadata: &InteropMetadata,
         profile: OutputProfile,
     ) -> Result<SourceWorkbook, DesignerError> {
-        let workbook = self.rebuild_workbook_from_metadata(
+        let (workbook, _) = self.rebuild_workbook_from_metadata(
             expected_revision,
             document,
             metadata,
@@ -4376,14 +4344,14 @@ impl DesignerRuntime {
         profile: OutputProfile,
         values_only: bool,
         export_maps: Option<&ExportA1Maps>,
-    ) -> Result<SourceWorkbook, DesignerError> {
+    ) -> Result<(SourceWorkbook, Vec<CachedErrors>), DesignerError> {
         self.check_revision(expected_revision)?;
         // The caller holds the exact immutable snapshot already used for
         // metadata admission. No second owned document is needed here.
         // Capacity admission excludes formulas, the sole consumers of A1
         // addresses. Other profiles retain their full reference index.
         let built_maps;
-        let (addresses, columns) = if profile == OutputProfile::TextCapacity || values_only {
+        let maps = if profile == OutputProfile::TextCapacity || values_only {
             built_maps = (BTreeMap::new(), BTreeMap::new());
             &built_maps
         } else if let Some(maps) = export_maps {
@@ -4393,7 +4361,9 @@ impl DesignerRuntime {
             &built_maps
         };
         let mut sheets = Vec::new();
+        let mut cached_errors = Vec::new();
         for sheet in &metadata.sheets {
+            let mut errors = CachedErrors::new();
             let schema = &document.schemas[sheet.schema_id.as_str()];
             let fields: Vec<_> = sheet
                 .columns
@@ -4410,33 +4380,20 @@ impl DesignerRuntime {
                     let value = entity.fields.get(&field.id);
                     let (value, formula) = if let Some(Value::Formula(expression)) = value {
                         let target = FieldRef::new(entity.id.clone(), field.id.clone());
-                        let number = export_formula_number(
+                        let (value, formula, error) = export_formula_cell(
                             self,
-                            expected_revision,
+                            expression,
                             &target,
-                            profile,
-                            export_maps.is_some(),
+                            maps,
+                            (profile, values_only),
                         )?;
-                        let formula = if values_only {
-                            None
-                        } else {
-                            Some(export_expression(expression, &target, addresses, columns)?)
-                        };
-                        if let Some(formula) = formula
-                            .as_ref()
-                            .filter(|formula| formula.len() > MAX_PROFILE_STRING_BYTES)
-                        {
-                            if profile == OutputProfile::WorkingSize {
-                                return Err(DesignerError::ProjectionTooLarge {
-                                    actual: formula.len(),
-                                    maximum: MAX_PROFILE_STRING_BYTES,
-                                });
-                            }
-                            return Err(tracker_error(
-                                "export formula exceeds the bounded reimport authoring profile",
-                            ));
+                        if let Some(error) = error {
+                            errors.insert(
+                                (rows.len() + usize::from(sheet.has_header), column),
+                                error,
+                            );
                         }
-                        (SourceValue::Number { value: number }, formula)
+                        (value, formula)
                     } else {
                         (export_scalar(value)?, None)
                     };
@@ -4460,6 +4417,7 @@ impl DesignerRuntime {
                 }
                 rows.push(cells);
             }
+            cached_errors.push(errors);
             sheets.push(SourceSheet {
                 name: sheet.name.clone(),
                 has_header: sheet.has_header,
@@ -4499,33 +4457,8 @@ impl DesignerRuntime {
             category: FidelityCategory::Converted, code: "bound_formula_absolute_a1".into(), location: "workbook".into(),
             message: "Export is rebuilt from current stable identities and authoritative values. Same-row references export as relative A1 so a spreadsheet fill-down follows the row; other formula references use current absolute worksheet coordinates. Deleted rows are omitted.".into(), blocking: false,
         }] };
-        Ok(workbook)
+        Ok((workbook, cached_errors))
     }
-}
-
-fn export_formula_number(
-    runtime: &DesignerRuntime,
-    expected_revision: &str,
-    target: &FieldRef,
-    profile: OutputProfile,
-    has_export_maps: bool,
-) -> Result<f64, DesignerError> {
-    if profile == OutputProfile::WorkingSize && has_export_maps {
-        // Import already resolved the field in the candidate.
-        // Read the retained result without constructing a browser reply.
-        let result = runtime.session.query_fields(std::slice::from_ref(target))?;
-        match &result.value()[0].calculated_value {
-            Some(super::FormulaCalculationOutcome::Value(number)) => Some(number.get()),
-            _ => None,
-        }
-    } else {
-        let projection = runtime.query_fields(expected_revision, &[field_target(target)])?;
-        projection.fields[0]
-            .calculated
-            .as_ref()
-            .and_then(super::CalculationProjection::number)
-    }
-    .ok_or_else(|| tracker_error("formula export requires a complete authoritative Number result"))
 }
 
 fn finalize_export_workbook(
@@ -5814,11 +5747,11 @@ mod import_dependency_tests {
                     .iter()
                     .map(|(sheet, field)| ColumnRef::new(*sheet, *field))
                     .collect(),
+                deleted_reference: false,
             },
             (0, 0, 0),
         )
     }
-
     #[test]
     #[allow(clippy::too_many_lines)] // One fixture compares sparse maps and both canonical binding paths.
     fn import_binding_matches_canonical_rebinding_and_reuses_number_slot_maps() {

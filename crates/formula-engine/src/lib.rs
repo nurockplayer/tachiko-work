@@ -429,22 +429,12 @@ fn bind_node(
         UnboundExpression::AnchoredReference(address) => {
             Expression::AnchoredReference(bind_numeric_reference(document, index, address)?)
         }
-        UnboundExpression::AnchoredSameRowReference(field) => {
-            let normal = bind_node(
-                document,
-                index,
-                owner,
-                &UnboundExpression::SameRowReference(field.clone()),
-            )?;
-            let Expression::SameRowReference(field) = normal else {
-                unreachable!()
-            };
-            Expression::AnchoredSameRowReference(field)
-        }
+        UnboundExpression::DeletedReference => Expression::DeletedReference {},
         UnboundExpression::Reference(address) => {
             Expression::Reference(bind_numeric_reference(document, index, address)?)
         }
-        UnboundExpression::SameRowReference(field) => {
+        UnboundExpression::SameRowReference(field)
+        | UnboundExpression::AnchoredSameRowReference(field) => {
             let entity =
                 document
                     .entities
@@ -455,7 +445,12 @@ fn bind_node(
                         }),
                     })?;
             let address = FieldAddress::new(entity.key.clone(), field.clone());
-            Expression::SameRowReference(bind_numeric_reference(document, index, &address)?.field)
+            let field = bind_numeric_reference(document, index, &address)?.field;
+            if matches!(expression, UnboundExpression::AnchoredSameRowReference(_)) {
+                Expression::AnchoredSameRowReference(field)
+            } else {
+                Expression::SameRowReference(field)
+            }
         }
         UnboundExpression::ColumnTotal(address) => {
             Expression::ColumnTotal(bind_column_reference(document, index, address, false)?)
@@ -641,6 +636,7 @@ fn bind_date_reference(
             | UnboundExpression::SameRowReference(_)
             | UnboundExpression::AnchoredReference(_)
             | UnboundExpression::AnchoredSameRowReference(_)
+            | UnboundExpression::DeletedReference
     ) {
         return Err(FormulaBindError::TypeMismatch {
             message: format!("{name} requires a Date field reference"),
@@ -648,6 +644,7 @@ fn bind_date_reference(
     }
     let bound = bind_blank_reference(document, index, owner, expression)?;
     let reference = match &bound {
+        Expression::DeletedReference {} => return Ok(bound),
         Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
             reference.clone()
         }
@@ -682,6 +679,7 @@ fn bind_blank_reference(
     );
     let (address, same_row) =
         match expression {
+            UnboundExpression::DeletedReference => return Ok(Expression::DeletedReference {}),
             UnboundExpression::Reference(address)
             | UnboundExpression::AnchoredReference(address) => (address.clone(), false),
             UnboundExpression::SameRowReference(field)

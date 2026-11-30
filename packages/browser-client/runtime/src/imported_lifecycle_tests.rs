@@ -229,7 +229,7 @@ fn headerless_csv() -> SourceWorkbook {
 }
 
 fn promotion_exports(runtime: &DesignerRuntime, metadata: &InteropMetadata) -> (Vec<u8>, Vec<u8>) {
-    let workbook = runtime
+    let (workbook, _) = runtime
         .export_imported_workbook(
             runtime.current_revision(),
             metadata,

@@ -140,15 +140,19 @@ fn encode(
         .as_ref()
         .expect("XLSX has resident metadata")
         .metadata;
-    let workbook = runtime.export_imported_workbook(revision, metadata, ImportedOutput::Xlsx)?;
+    let (workbook, errors) =
+        runtime.export_imported_workbook(revision, metadata, ImportedOutput::Xlsx)?;
     if let Some(sheet) = workbook.sheets.iter().find(|sheet| !sheet.has_header) {
         return Err(imported_export_error(
             &sheet.name,
             "This worksheet has no XLSX header.",
         ));
     }
-    let bytes = export_xlsx_for_profile(&workbook, runtime.imported_output_profile())
-        .map_err(package_error)?;
+    let bytes = export_xlsx_for_profile(
+        (&workbook, errors.as_slice()),
+        runtime.imported_output_profile(),
+    )
+    .map_err(package_error)?;
     Ok((bytes, workbook.ledger))
 }
 
