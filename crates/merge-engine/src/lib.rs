@@ -2,6 +2,7 @@
 
 mod conflict_v2;
 mod entity_field_selection;
+mod entity_merge;
 mod schema_field_merge;
 mod v1_support;
 
@@ -22,6 +23,7 @@ use tachiko_semantic_core::{
 };
 
 use entity_field_selection::EntityFieldSelection;
+use entity_merge::merge_entities;
 use schema_field_merge::merge_schema_fields;
 
 pub const SEMANTIC_CONFLICT_V1: &str = "tachiko.semantic-conflict/v1";
@@ -545,9 +547,7 @@ fn merge_supported(base: &Document, ours: &Document, theirs: &Document) -> Merge
     );
     let entities = merge_entities(
         &base.id,
-        &base.entities,
-        &ours.entities,
-        &theirs.entities,
+        ThreeWay::new(&base.entities, &ours.entities, &theirs.entities),
         &mut unmaterialized_fields,
         &mut conflicts,
     );
@@ -668,116 +668,6 @@ fn merge_schema(
         id: schema_id.clone(),
         key: key?,
         display_name: None,
-        fields: fields?,
-    })
-}
-
-fn merge_entities(
-    document: &DocumentId,
-    base: &BTreeMap<EntityId, Entity>,
-    ours: &BTreeMap<EntityId, Entity>,
-    theirs: &BTreeMap<EntityId, Entity>,
-    unmaterialized_fields: &mut Vec<UnmaterializedStoredFact>,
-    conflicts: &mut Vec<MergeConflict>,
-) -> Option<BTreeMap<EntityId, Entity>> {
-    let entity_ids: BTreeSet<_> = base
-        .keys()
-        .chain(ours.keys())
-        .chain(theirs.keys())
-        .cloned()
-        .collect();
-    let mut entities = BTreeMap::new();
-    let mut complete = true;
-
-    for entity_id in entity_ids {
-        match (
-            base.get(&entity_id),
-            ours.get(&entity_id),
-            theirs.get(&entity_id),
-        ) {
-            (Some(base), Some(ours), Some(theirs)) => {
-                if let Some(entity) = merge_entity(
-                    document,
-                    &entity_id,
-                    base,
-                    ours,
-                    theirs,
-                    unmaterialized_fields,
-                    conflicts,
-                ) {
-                    entities.insert(entity_id, entity);
-                } else {
-                    complete = false;
-                }
-            }
-            (base, ours, theirs) => match merge_optional(
-                ConflictCoordinate::new(
-                    document,
-                    ConflictTarget::Entity(entity_id.clone()),
-                    ConflictFacet::Subject,
-                ),
-                ThreeWay::new(base, ours, theirs),
-                |entity| MergeValue::EntitySubject(EntitySubject::from(entity)),
-                conflicts,
-            ) {
-                OptionalChoice::Chosen(Some(entity)) => {
-                    entities.insert(entity_id, entity);
-                }
-                OptionalChoice::Chosen(None) => {}
-                OptionalChoice::Conflict => complete = false,
-            },
-        }
-    }
-
-    complete.then_some(entities)
-}
-
-fn merge_entity(
-    document: &DocumentId,
-    entity_id: &EntityId,
-    base: &Entity,
-    ours: &Entity,
-    theirs: &Entity,
-    unmaterialized_fields: &mut Vec<UnmaterializedStoredFact>,
-    conflicts: &mut Vec<MergeConflict>,
-) -> Option<Entity> {
-    let schema = merge_scalar(
-        ConflictCoordinate::new(
-            document,
-            ConflictTarget::Entity(entity_id.clone()),
-            ConflictFacet::Schema,
-        ),
-        ThreeWay::new(&base.schema, &ours.schema, &theirs.schema),
-        |schema| MergeValue::SchemaId(schema.clone()),
-        conflicts,
-    );
-    let key = merge_scalar(
-        ConflictCoordinate::new(
-            document,
-            ConflictTarget::Entity(entity_id.clone()),
-            ConflictFacet::Key,
-        ),
-        ThreeWay::new(&base.key, &ours.key, &theirs.key),
-        |key| MergeValue::EntityKey(key.clone()),
-        conflicts,
-    );
-    let mut field_evidence = FieldMergeEvidence {
-        unmaterialized_fields,
-        conflicts,
-    };
-    let fields = merge_entity_fields(
-        document,
-        entity_id,
-        schema.as_ref(),
-        ThreeWay::new(base, ours, theirs),
-        &mut field_evidence,
-    );
-
-    Some(Entity {
-        rank: None,
-        id: entity_id.clone(),
-        key: key?,
-        schema: schema?,
         fields: fields?,
     })
 }

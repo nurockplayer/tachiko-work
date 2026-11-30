@@ -2,7 +2,7 @@ use tachiko_semantic_core::{Document, DocumentId};
 
 use crate::{ConflictTarget, choose};
 
-use super::{ConflictFacetV2, MergeConflictV2, MergeValueV2};
+use super::{ConflictFacetV2, ConflictFactsV2, MergeConflictV2, MergeValueV2};
 
 #[derive(Clone, Copy)]
 struct NameVersions<'a> {
@@ -23,9 +23,11 @@ fn name_conflict(
             document,
             target,
             ConflictFacetV2::DisplayName,
-            Some(MergeValueV2::DisplayName(base.map(str::to_owned))),
-            Some(MergeValueV2::DisplayName(left.map(str::to_owned))),
-            Some(MergeValueV2::DisplayName(right.map(str::to_owned))),
+            ConflictFactsV2 {
+                base: Some(MergeValueV2::DisplayName(base.map(str::to_owned))),
+                left: Some(MergeValueV2::DisplayName(left.map(str::to_owned))),
+                right: Some(MergeValueV2::DisplayName(right.map(str::to_owned))),
+            },
         ));
     }
 }
