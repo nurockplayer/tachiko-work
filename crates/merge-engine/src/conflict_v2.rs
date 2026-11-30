@@ -15,6 +15,7 @@ use crate::{
 mod collect;
 mod display_name;
 mod fact_upgrade;
+mod facts;
 mod field_order_conflicts;
 mod field_order_selection;
 mod field_subject;
@@ -23,6 +24,7 @@ mod selected_constraints;
 
 use display_name::add_name_conflicts;
 use fact_upgrade::upgrade_fact;
+use facts::ConflictFactsV2;
 
 /// The explicitly selected constraint-aware semantic conflict contract.
 pub const SEMANTIC_CONFLICT_V2: &str = "tachiko.semantic-conflict/v2";
@@ -221,28 +223,6 @@ pub struct MergeConflictV2 {
 }
 
 impl MergeConflictV2 {
-    fn new(
-        document: &DocumentId,
-        target: ConflictTarget,
-        facet: ConflictFacetV2,
-        base: Option<MergeValueV2>,
-        left: Option<MergeValueV2>,
-        right: Option<MergeValueV2>,
-    ) -> Self {
-        assert!(facet.validate_target(&target).is_ok());
-        let kind = classify(base.as_ref(), left.as_ref(), right.as_ref())
-            .expect("merge v2 emitted facts that do not form a structural conflict");
-        Self {
-            document: document.clone(),
-            target,
-            facet,
-            kind,
-            base: base.into(),
-            left: left.into(),
-            right: right.into(),
-        }
-    }
-
     #[must_use]
     pub const fn contract(&self) -> &'static str {
         SEMANTIC_CONFLICT_V2
@@ -415,9 +395,11 @@ fn convert_conflict(
         conflict.document(),
         conflict.target().clone(),
         convert_facet(conflict.facet()),
-        upgrade_fact(conflict.base(), base, conflict.target()),
-        upgrade_fact(conflict.left(), left, conflict.target()),
-        upgrade_fact(conflict.right(), right, conflict.target()),
+        ConflictFactsV2 {
+            base: upgrade_fact(conflict.base(), base, conflict.target()),
+            left: upgrade_fact(conflict.left(), left, conflict.target()),
+            right: upgrade_fact(conflict.right(), right, conflict.target()),
+        },
     )
 }
 
@@ -469,9 +451,17 @@ fn add_complete_subject_conflicts(
                         &base.id,
                         ConflictTarget::Schema(schema_id),
                         ConflictFacetV2::Subject,
-                        b.map(|schema| MergeValueV2::SchemaSubject(SchemaSubjectV2::from(schema))),
-                        l.map(|schema| MergeValueV2::SchemaSubject(SchemaSubjectV2::from(schema))),
-                        r.map(|schema| MergeValueV2::SchemaSubject(SchemaSubjectV2::from(schema))),
+                        ConflictFactsV2 {
+                            base: b.map(|schema| {
+                                MergeValueV2::SchemaSubject(SchemaSubjectV2::from(schema))
+                            }),
+                            left: l.map(|schema| {
+                                MergeValueV2::SchemaSubject(SchemaSubjectV2::from(schema))
+                            }),
+                            right: r.map(|schema| {
+                                MergeValueV2::SchemaSubject(SchemaSubjectV2::from(schema))
+                            }),
+                        },
                     ));
                 }
             }
@@ -523,9 +513,11 @@ fn add_constraint_conflicts(
                         field: field_id.clone(),
                     },
                     ConflictFacetV2::Constraint,
-                    Some(MergeValueV2::Constraint(base_field.constraint.clone())),
-                    Some(MergeValueV2::Constraint(left_field.constraint.clone())),
-                    Some(MergeValueV2::Constraint(right_field.constraint.clone())),
+                    ConflictFactsV2 {
+                        base: Some(MergeValueV2::Constraint(base_field.constraint.clone())),
+                        left: Some(MergeValueV2::Constraint(left_field.constraint.clone())),
+                        right: Some(MergeValueV2::Constraint(right_field.constraint.clone())),
+                    },
                 ));
             }
         }
@@ -586,9 +578,11 @@ fn add_field_order_conflicts(
                 &base.id,
                 ConflictTarget::Schema(schema_id.clone()),
                 ConflictFacetV2::FieldOrder,
-                Some(MergeValueV2::FieldOrder(b.field_order.clone())),
-                order(l),
-                order(r),
+                ConflictFactsV2 {
+                    base: Some(MergeValueV2::FieldOrder(b.field_order.clone())),
+                    left: order(l),
+                    right: order(r),
+                },
             ));
         }
     }
@@ -717,9 +711,11 @@ fn add_entity_subject_conflicts(
                 &base.id,
                 ConflictTarget::Entity(id.clone()),
                 ConflictFacetV2::Subject,
-                b.map(subject),
-                l.map(subject),
-                r.map(subject),
+                ConflictFactsV2 {
+                    base: b.map(subject),
+                    left: l.map(subject),
+                    right: r.map(subject),
+                },
             ));
         }
     }
@@ -748,9 +744,11 @@ fn add_rank_conflicts(
                 &base.id,
                 ConflictTarget::Entity(id.clone()),
                 ConflictFacetV2::Rank,
-                b.map(|entity| MergeValueV2::Rank(entity.rank.clone())),
-                Some(MergeValueV2::Rank(l.rank.clone())),
-                Some(MergeValueV2::Rank(r.rank.clone())),
+                ConflictFactsV2 {
+                    base: b.map(|entity| MergeValueV2::Rank(entity.rank.clone())),
+                    left: Some(MergeValueV2::Rank(l.rank.clone())),
+                    right: Some(MergeValueV2::Rank(r.rank.clone())),
+                },
             ));
         }
     }

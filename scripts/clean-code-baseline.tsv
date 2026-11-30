@@ -5,14 +5,10 @@ args	crates/diff-engine/src/canonical_delta.rs	canonical_delta_scoped	6
 args	crates/diff-engine/src/lib.rs	compare_entities	6
 args	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	6
 args	crates/formula-engine/src/lib.rs	render_bound_binary	6
-args	crates/merge-engine/src/conflict_v2.rs	<MergeConflictV2>::new	6
-args	crates/merge-engine/src/lib.rs	merge_entities	6
-args	crates/merge-engine/src/lib.rs	merge_entity	7
 args	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	6
 args	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value	9
 args	crates/semantic-core/src/validation.rs	validate_column_conditional	6
 args	crates/semantic-core/src/validation.rs	validate_formula_reference	6
-args	crates/semantic-core/src/validation.rs	validate_value	8
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis	7
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis_pair	12
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::authorize_and_classify_overrides	6
@@ -107,7 +103,6 @@ body	crates/diff-engine/src/canonical_delta.rs	compare_entity	72
 body	crates/diff-engine/src/canonical_delta.rs	compare_schema	109
 body	crates/diff-engine/src/lib.rs	<SemanticDiff>::render_text	75
 body	crates/diff-engine/src/lib.rs	render_change	91
-body	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::failed_required_references	84
 body	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	104
 body	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error	84
 body	crates/formula-engine/src/lib.rs	<RetainedCalculationState>::update	72
@@ -116,7 +111,6 @@ body	crates/formula-engine/src/lib.rs	cyclic_components	88
 body	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	62
 body	crates/formula-engine/src/lib.rs	pregraph_failures	99
 body	crates/formula-engine/src/lib.rs	render_bound	151
-body	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_function	97
 body	crates/formula-engine/src/parser.rs	format_unbound_expression	119
 body	crates/formula-engine/src/parser.rs	push_children	89
 body	crates/semantic-core/src/model.rs	<Expression>::expression_type_with_auto	77
@@ -127,7 +121,6 @@ body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issu
 body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value	72
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	93
 body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	92
-body	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::validate	99
 body	crates/storage/src/direct_ro/v2.rs	write_expression	140
 body	crates/storage/src/roproj/v1.rs	<ExpressionV1>::from_semantic	61
 body	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	93
@@ -278,7 +271,7 @@ branches	crates/diff-engine/src/lib.rs	render_change	17
 branches	crates/diff-engine/src/lib.rs	require_diff_supported	17
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::calculated	25
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::condition	18
-branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::failed_required_references	44
+branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::failed_required_references	20
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	40
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_cycle_witness	22
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error	21
@@ -300,7 +293,6 @@ branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="
 branches	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_schemas	15
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::from_semantic	26
 branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::into_semantic	24
-branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::validate	33
 branches	crates/storage/src/direct_ro/v2.rs	write_expression	33
 branches	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	admit_one_pass_exact	22
 branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	30
@@ -465,7 +457,6 @@ branches	packages/browser-client/runtime/src/wasm.rs	export_spreadsheet	24
 branches	packages/browser-client/runtime/src/wasm.rs	process_portable_ro_candidate	17
 branches	packages/browser-client/runtime/src/wasm.rs	process_project_candidate	24
 branches	packages/browser-client/runtime/src/wasm.rs	tachiko_designer_spreadsheet_run	14
-depth	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::failed_required_references	4
 depth	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_cycle_witness	5
 depth	crates/formula-engine/src/lib.rs	<DependencyGraph>::reaching_fields	5
 depth	crates/formula-engine/src/lib.rs	<DependencyGraph>::replace_formula	5
@@ -535,13 +526,13 @@ depth	packages/browser-client/runtime/src/wasm.rs	process_project_candidate	4
 file	crates/cli/src/commands.rs		1506
 file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
-file	crates/formula-engine/src/evaluation.rs		1237
+file	crates/formula-engine/src/evaluation.rs		1235
 file	crates/formula-engine/src/lib.rs		3115
-file	crates/formula-engine/src/parser.rs		1185
-file	crates/merge-engine/src/lib.rs		969
+file	crates/formula-engine/src/parser.rs		1129
+file	crates/merge-engine/src/lib.rs		859
 file	crates/semantic-core/src/model.rs		1515
-file	crates/semantic-core/src/validation.rs		1745
-file	crates/storage/src/direct_ro/v2.rs		1392
+file	crates/semantic-core/src/validation.rs		1674
+file	crates/storage/src/direct_ro/v2.rs		1319
 file	crates/storage/src/portable_package/v1.rs		1042
 file	crates/storage/src/roproj/v1.rs		1401
 file	crates/storage/src/roproj/v2.rs		1595
@@ -615,7 +606,6 @@ reason	crates/formula-engine/tests/conditional_aggregate.rs	incremental_calculat
 reason	crates/formula-engine/tests/conditional_aggregate.rs	value allow(clippy::unnecessary_wraps)	1
 reason	crates/semantic-core/src/instrumentation.rs	enabled[cfg(feature="capacity-instrumentation")] allow(clippy::missing_const_for_fn)	1
 reason	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value allow(clippy::too_many_arguments)	1
-reason	crates/semantic-core/src/validation.rs	validate_value allow(clippy::too_many_arguments)	1
 reason	crates/semantic-core/tests/diagnostic_contract.rs	duplicate_keys_identify_distinct_store_entries_when_declared_ids_match allow(clippy::too_many_lines)	1
 reason	crates/storage/src/direct_ro/v2.rs	deserialize_round_digits allow(clippy::cast_possible_truncation,clippy::cast_sign_loss)	1
 reason	crates/storage/src/direct_ro/v2.rs	write_expression allow(clippy::too_many_lines)	1
