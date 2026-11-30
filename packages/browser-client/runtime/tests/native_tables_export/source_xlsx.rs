@@ -350,6 +350,53 @@ fn append_and_save(host: &mut DesignerHost, field: &Value, revision: &Value) -> 
     )
 }
 
+fn budget_with_table() -> Vec<u8> {
+    let mut members = parts(BUDGET);
+    let worksheet = std::str::from_utf8(&members[FIRST_SHEET]).unwrap().replace(
+        "</worksheet>",
+        r#"<tableParts count="1"><tablePart xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></tableParts></worksheet>"#,
+    );
+    let types = std::str::from_utf8(&members["[Content_Types].xml"]).unwrap().replace(
+        "</Types>",
+        r#"<Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/></Types>"#,
+    );
+    members.insert(FIRST_SHEET.into(), worksheet.into_bytes());
+    members.insert("[Content_Types].xml".into(), types.into_bytes());
+    members.insert("xl/worksheets/_rels/sheet1.xml.rels".into(), br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>"#.to_vec());
+    members.insert("xl/tables/table1.xml".into(), br#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="BudgetTable" displayName="BudgetTable" ref="A1:E4" totalsRowShown="0">
+<autoFilter ref="A1:E4"/><tableColumns count="5"><tableColumn id="1" name="Cost centre"/><tableColumn id="2" name="Budget"/><tableColumn id="3" name="Spent"/><tableColumn id="4" name="Used"/><tableColumn id="5" name="Review"/></tableColumns></table>"#.to_vec());
+    pack(members)
+}
+
+#[test]
+fn xlsx_overwrite_refuses_table_append_but_saves_cell_edits() {
+    let original = budget_with_table();
+    let (column, text, saved) = edit_and_save(&original);
+    let mut before = parts(&original);
+    let mut after = parts(saved.bytes.as_deref().unwrap());
+    before.remove(FIRST_SHEET).unwrap();
+    after.remove(FIRST_SHEET).unwrap();
+    assert_eq!(before, after);
+    check_saved(&original, column, text, saved);
+
+    let source = import_xlsx(&original).unwrap();
+    let (mut host, opened, _) = open(&original, &source.sheets, false);
+    let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+    let saved = append_and_save(&mut host, field, &json!("resident/0"));
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert_eq!(saved.bytes.as_deref().map(<[u8]>::len), None, "{wire}");
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    let diagnostic = &wire["error"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "xlsx_source_table_append", "{wire}");
+    assert_eq!(diagnostic["path"], source.sheets[0].name);
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains("Save a copy")
+    );
+}
+
 #[test]
 fn xlsx_overwrite_refuses_append_below_summary() {
     let original = FIXTURES[0].1;
