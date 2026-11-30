@@ -266,7 +266,7 @@ body	packages/browser-client/runtime/src/lib.rs	predicate_matches	63
 body	packages/browser-client/runtime/src/lib.rs	process_wire_request	100
 body	packages/browser-client/runtime/src/native_tables_export.rs	<DesignerRuntime>::native_tables_workbook	168
 body	packages/browser-client/runtime/src/native_tables_export.rs	project_sheet	103
-body	packages/browser-client/runtime/src/native_tables_export.rs	write_formulas	81
+body	packages/browser-client/runtime/src/native_tables_export.rs	write_formulas	80
 body	packages/browser-client/runtime/src/save_size.rs	expression_bytes	248
 body	packages/browser-client/runtime/src/translate_a1.rs	<DesignerRuntime>::render_a1_formula	99
 body	packages/browser-client/runtime/src/translate_a1.rs	<DesignerRuntime>::translate_a1_formula	204

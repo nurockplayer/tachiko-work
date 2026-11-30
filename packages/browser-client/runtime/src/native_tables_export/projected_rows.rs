@@ -42,6 +42,7 @@ pub(super) fn project_rows(
                     let target = FieldRef::new(entity.clone(), column.id.clone());
                     let outcome = &computed[&target];
                     let live_lookup = format == ProjectionFormat::Xlsx
+                        && column.field_type == tachiko_workspace_engine::FieldType::Auto
                         && lookup_recalculates(expression, &target, document, outcome);
                     formulas
                         .live_lookups

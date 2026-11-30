@@ -20,7 +20,7 @@ use crate::{
 
 mod formula_fidelity;
 mod projected_rows;
-use formula_fidelity::export_formula;
+use formula_fidelity::{export_formula, retain_unique_lookup_keys};
 use projected_rows::{ProjectedFormulas, ProjectionFormat, project_rows};
 
 fn finding(
@@ -167,18 +167,17 @@ fn collection_findings(
 fn write_formulas(
     document: &Document,
     specs: &[&CollectionSpec],
-    (sheets, formulas): (&mut [SourceSheet], &[ProjectedFormulas]),
+    (sheets, formulas): (&mut [SourceSheet], &mut [ProjectedFormulas]),
     ledger: &mut Vec<FidelityFinding>,
     max_formulas: usize,
 ) {
     let mut addresses = BTreeMap::new();
     let mut columns = BTreeMap::new();
-    let mut formula_counts = Vec::new();
-    for (spec, sheet) in specs.iter().zip(sheets.iter()) {
+    let mut formula_counts = vec![0; specs.len()];
+    for ((spec, sheet), count) in specs.iter().zip(sheets.iter()).zip(&mut formula_counts) {
         let quoted = sheet.name.replace('\'', "''");
         let n = spec.entities.len();
         let header_rows = usize::from(sheet.has_header);
-        let mut count = 0;
         for (j, column) in spec.columns.iter().enumerate() {
             let letters = column_letters(j);
             let range = formula_column_range(&quoted, &letters, header_rows, n);
@@ -199,10 +198,9 @@ fn write_formulas(
                     )
                     .with_collection(&spec.summary.id),
                 );
-                count += usize::from(matches!(value, Some(Value::Formula(_))));
+                *count += usize::from(matches!(value, Some(Value::Formula(_))));
             }
         }
-        formula_counts.push(count);
     }
     if formula_counts.iter().sum::<usize>() > max_formulas {
         for (spec, count) in specs.iter().zip(formula_counts) {
@@ -213,6 +211,7 @@ fn write_formulas(
         }
         return;
     }
+    retain_unique_lookup_keys(document, specs, sheets, formulas);
     for ((spec, sheet), formulas) in specs.iter().zip(sheets.iter_mut()).zip(formulas) {
         let mut written = false;
         for (i, entity) in spec.entities.iter().enumerate() {
@@ -571,7 +570,7 @@ impl DesignerRuntime {
             write_formulas(
                 document,
                 &exported,
-                (&mut sheets, &formulas),
+                (&mut sheets, &mut formulas),
                 &mut ledger,
                 if working {
                     crate::capacity::WORKING_LIMITS.formulas

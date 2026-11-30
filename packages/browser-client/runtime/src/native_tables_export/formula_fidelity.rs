@@ -2,12 +2,18 @@ use std::collections::BTreeMap;
 
 use tachiko_formula_engine::CellFailureCode;
 use tachiko_workspace_engine::formula_operations::FormulaCalculationOutcome;
-use tachiko_workspace_engine::{ColumnRef, Document, Expression, FieldRef, FieldType, Value};
+use tachiko_workspace_engine::{
+    ColumnRef, Document, Expression, FieldRef, FieldType, Number, Value,
+};
 
+use crate::CollectionSpec;
 use crate::interop_adapter::{
-    NativeTablesCheck, native_tables_compatibility, unsupported_formula_function,
+    NativeTablesCheck, SourceSheet, SourceValue, native_tables_caseless_key,
+    native_tables_compatibility, unsupported_formula_function,
 };
 use crate::interop_document::{ExportCell, ExportColumn, export_expression};
+
+use super::projected_rows::ProjectedFormulas;
 
 pub(super) fn export_formula(
     expression: &Expression,
@@ -102,30 +108,106 @@ pub(super) fn lookup_recalculates(
         }
         _ => false,
     };
-    equivalent && exact_match_key(key, owner, document)
+    equivalent && exact_match_key(key, owner, document).is_some()
 }
 
-fn exact_match_key(key: &Expression, owner: &FieldRef, document: &Document) -> bool {
+#[derive(Eq, Ord, PartialEq, PartialOrd)]
+enum ExactLookupKey {
+    Number(Number),
+    Text(String),
+    Boolean(bool),
+}
+
+fn exact_match_key(
+    key: &Expression,
+    owner: &FieldRef,
+    document: &Document,
+) -> Option<ExactLookupKey> {
     let (entity, field) = match key {
-        Expression::Number(_) => return true,
+        Expression::Number(number) => return Some(ExactLookupKey::Number(*number)),
         Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
             (&reference.entity, &reference.field)
         }
         Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
             (&owner.entity, field)
         }
-        _ => return false,
+        _ => return None,
     };
     match document.entities[entity].fields.get(field) {
-        Some(Value::Number(_) | Value::Boolean(_)) => true,
-        Some(Value::Text(text)) => {
-            !text.is_empty()
+        Some(Value::Number(number)) => Some(ExactLookupKey::Number(*number)),
+        Some(Value::Boolean(value)) => Some(ExactLookupKey::Boolean(*value)),
+        Some(Value::Text(text))
+            if !text.is_empty()
                 && text.len() <= 255
                 && text.is_ascii()
-                && !text.contains(['*', '?', '~'])
+                && !text.contains(['*', '?', '~']) =>
+        {
+            Some(ExactLookupKey::Text(native_tables_caseless_key(text)))
         }
-        _ => false,
+        _ => None,
     }
+}
+
+pub(super) fn retain_unique_lookup_keys(
+    document: &Document,
+    specs: &[&CollectionSpec],
+    sheets: &[SourceSheet],
+    formulas: &mut [ProjectedFormulas],
+) {
+    let mut key_counts = BTreeMap::new();
+    for ((spec, sheet), formulas) in specs.iter().zip(sheets).zip(formulas) {
+        formulas.live_lookups.retain(|&(row, col)| {
+            if formulas
+                .errors
+                .contains_key(&(row + usize::from(sheet.has_header), col))
+            {
+                return true;
+            }
+            let owner = FieldRef::new(spec.entities[row].clone(), spec.columns[col].id.clone());
+            let Value::Formula(Expression::Lookup {
+                key, key_column, ..
+            }) = &document.entities[&owner.entity].fields[&owner.field]
+            else {
+                unreachable!("live lookup candidates are root lookup formulas");
+            };
+            let key = exact_match_key(key, &owner, document).expect("live lookup has an exact key");
+            let counts = key_counts
+                .entry(key_column)
+                .or_insert_with(|| projected_lookup_key_counts(key_column, specs, sheets));
+            // Work uses entity ID order, while MATCH uses worksheet row order.
+            counts.get(&key) == Some(&1)
+        });
+    }
+}
+
+fn projected_lookup_key_counts(
+    column: &ColumnRef,
+    specs: &[&CollectionSpec],
+    sheets: &[SourceSheet],
+) -> BTreeMap<ExactLookupKey, usize> {
+    let (spec, sheet) = specs
+        .iter()
+        .zip(sheets)
+        .find(|(spec, _)| spec.summary.id == column.schema.as_str())
+        .expect("XLSX exports every collection");
+    let index = spec
+        .columns
+        .iter()
+        .position(|field| field.id == column.field)
+        .expect("XLSX exports every field in the collection");
+    let mut counts = BTreeMap::new();
+    for row in &sheet.rows {
+        let key = match &row[index].value {
+            SourceValue::Number { value } => {
+                ExactLookupKey::Number(Number::new(*value).expect("projected numbers are finite"))
+            }
+            SourceValue::Text { value } => ExactLookupKey::Text(native_tables_caseless_key(value)),
+            SourceValue::Boolean { value } => ExactLookupKey::Boolean(*value),
+            _ => continue,
+        };
+        *counts.entry(key).or_default() += 1;
+    }
+    counts
 }
 
 // IF and IFERROR can pass an Auto cell's scalar through to their caller.
