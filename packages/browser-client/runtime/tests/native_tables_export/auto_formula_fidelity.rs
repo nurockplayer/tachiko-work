@@ -14,8 +14,8 @@ fn numeric(value: f64) -> Value {
     Value::Number(Number::new(value).unwrap())
 }
 
-fn reference(field: &str) -> Box<Expression> {
-    Box::new(Expression::SameRowReference(field.into()))
+fn reference(field: &str) -> Expression {
+    Expression::SameRowReference(field.into())
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn native_xlsx_auto_lookup_preserves_literal_wildcard_and_typed_errors() {
                     Some(first_result),
                     Some(needle),
                     Some(Value::Formula(lookup(
-                        reference("c-needle"),
+                        Box::new(reference("c-needle")),
                         "b-result",
                         fallback,
                     ))),
@@ -167,7 +167,7 @@ fn native_xlsx_auto_lookup_preserves_literal_wildcard_and_typed_errors() {
 fn native_xlsx_auto_comparison_and_extrema_preserve_work_results() {
     let guarded = |operand, extremum| {
         Value::Formula(Expression::If {
-            condition: Box::new(Expression::IsBlank(reference(operand))),
+            condition: Box::new(Expression::IsBlank(Box::new(reference(operand)))),
             then_value: Box::new(number(0.0)),
             else_value: Box::new(extremum),
         })
@@ -186,20 +186,20 @@ fn native_xlsx_auto_comparison_and_extrema_preserve_work_results() {
             Some(Value::Boolean(true)),
             Some(Value::Formula(Expression::Compare {
                 operator: ComparisonOperator::Equal,
-                left: reference("a-text"),
-                right: reference("a-text"),
+                left: Box::new(reference("a-text")),
+                right: Box::new(reference("a-text")),
             })),
             Some(guarded(
                 "a-text",
                 Expression::Minimum {
-                    left: reference("a-text"),
+                    left: Box::new(reference("a-text")),
                     right: Box::new(number(10.0)),
                 },
             )),
             Some(guarded(
                 "b-bool",
                 Expression::Maximum {
-                    left: reference("b-bool"),
+                    left: Box::new(reference("b-bool")),
                     right: Box::new(number(0.0)),
                 },
             )),
