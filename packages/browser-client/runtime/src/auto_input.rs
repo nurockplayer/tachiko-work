@@ -56,16 +56,9 @@ pub(super) fn inverse_formula(
 pub(super) fn value(input: &ScalarEditInput) -> Result<Option<crate::Value>, DesignerError> {
     use crate::Value;
     Ok(match input {
-        ScalarEditInput::Auto { input, date_order } => match classified(input, *date_order) {
-            ClassifiedInput::Blank => None,
-            ClassifiedInput::FormulaSource(_) => {
-                return Err(table_error("Auto formula entry requires a cell target"));
-            }
-            ClassifiedInput::Number { value, .. } => Some(Value::Number(value)),
-            ClassifiedInput::Text(value) => Some(Value::Text(value)),
-            ClassifiedInput::Boolean(value) => Some(Value::Boolean(value)),
-            ClassifiedInput::Date { value, .. } => Some(Value::Date(value)),
-        },
+        ScalarEditInput::Auto { input, date_order } => {
+            return classified_value(classified(input, *date_order));
+        }
         // Explicit tagged input keeps empty Text distinct from a clear.
         ScalarEditInput::Text { value } => Some(Value::Text(value.clone())),
         ScalarEditInput::Boolean { value } => Some(Value::Boolean(*value)),
@@ -76,6 +69,20 @@ pub(super) fn value(input: &ScalarEditInput) -> Result<Option<crate::Value>, Des
             Some(crate::parse_column_initializer(&FieldType::Date, input)?)
         }
         ScalarEditInput::Clear => None,
+    })
+}
+
+fn classified_value(input: ClassifiedInput) -> Result<Option<crate::Value>, DesignerError> {
+    use crate::Value;
+    Ok(match input {
+        ClassifiedInput::Blank => None,
+        ClassifiedInput::FormulaSource(_) => {
+            return Err(table_error("Auto formula entry requires a cell target"));
+        }
+        ClassifiedInput::Number { value, .. } => Some(Value::Number(value)),
+        ClassifiedInput::Text(value) => Some(Value::Text(value)),
+        ClassifiedInput::Boolean(value) => Some(Value::Boolean(value)),
+        ClassifiedInput::Date { value, .. } => Some(Value::Date(value)),
     })
 }
 
