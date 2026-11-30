@@ -9,7 +9,6 @@ args	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issu
 args	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value	9
 args	crates/semantic-core/src/validation.rs	validate_column_conditional	6
 args	crates/semantic-core/src/validation.rs	validate_formula_reference	6
-args	crates/semantic-core/src/validation.rs	validate_value	8
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::evaluate_analysis	7
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis	7
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis_pair	12
@@ -537,7 +536,7 @@ file	crates/formula-engine/src/lib.rs		3115
 file	crates/formula-engine/src/parser.rs		1129
 file	crates/merge-engine/src/lib.rs		859
 file	crates/semantic-core/src/model.rs		1515
-file	crates/semantic-core/src/validation.rs		1745
+file	crates/semantic-core/src/validation.rs		1674
 file	crates/storage/src/direct_ro/v2.rs		1392
 file	crates/storage/src/portable_package/v1.rs		1042
 file	crates/storage/src/roproj/v1.rs		1401
@@ -612,7 +611,6 @@ reason	crates/formula-engine/tests/conditional_aggregate.rs	incremental_calculat
 reason	crates/formula-engine/tests/conditional_aggregate.rs	value allow(clippy::unnecessary_wraps)	1
 reason	crates/semantic-core/src/instrumentation.rs	enabled[cfg(feature="capacity-instrumentation")] allow(clippy::missing_const_for_fn)	1
 reason	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value allow(clippy::too_many_arguments)	1
-reason	crates/semantic-core/src/validation.rs	validate_value allow(clippy::too_many_arguments)	1
 reason	crates/semantic-core/tests/diagnostic_contract.rs	duplicate_keys_identify_distinct_store_entries_when_declared_ids_match allow(clippy::too_many_lines)	1
 reason	crates/storage/src/direct_ro/v2.rs	deserialize_round_digits allow(clippy::cast_possible_truncation,clippy::cast_sign_loss)	1
 reason	crates/storage/src/direct_ro/v2.rs	write_expression allow(clippy::too_many_lines)	1
