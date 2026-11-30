@@ -99,7 +99,7 @@ impl Expression {
             | Self::TextFormat { value, .. } => vec![value],
         }
     }
-    const fn is_reference_operand(&self) -> bool {
+    pub(super) const fn is_reference_operand(&self) -> bool {
         matches!(
             self,
             Self::Reference(_)
