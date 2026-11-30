@@ -5,13 +5,14 @@
 
 mod column_conditional;
 mod fill;
+mod rule_condition_node;
 mod rule_prune;
 mod table;
 mod validation;
 
 pub use fill::CellFill;
 
-use column_conditional::validate_column_conditional;
+use rule_condition_node::validate_rule_condition_node;
 use rule_prune::node_references_survive_prune;
 pub use table::TablePresentation;
 use table::{prune_table, validate_table};
@@ -453,39 +454,7 @@ fn validate_rule_condition(
                 limit: MAX_EXPRESSION_NODES,
             });
         }
-        match node {
-            Expression::Reference(_) | Expression::AnchoredReference(_) => {
-                return Err(PresentationError::RuleConditionReference {
-                    rule: rule_id.clone(),
-                });
-            }
-            Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
-                if !schema.fields.contains_key(field) {
-                    return Err(PresentationError::MissingField {
-                        schema: schema.id.clone(),
-                        field: field.clone(),
-                    });
-                }
-            }
-            Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
-                check_column(document, column)?;
-            }
-            Expression::Lookup {
-                key_column,
-                result_column,
-                ..
-            } => {
-                check_column(document, key_column)?;
-                check_column(document, result_column)?;
-            }
-            Expression::ColumnConditional {
-                aggregate,
-                criteria,
-            } => {
-                validate_column_conditional(document, aggregate, criteria)?;
-            }
-            _ => {}
-        }
+        validate_rule_condition_node(rule_id, schema, node, document)?;
         stack.extend(node.children().into_iter().map(|child| (child, depth + 1)));
     }
     // Infer only after the bounded walk, including the types of nested operands.
