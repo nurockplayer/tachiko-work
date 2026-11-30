@@ -12,7 +12,9 @@ use tachiko_semantic_core::{
     Entity, EntityId, Expression, FieldRef, FieldType, Number, Value,
 };
 
-use crate::{CalculatedValue, CalculationFailure, FailureMap, ValueStore, column_cells};
+use crate::{
+    CalculatedValue, CalculationFailure, CellFailures, FailureMap, ValueStore, column_cells,
+};
 
 use conditional::{ConditionalCriteria, reduce};
 #[cfg(test)]
@@ -30,8 +32,10 @@ const fn record_walk(_candidates: bool) {}
 
 /// One pass's read of one column, in entity order.
 struct ColumnValues {
-    /// The column's first cell that already carries a failure, in entity order.
+    /// The column's first failed dependency in entity order.
     first_failed: Option<FieldRef>,
+    /// The first published Auto error, checked during lookup evaluation.
+    first_cell_error: Option<FieldRef>,
     /// The first cell with no entry in the pass's value map.
     first_missing: Option<FieldRef>,
     /// The present values, in entity order.
@@ -172,19 +176,22 @@ impl ColumnCache {
         &mut self,
         document: &Document,
         values: &impl ValueStore,
-        failures: &FailureMap,
+        (failures, cell_failures): (&FailureMap, &CellFailures),
         column: &ColumnRef,
     ) {
         if self.entries.contains_key(column) {
             return;
         }
-        let mut first_failed = None;
+        let (mut first_failed, mut first_cell_error) = (None, None);
         let mut first_missing = None;
         let mut present = Vec::new();
         let mut total = 0.0;
         for reference in column_cells(document, column) {
             if first_failed.is_none() && failures.contains_key(&reference) {
                 first_failed = Some(reference.clone());
+            }
+            if cell_failures.contains_key(&reference) {
+                first_cell_error.get_or_insert_with(|| reference.clone());
             }
             match values.number_value(&reference) {
                 Some(value) => {
@@ -199,6 +206,7 @@ impl ColumnCache {
             column.clone(),
             ColumnValues {
                 first_failed,
+                first_cell_error,
                 first_missing,
                 present,
                 total,
@@ -593,15 +601,7 @@ impl<V: ValueStore> Evaluation<'_, V> {
                 key_column,
                 result_column,
                 if_missing,
-            } => {
-                if let Some(entity) = self.lookup_row(key, key_column)? {
-                    self.lookup_result_number(&FieldRef::new(entity, result_column.field.clone()))
-                } else if let Some(value) = if_missing {
-                    self.number(value)
-                } else {
-                    Err(CalculationFailure::LookupMissingKey)
-                }
-            }
+            } => self.lookup_number(key, key_column, result_column, if_missing.as_deref()),
             Expression::Round { value, digits } => round(self.number(value)?, *digits),
             Expression::Abs(value) => number_result(self.number(value)?.get().abs()),
             Expression::RoundUp { value, digits } => {

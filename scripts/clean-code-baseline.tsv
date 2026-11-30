@@ -113,7 +113,7 @@ body	crates/diff-engine/src/canonical_delta.rs	compare_schema	109
 body	crates/diff-engine/src/lib.rs	<SemanticDiff>::render_text	75
 body	crates/diff-engine/src/lib.rs	render_change	91
 body	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::failed_required_references	84
-body	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	112
+body	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	104
 body	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error	84
 body	crates/formula-engine/src/lib.rs	<RetainedCalculationState>::update	72
 body	crates/formula-engine/src/lib.rs	bind_node	173
@@ -292,7 +292,7 @@ branches	crates/formula-engine/src/evaluation.rs	<ColumnCache>::criterion_index	
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::calculated	25
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::condition	18
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::failed_required_references	44
-branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	45
+branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	40
 branches	crates/formula-engine/src/evaluation.rs	exact_sum	21
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_cycle_witness	22
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error	21
