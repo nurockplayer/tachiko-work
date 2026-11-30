@@ -4,7 +4,8 @@ use serde::{
     Deserialize,
     de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
-use serde_json::value::RawValue;
+
+mod root_member;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Inspection {
@@ -387,8 +388,7 @@ where
     A: MapAccess<'de>,
 {
     let mut members = HashSet::new();
-    let mut version = None;
-    let mut format = None;
+    let mut inspection = empty_inspection();
 
     while let Some(member) = map.next_key::<String>()? {
         if !members.insert(member.clone()) {
@@ -396,37 +396,16 @@ where
             return Err(de::Error::custom("duplicate JSON object member"));
         }
 
-        if root && !check_nested_duplicates && member == "format" {
-            let raw = map.next_value::<Box<RawValue>>()?;
-            format = serde_json::from_str::<String>(raw.get()).ok();
-        } else if root && !check_nested_duplicates && member == "format_version" {
-            let raw = map.next_value::<Box<RawValue>>()?;
-            version = Some(version_from_raw(raw.get()));
-        } else if root && member == "format_version" {
-            version = Some(map.next_value_seed(VersionSeed {
-                duplicate,
-                check_nested_duplicates,
-            })?);
-        } else {
-            map.next_value_seed(ValueSeed {
-                duplicate,
-                check_nested_duplicates,
-            })?;
-        }
+        root_member::inspect_value(
+            &mut map,
+            duplicate,
+            root.then_some(member.as_str()),
+            check_nested_duplicates,
+            &mut inspection,
+        )?;
     }
 
-    Ok(Inspection {
-        version: root.then_some(version).flatten(),
-        format: root.then_some(format).flatten(),
-    })
-}
-
-fn version_from_raw(raw: &str) -> VersionToken {
-    if !raw.is_empty() && raw.bytes().all(|byte| byte.is_ascii_digit()) {
-        VersionToken::Unsigned(raw.to_owned())
-    } else {
-        VersionToken::Other
-    }
+    Ok(inspection)
 }
 
 fn ignore_object<'de, A>(mut map: A) -> Result<(), A::Error>
