@@ -197,7 +197,7 @@ body	packages/browser-client/runtime/src/interop_document.rs	import_workbook_doc
 body	packages/browser-client/runtime/src/interop_document.rs	native_budget_active_csv_styles	67
 body	packages/browser-client/runtime/src/interop_document.rs	native_budget_metadata	239
 body	packages/browser-client/runtime/src/interop_document.rs	native_tracker_metadata	62
-body	packages/browser-client/runtime/src/interop_document.rs	promote_import_presentation	257
+body	packages/browser-client/runtime/src/interop_document.rs	promote_import_presentation	260
 body	packages/browser-client/runtime/src/interop_document.rs	reconcile_import_rows	64
 body	packages/browser-client/runtime/src/interop_document.rs	translate_a1_inner	198
 body	packages/browser-client/runtime/src/interop_document.rs	validate_exact_import_metadata	91
@@ -531,7 +531,7 @@ file	crates/workspace-engine/src/patch_lifecycle.rs		6758
 file	crates/workspace-engine/src/resident_session.rs		1767
 file	packages/browser-client/runtime/src/host_bridge.rs		1079
 file	packages/browser-client/runtime/src/interop_adapter.rs		6466
-file	packages/browser-client/runtime/src/interop_document.rs		5519
+file	packages/browser-client/runtime/src/interop_document.rs		5522
 file	packages/browser-client/runtime/src/lib.rs		13098
 file	packages/browser-client/runtime/src/save_size.rs		922
 file	packages/browser-client/runtime/src/wasm.rs		1221

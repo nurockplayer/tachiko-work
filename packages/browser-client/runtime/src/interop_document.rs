@@ -1410,7 +1410,10 @@ fn promote_import_presentation(
                 style.bold = false;
                 italics.push(style.italic);
                 style.italic = false;
-                let fill = style.fill.as_deref().and_then(normalize_import_fill);
+                let fill = style
+                    .fill
+                    .as_deref()
+                    .and_then(crate::xlsx_table_rows::normalize_import_fill);
                 if fill.is_some() {
                     style.fill = None;
                 }

@@ -239,7 +239,7 @@ pub(super) fn install_import_presentation(
 pub(super) fn import_xlsx_table(
     source: &SourceSheet,
     sheet: &InteropSheetMetadata,
-    table: &mut tachiko_workspace_engine::TablePresentation,
+    table: &mut TablePresentation,
 ) {
     table.title = source.layout.title.as_ref().map(|title| title.text.clone());
     if let Some(summary) = &source.layout.summary_row {
