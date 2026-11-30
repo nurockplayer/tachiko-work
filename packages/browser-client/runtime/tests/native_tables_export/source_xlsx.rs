@@ -98,14 +98,14 @@ fn open(
         .collect();
     let extra_columns = vec![Vec::<Value>::new(); types.len()];
     let selection = json!({"column_types":types, "extra_columns":extra_columns});
-    let (host, opened) = open_with_selection(original, keep_summary_rows, selection);
+    let (host, opened) = open_with_selection(original, keep_summary_rows, &selection);
     (host, opened, types)
 }
 
 fn open_with_selection(
     original: &[u8],
     keep_summary_rows: bool,
-    selection: Value,
+    selection: &Value,
 ) -> (DesignerHost, Value) {
     let mut host = DesignerHost::new();
     let opened = ok(&send(
@@ -225,7 +225,7 @@ fn xlsx_overwrite_refuses_imported_scalar_conversion() {
         .into_bytes(),
     );
     let (_, _, saved) = edit_and_save(&pack(original));
-    assert_import_changes_refused(saved, "Budget!C2");
+    assert_import_changes_refused(&saved, "Budget!C2");
 }
 
 #[test]
@@ -233,7 +233,7 @@ fn xlsx_overwrite_refuses_imported_extra_column() {
     let (mut host, opened) = open_with_selection(
         BUDGET,
         false,
-        json!({
+        &json!({
             "column_types":[["text","number","number","number","date"]],
             "extra_columns":[[{"name":"Notes","field_type":"text"}]]
         }),
@@ -241,17 +241,22 @@ fn xlsx_overwrite_refuses_imported_extra_column() {
     let ids = &opened["metadata"]["sheets"][0];
     assert_eq!(ids["columns"][5]["name"], "Notes");
     let saved = edit_existing_and_save(&mut host, ids, 0, "Changed facilities");
-    assert_import_changes_refused(saved, "Budget");
+    assert_import_changes_refused(&saved, "Budget");
 }
 
-fn assert_import_changes_refused(saved: HostReply, path: &str) {
+fn assert_import_changes_refused(saved: &HostReply, path: &str) {
     let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
     assert!(saved.bytes.is_none(), "overwrite returned bytes: {wire}");
     assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
     let diagnostic = &wire["error"]["diagnostics"][0];
     assert_eq!(diagnostic["code"], "xlsx_source_import_changed", "{wire}");
     assert_eq!(diagnostic["path"], path, "{wire}");
-    assert!(diagnostic["message"].as_str().unwrap().contains("Save a copy"));
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains("Save a copy")
+    );
 }
 
 #[test]

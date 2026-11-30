@@ -6,7 +6,9 @@ use zip::ZipArchive;
 
 use crate::capacity::SessionProfile;
 use crate::interop_adapter::{FidelityCategory, FidelityFinding, archive, export_xlsx_for_profile};
-use crate::interop_document::{ImportedOutput, imported_export_error};
+use crate::interop_document::{
+    ImportSelection, ImportedOutput, InteropMetadata, imported_export_error,
+};
 use crate::{
     DesignerError, DesignerResponse, DesignerRuntime, DiagnosticProjection, OccurrenceProjection,
     SpreadsheetExportProjection,
@@ -24,20 +26,54 @@ pub(super) fn remember(
     candidate: Option<&mut DesignerRuntime>,
     original: Option<(&[u8], Vec<u32>)>,
     response: &DesignerResponse,
+    selection: &ImportSelection,
 ) {
     if let (Some(candidate), Some((original, offsets))) = (candidate, original) {
-        let ledger = match response {
-            DesignerResponse::Imported(imported) => &imported.ledger,
-            DesignerResponse::ImportedWindow(imported) => &imported.ledger,
+        let (ledger, metadata) = match response {
+            DesignerResponse::Imported(imported) => (&imported.ledger, &imported.metadata),
+            DesignerResponse::ImportedWindow(imported) => (&imported.ledger, &imported.metadata),
             _ => unreachable!("an installed XLSX has an import reply"),
+        };
+        let source = match import_change(ledger, metadata, selection) {
+            Some(change) => Err(change),
+            None => source::Original::new(candidate, original, offsets)
+                .map(std::sync::Arc::new)
+                .map_err(|error| finding("xlsx_source_unverified", "workbook", error.to_string())),
         };
         candidate.xlsx_overwrite = Some(OverwriteProof {
             regenerated: prove(candidate, original, ledger),
-            source: source::Original::new(candidate, original, offsets)
-                .map(std::sync::Arc::new)
-                .map_err(|error| finding("xlsx_source_unverified", "workbook", error.to_string())),
+            source,
         });
     }
+}
+
+fn import_change(
+    ledger: &[FidelityFinding],
+    metadata: &InteropMetadata,
+    selection: &ImportSelection,
+) -> Option<FidelityFinding> {
+    if let Some(conversion) = ledger
+        .iter()
+        .find(|entry| entry.code == "explicit_column_type")
+    {
+        return Some(finding(
+            "xlsx_source_import_changed",
+            &conversion.location,
+            "Import converted a cell to the selected column type. Use Save a copy to keep the conversion.",
+        ));
+    }
+    metadata
+        .sheets
+        .iter()
+        .zip(&selection.extra_columns)
+        .find(|(_, extra)| !extra.is_empty())
+        .map(|(sheet, _)| {
+            finding(
+                "xlsx_source_import_changed",
+                &sheet.name,
+                "Import added columns to this worksheet. Use Save a copy to keep them.",
+            )
+        })
 }
 
 fn prove(
