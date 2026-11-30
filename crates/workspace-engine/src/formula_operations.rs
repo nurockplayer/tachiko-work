@@ -472,22 +472,20 @@ impl PatchLifecycle {
         let (current_revision, validator_configuration) = trusted_source;
         let context =
             FormulaQueryContext::trusted(current_revision.clone(), validator_configuration);
-        self.require_scenario_source_query(
+        let evaluation_context = ScenarioEvaluationContext {
             document_scope,
             document,
+            principal,
+        };
+        self.require_scenario_source_query(
+            evaluation_context,
             &normalized_overrides,
             &requested_targets,
-            principal,
             now,
         )?;
 
-        let override_failures = self.authorize_and_classify_overrides(
-            document_scope,
-            document,
-            &normalized_overrides,
-            principal,
-            now,
-        )?;
+        let override_failures =
+            self.authorize_and_classify_overrides(evaluation_context, &normalized_overrides, now)?;
         if !override_failures.is_empty() {
             return Ok(ScenarioResult {
                 document: document.id.clone(),
@@ -500,16 +498,8 @@ impl PatchLifecycle {
         let candidate = scenario_candidate(document, &normalized_overrides)
             .map_err(|()| PatchLifecycleError::ScopeDerivationFailed)?;
 
-        let evaluation = self.evaluate_scenario(
-            ScenarioEvaluationContext {
-                document_scope,
-                document,
-                principal,
-            },
-            now,
-            &candidate,
-            requested_targets,
-        );
+        let evaluation =
+            self.evaluate_scenario(evaluation_context, now, &candidate, requested_targets);
         Ok(ScenarioResult {
             document: document.id.clone(),
             context,
@@ -662,12 +652,15 @@ impl PatchLifecycle {
 
     fn authorize_and_classify_overrides(
         &self,
-        document_scope: &DocumentScopeId,
-        document: &Document,
+        context: ScenarioEvaluationContext<'_>,
         overrides: &[NormalizedNumberOverride],
-        principal: &PrincipalId,
         now: TrustedInstant,
     ) -> Result<Vec<ScenarioOverrideFailure>, FormulaOperationError> {
+        let ScenarioEvaluationContext {
+            document_scope,
+            document,
+            principal,
+        } = context;
         let requirements = overrides
             .iter()
             .map(|overrode| {
@@ -703,16 +696,19 @@ impl PatchLifecycle {
 
     fn require_scenario_source_query(
         &self,
-        document_scope: &DocumentScopeId,
-        document: &Document,
+        context: ScenarioEvaluationContext<'_>,
         overrides: &[NormalizedNumberOverride],
         requested_targets: &[FieldRef],
-        principal: &PrincipalId,
         now: TrustedInstant,
     ) -> Result<(), FormulaOperationError> {
         if !overrides.is_empty() {
             return Ok(());
         }
+        let ScenarioEvaluationContext {
+            document_scope,
+            document,
+            principal,
+        } = context;
         let requirements = if requested_targets.is_empty() {
             document_requirements(
                 document_scope,
