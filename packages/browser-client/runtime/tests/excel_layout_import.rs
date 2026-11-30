@@ -98,7 +98,7 @@ fn invoice_header_below_title_and_total_row_are_recognised() {
             && !finding.blocking
     }));
     assert!(workbook.ledger.iter().any(|finding| {
-        finding.category == FidelityCategory::LossyOnExport
+        finding.category == FidelityCategory::Converted
             && finding.code == "summary_row_excluded"
             && finding.location == "Invoice!9"
             && !finding.blocking
