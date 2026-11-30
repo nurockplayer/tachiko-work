@@ -1,0 +1,2 @@
+{"id":"row-formula-11","key":"row_formula_11","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"subtract","args":{"left":{"op":"number","args":5},"right":{"op":"number","args":2}}}}}}
+{"id":"row-formula-23","key":"row_formula_23","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"round","args":{"value":{"op":"number","args":1.25},"digits":1}}}}}

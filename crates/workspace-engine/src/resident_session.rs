@@ -6,8 +6,11 @@
 //! host adapters must enforce ADR-0026 Query authorization before projecting
 //! their observations outside the trusted composition boundary.
 
+mod column_totals;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use tachiko_diff_engine::DiffScope;
 use tachiko_formula_engine::{
@@ -102,11 +105,9 @@ pub struct ResidentWorkspaceSession {
     revision: SemanticRevision,
     generation: u64,
     measurements: ResidentRuntimeMeasurements,
-    /// Whether `document` is known to pass the formula projection preflight.
-    /// Creation checks it once; a publication that establishes it sets the
-    /// flag. Any other publication leaves it unknown, so the base preflight
-    /// still runs and keeps its exact error.
-    preflight_succeeded: bool,
+    /// Cached projection preflight for this snapshot, including success
+    /// already proven by a full formula-source read.
+    preflight: OnceLock<bool>,
 }
 
 /// A validated open document whose derived state moves into its occurrence.
@@ -150,7 +151,6 @@ impl ValidatedResidentDocument {
     /// Install the validated snapshot and its calculation without rebuilding.
     #[must_use]
     pub fn into_session(self, document_scope: DocumentScopeId) -> ResidentWorkspaceSession {
-        let preflight_succeeded = super::preflight_formula_projections(&self.document).is_ok();
         ResidentWorkspaceSession {
             document_scope,
             occurrence: SessionOccurrence::next(),
@@ -159,7 +159,7 @@ impl ValidatedResidentDocument {
             revision: revision_for(0),
             generation: 0,
             measurements: ResidentRuntimeMeasurements::initial(self.calculation_work),
-            preflight_succeeded,
+            preflight: OnceLock::new(),
         }
     }
 }
@@ -183,7 +183,7 @@ impl ResidentWorkspaceSession {
             revision: revision_for(0),
             generation: 0,
             measurements: ResidentRuntimeMeasurements::initial(calculation_work),
-            preflight_succeeded,
+            preflight: OnceLock::from(preflight_succeeded),
         }
     }
 
@@ -203,6 +203,10 @@ impl ResidentWorkspaceSession {
     #[must_use]
     pub fn document(&self) -> &Document {
         &self.document
+    }
+
+    pub(crate) fn formula_preflight_passed(&self) -> bool {
+        self.preflight.get() == Some(&true)
     }
 
     /// Project stored formula sources using this revision's retained state.
@@ -235,7 +239,9 @@ impl ResidentWorkspaceSession {
             .address_index
             .as_ref()
             .map_err(|source| WorkspaceError::from(source.clone()))?;
-        formula_source_projections_with_index(&self.document, index)
+        let sources = formula_source_projections_with_index(&self.document, index)?;
+        let _ = self.preflight.set(true);
+        Ok(sources)
     }
 
     /// Issue the identity proof for this occurrence's current document.
@@ -321,17 +327,19 @@ impl ResidentWorkspaceSession {
         &self,
         requested: &[EntityId],
     ) -> Result<ResidentQueryResult<Vec<EntityInspection>>, WorkspaceError> {
-        let requested = requested.iter().cloned().collect::<BTreeSet<_>>();
+        let mut requested = requested.iter().collect::<Vec<_>>();
+        requested.sort_unstable();
+        requested.dedup();
         let entities = requested
             .into_iter()
             .map(|id| {
                 let entity = self
                     .document
                     .entities
-                    .get(&id)
+                    .get(id)
                     .ok_or_else(|| WorkspaceError::MissingEntityId { entity: id.clone() })?;
                 Ok(EntityInspection {
-                    id,
+                    id: id.clone(),
                     key: entity.key.clone(),
                     schema: entity.schema.clone(),
                     fields: entity.fields.keys().cloned().collect(),
@@ -361,7 +369,9 @@ impl ResidentWorkspaceSession {
         &self,
         requested: &[FieldRef],
     ) -> Result<ResidentQueryResult<Vec<ResidentFieldProjection>>, WorkspaceError> {
-        let requested = requested.iter().cloned().collect::<BTreeSet<_>>();
+        let mut requested = requested.iter().collect::<Vec<_>>();
+        requested.sort_unstable();
+        requested.dedup();
         let fields = requested
             .into_iter()
             .map(|field| {
@@ -387,21 +397,21 @@ impl ResidentWorkspaceSession {
                 })?;
                 let presentation_address =
                     FieldAddress::new(entity.key.clone(), definition.key.clone());
-                let diagnostics = self.retained.diagnostics_for_field(&field);
+                let diagnostics = self.retained.diagnostics_for_field(field);
                 let (stored_value, formula_definition, calculated_value) = match value {
                     Value::Formula(expression) => (
                         None,
                         Some(expression.clone()),
                         Some(retained_calculation_for(
                             &self.retained.calculation_state,
-                            &field,
+                            field,
                         )),
                     ),
                     scalar => (Some(scalar.clone()), None, None),
                 };
 
                 Ok(ResidentFieldProjection {
-                    field,
+                    field: field.clone(),
                     stored_value,
                     formula_definition,
                     calculated_value,
@@ -415,74 +425,6 @@ impl ResidentWorkspaceSession {
             document_scope: self.document_scope.clone(),
             revision: self.revision.clone(),
             value: fields,
-        })
-    }
-
-    /// Fold each Number column over `members`, in the given order.
-    ///
-    /// `members` are collection entities in collection (stable-ID) order and
-    /// `fields` are that collection's Number field ids. Every cell is
-    /// classified exactly as [`Self::query_fields`] projects it: a calculated
-    /// value or a stored Number adds, a failed or unavailable calculation or
-    /// another stored value makes its column `None`, and a field the entity
-    /// does not hold is skipped. Additions follow member order, so each total
-    /// is bit-identical to summing the projected fields in that order.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`WorkspaceError::MissingEntityId`] for a member absent from
-    /// the resident revision, matching [`Self::query_entities`].
-    pub fn query_column_totals(
-        &self,
-        members: &[EntityId],
-        fields: &[FieldId],
-    ) -> Result<ResidentQueryResult<Vec<ResidentColumnTotal>>, WorkspaceError> {
-        // `(sum, complete)`, folded like the runtime footer: `complete` turns
-        // off on the first cell that is not a usable Number.
-        let mut fold = vec![(0.0_f64, true); fields.len()];
-        for id in members {
-            let entity = self
-                .document
-                .entities
-                .get(id)
-                .ok_or_else(|| WorkspaceError::MissingEntityId { entity: id.clone() })?;
-            for (position, field) in fields.iter().enumerate() {
-                let Some(value) = entity.fields.get(field) else {
-                    continue;
-                };
-                match value {
-                    Value::Formula(_) => match retained_calculation_for(
-                        &self.retained.calculation_state,
-                        &FieldRef::new(id.clone(), field.clone()),
-                    ) {
-                        FormulaCalculationOutcome::Value(value) => {
-                            fold[position].0 += value.get();
-                        }
-                        FormulaCalculationOutcome::Date(_)
-                        | FormulaCalculationOutcome::Text(_)
-                        | FormulaCalculationOutcome::Boolean(_)
-                        | FormulaCalculationOutcome::CellFailure(_)
-                        | FormulaCalculationOutcome::Failure(_)
-                        | FormulaCalculationOutcome::Unavailable => fold[position].1 = false,
-                    },
-                    Value::Number(value) => fold[position].0 += value.get(),
-                    Value::Text(_) | Value::Boolean(_) | Value::Date(_) | Value::Reference(_) => {
-                        fold[position].1 = false;
-                    }
-                }
-            }
-        }
-        Ok(ResidentQueryResult {
-            document_scope: self.document_scope.clone(),
-            revision: self.revision.clone(),
-            value: fields
-                .iter()
-                .zip(fold)
-                .map(|(field, (sum, complete))| ResidentColumnTotal {
-                    field: field.clone(),
-                    total: complete.then_some(sum).filter(|sum| sum.is_finite()),
-                })
-                .collect(),
         })
     }
 
@@ -632,11 +574,14 @@ impl ResidentWorkspaceSession {
             &retained.diagnostics_by_field,
             &mut changes,
         );
+        let base_preflight_succeeded = *self
+            .preflight
+            .get_or_init(|| super::preflight_formula_projections(&self.document).is_ok());
         let candidate_preflight_succeeded = candidate_preflight_succeeded(
             &self.document,
             &candidate,
             &changes,
-            self.preflight_succeeded,
+            base_preflight_succeeded,
         );
         PreparedEvaluation::new(
             PreparedInstallation {
@@ -652,7 +597,7 @@ impl ResidentWorkspaceSession {
             &self.document,
             base_calculation,
             base_report_valid,
-            self.preflight_succeeded,
+            base_preflight_succeeded,
         )
     }
 
@@ -716,7 +661,7 @@ fn candidate_preflight_succeeded(
 pub(crate) struct ResidentDerivedState {
     calculation_state: RetainedCalculationState,
     validation_report: ValidationReport,
-    address_index: Result<AddressIndex, AddressIndexError>,
+    address_index: Result<Arc<AddressIndex>, AddressIndexError>,
     diagnostics_by_field: BTreeMap<FieldRef, Vec<Diagnostic>>,
 }
 
@@ -737,7 +682,7 @@ impl ResidentDerivedState {
     ) -> DerivedStateTransition {
         let previous_address_index_valid = self.address_index.is_ok();
         if changes.address_index_changed {
-            self.address_index = AddressIndex::build(document);
+            self.address_index = AddressIndex::build(document).map(Arc::new);
         }
         let address_index_safe = previous_address_index_valid && self.address_index.is_ok();
         // A structural change no field root can describe keeps the retained
@@ -827,7 +772,7 @@ impl ResidentDerivedState {
         Self {
             calculation_state,
             validation_report,
-            address_index,
+            address_index: address_index.map(Arc::new),
             diagnostics_by_field,
         }
     }
@@ -1320,8 +1265,7 @@ where
         if installation.candidate.id != self.session.document.id {
             return Err(SemanticPublicationError::Conflict);
         }
-        instrumentation::record_publication_document_comparison();
-        if installation.candidate == self.session.document {
+        if installation.is_unchanged_from(&self.session.document) {
             return Err(SemanticPublicationError::NoChange);
         }
         let next_generation = self
@@ -1339,7 +1283,7 @@ where
         );
         self.session.retained = installation.retained;
         self.session.document = installation.candidate;
-        self.session.preflight_succeeded = installation.candidate_preflight_succeeded;
+        self.session.preflight = OnceLock::from(installation.candidate_preflight_succeeded);
         self.session.generation = next_generation;
         self.session.revision = resulting_revision.clone();
         self.session.measurements.record_transition(transition_work);
@@ -1384,8 +1328,7 @@ where
         if candidate.id != self.session.document.id {
             return Err(SemanticPublicationError::Conflict);
         }
-        instrumentation::record_publication_document_comparison();
-        if candidate == &self.session.document {
+        if same_publication_document(candidate, &self.session.document) {
             return Err(SemanticPublicationError::NoChange);
         }
         let next_generation = self
@@ -1414,7 +1357,7 @@ where
                 );
                 self.session.retained = installation.retained;
                 self.session.document = installation.candidate;
-                self.session.preflight_succeeded = installation.candidate_preflight_succeeded;
+                self.session.preflight = OnceLock::from(installation.candidate_preflight_succeeded);
                 #[cfg(test)]
                 installation_counters::record_prepared_installation();
                 (invalidation, transition_work)
@@ -1431,7 +1374,7 @@ where
                 self.session.document = candidate.clone();
                 // This path never ran the candidate's preflight, so its
                 // outcome is unknown and the next base must preflight again.
-                self.session.preflight_succeeded = false;
+                self.session.preflight = OnceLock::new();
                 (invalidation, transition_work)
             }
         };
@@ -1448,6 +1391,19 @@ where
             authorization,
         ))
     }
+}
+
+impl PreparedInstallation {
+    fn is_unchanged_from(&self, current: &Document) -> bool {
+        // Nonempty roots prove a semantic difference against the exact base.
+        self.changes.calculation_roots.is_empty()
+            && same_publication_document(&self.candidate, current)
+    }
+}
+
+fn same_publication_document(candidate: &Document, current: &Document) -> bool {
+    instrumentation::record_publication_document_comparison();
+    candidate == current
 }
 
 fn revision_for(generation: u64) -> SemanticRevision {

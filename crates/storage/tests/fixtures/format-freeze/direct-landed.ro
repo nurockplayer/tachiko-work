@@ -1,0 +1,113 @@
+{
+  "format_version": 2,
+  "id": "format-freeze",
+  "title": "Direct format freeze",
+  "schemas": {
+    "schema": {
+      "id": "schema",
+      "key": "ledger",
+      "field_order": [
+        "n",
+        "d",
+        "t",
+        "b",
+        "r",
+        "f"
+      ],
+      "fields": {
+        "b": {
+          "id": "b",
+          "key": "b",
+          "field_type": {
+            "type": "boolean"
+          },
+          "required": false
+        },
+        "d": {
+          "id": "d",
+          "key": "d",
+          "field_type": {
+            "type": "date"
+          },
+          "required": false
+        },
+        "f": {
+          "id": "f",
+          "key": "f",
+          "field_type": {
+            "type": "number"
+          },
+          "required": false,
+          "number_format": {
+            "decimals": 2,
+            "kind": {
+              "type": "plain"
+            },
+            "thousands_separator": true
+          }
+        },
+        "n": {
+          "id": "n",
+          "key": "n",
+          "field_type": {
+            "type": "number"
+          },
+          "required": false,
+          "number_format": {
+            "decimals": 2,
+            "kind": {
+              "type": "percent"
+            },
+            "thousands_separator": true
+          }
+        },
+        "r": {
+          "id": "r",
+          "key": "r",
+          "field_type": {
+            "type": "reference",
+            "schema": "schema"
+          },
+          "required": false
+        },
+        "t": {
+          "id": "t",
+          "key": "t",
+          "field_type": {
+            "type": "text"
+          },
+          "required": false
+        }
+      }
+    }
+  },
+  "entities": {
+    "row-formula-00": {"id":"row-formula-00","key":"row_formula_00","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"number","args":3}}}},
+    "row-formula-01": {"id":"row-formula-01","key":"row_formula_01","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"reference","args":{"entity":"row-input","field":"n"}}}}},
+    "row-formula-02": {"id":"row-formula-02","key":"row_formula_02","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"same_row_reference","args":"n"}}}},
+    "row-formula-03": {"id":"row-formula-03","key":"row_formula_03","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"anchored_reference","args":{"entity":"row-input","field":"n"}}}}},
+    "row-formula-04": {"id":"row-formula-04","key":"row_formula_04","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"anchored_same_row_reference","args":"n"}}}},
+    "row-formula-05": {"id":"row-formula-05","key":"row_formula_05","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"column_total","args":{"schema":"schema","field":"n"}}}}},
+    "row-formula-06": {"id":"row-formula-06","key":"row_formula_06","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"column_aggregate","args":{"function":"average","column":{"schema":"schema","field":"n"}}}}}},
+    "row-formula-07": {"id":"row-formula-07","key":"row_formula_07","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"column_aggregate","args":{"function":"count","column":{"schema":"schema","field":"n"}}}}}},
+    "row-formula-08": {"id":"row-formula-08","key":"row_formula_08","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"column_aggregate","args":{"function":"minimum","column":{"schema":"schema","field":"n"}}}}}},
+    "row-formula-09": {"id":"row-formula-09","key":"row_formula_09","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"column_aggregate","args":{"function":"maximum","column":{"schema":"schema","field":"n"}}}}}},
+    "row-formula-10": {"id":"row-formula-10","key":"row_formula_10","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"add","args":{"left":{"op":"number","args":5},"right":{"op":"number","args":2}}}}}},
+    "row-formula-11": {"id":"row-formula-11","key":"row_formula_11","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"subtract","args":{"left":{"op":"number","args":5},"right":{"op":"number","args":2}}}}}},
+    "row-formula-12": {"id":"row-formula-12","key":"row_formula_12","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"multiply","args":{"left":{"op":"number","args":5},"right":{"op":"number","args":2}}}}}},
+    "row-formula-13": {"id":"row-formula-13","key":"row_formula_13","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"divide","args":{"left":{"op":"number","args":5},"right":{"op":"number","args":2}}}}}},
+    "row-formula-14": {"id":"row-formula-14","key":"row_formula_14","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"minimum","args":{"left":{"op":"number","args":5},"right":{"op":"number","args":2}}}}}},
+    "row-formula-15": {"id":"row-formula-15","key":"row_formula_15","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"maximum","args":{"left":{"op":"number","args":5},"right":{"op":"number","args":2}}}}}},
+    "row-formula-16": {"id":"row-formula-16","key":"row_formula_16","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"if","args":{"condition":{"op":"compare","args":{"operator":"<","left":{"op":"same_row_reference","args":"n"},"right":{"op":"number","args":0}}},"then_value":{"op":"number","args":1},"else_value":{"op":"number","args":2}}}}}},
+    "row-formula-17": {"id":"row-formula-17","key":"row_formula_17","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"if","args":{"condition":{"op":"is_blank","args":{"op":"same_row_reference","args":"n"}},"then_value":{"op":"number","args":1},"else_value":{"op":"number","args":2}}}}}},
+    "row-formula-18": {"id":"row-formula-18","key":"row_formula_18","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"if","args":{"condition":{"op":"and","args":[{"op":"compare","args":{"operator":"<","left":{"op":"same_row_reference","args":"n"},"right":{"op":"number","args":0}}},{"op":"is_blank","args":{"op":"same_row_reference","args":"n"}}]},"then_value":{"op":"number","args":1},"else_value":{"op":"number","args":2}}}}}},
+    "row-formula-19": {"id":"row-formula-19","key":"row_formula_19","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"if","args":{"condition":{"op":"or","args":[{"op":"compare","args":{"operator":"<","left":{"op":"same_row_reference","args":"n"},"right":{"op":"number","args":0}}},{"op":"is_blank","args":{"op":"same_row_reference","args":"n"}}]},"then_value":{"op":"number","args":1},"else_value":{"op":"number","args":2}}}}}},
+    "row-formula-20": {"id":"row-formula-20","key":"row_formula_20","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"if","args":{"condition":{"op":"not","args":{"op":"is_blank","args":{"op":"same_row_reference","args":"n"}}},"then_value":{"op":"number","args":1},"else_value":{"op":"number","args":2}}}}}},
+    "row-formula-21": {"id":"row-formula-21","key":"row_formula_21","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"if_error","args":{"value":{"op":"number","args":1},"fallback":{"op":"number","args":2}}}}}},
+    "row-formula-22": {"id":"row-formula-22","key":"row_formula_22","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"abs","args":{"op":"number","args":-5}}}}},
+    "row-formula-23": {"id":"row-formula-23","key":"row_formula_23","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"round","args":{"value":{"op":"number","args":1.25},"digits":1}}}}},
+    "row-formula-24": {"id":"row-formula-24","key":"row_formula_24","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"round_up","args":{"value":{"op":"number","args":1.25},"digits":1}}}}},
+    "row-formula-25": {"id":"row-formula-25","key":"row_formula_25","schema":"schema","fields":{"d":{"kind":"date","value":"2024-03-01"},"f":{"kind":"formula","value":{"op":"round_down","args":{"value":{"op":"number","args":1.25},"digits":1}}}}},
+    "row-input": {"id":"row-input","key":"row_input","schema":"schema","fields":{"b":{"kind":"boolean","value":false},"d":{"kind":"date","value":"2024-02-29"},"n":{"kind":"number","value":3},"r":{"kind":"reference","value":"row-input"},"t":{"kind":"text","value":"封筒"}}}
+  }
+}

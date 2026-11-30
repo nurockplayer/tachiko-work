@@ -1,6 +1,56 @@
 use std::{fmt::Write as _, panic::catch_unwind};
 
-use tachiko_storage::{FormatError, canonicalize_legacy_v1, from_bytes, from_str};
+use tachiko_storage::{
+    FormatError, canonicalize_legacy_v1, from_bytes, from_str, to_canonical_string,
+};
+
+const FREEZE_DIRECT_V2: &str = include_str!("fixtures/format-freeze/direct-landed.ro");
+
+#[test]
+fn freeze_corpus_reopens_legacy_and_landed_direct_json() {
+    let v1 = include_str!("fixtures/all-v1-shapes.ro");
+    assert_eq!(canonicalize_legacy_v1(v1.as_bytes()).unwrap(), v1);
+    let migrated = from_str(v1).unwrap();
+    assert_eq!(
+        from_str(&to_canonical_string(&migrated).unwrap()).unwrap(),
+        migrated
+    );
+
+    let older_v2 = include_str!("fixtures/direct-ro-v2-numeric-golden.ro");
+    assert_eq!(
+        to_canonical_string(&from_str(older_v2).unwrap()).unwrap(),
+        older_v2
+    );
+
+    let document = from_str(FREEZE_DIRECT_V2).unwrap();
+    let encoded = to_canonical_string(&document).unwrap();
+    let json = |source: &str| serde_json::from_str::<serde_json::Value>(source).unwrap();
+    assert_eq!(json(&encoded), json(FREEZE_DIRECT_V2));
+}
+
+#[test]
+fn freeze_corpus_refuses_unknown_and_v3_only_direct_constructs() {
+    for (original, invalid) in [
+        ("\"field_order\"", "\"future_schema_member\""),
+        ("\"type\": \"number\"", "\"type\": \"auto\""),
+        (r#""kind":"date""#, r#""kind":"future_value""#),
+        (r#""op":"anchored_reference""#, r#""op":"future_op""#),
+        (
+            r#""op":"anchored_same_row_reference","args":"n""#,
+            r#""op":"deleted_reference","args":{}"#,
+        ),
+    ] {
+        assert!(FREEZE_DIRECT_V2.contains(original), "{original}");
+        let input = FREEZE_DIRECT_V2.replacen(original, invalid, 1);
+        assert!(
+            matches!(
+                from_str(&input),
+                Err(FormatError::InvalidRepresentation { .. })
+            ),
+            "{invalid}"
+        );
+    }
+}
 
 const EXPECTED_NORMAL_DIRECT_JSON_MAX_INPUT_BYTES: usize = 8_388_608;
 const EXPECTED_V2_MAX_NUMBER_TOKEN_BYTES: usize = 256;

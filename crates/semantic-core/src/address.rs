@@ -304,7 +304,15 @@ impl AddressIndex {
             entity: entity.key.clone(),
             field: field.key.clone(),
         };
-        if self.resolve_field(document, &address)? != *reference {
+        let resolved_entity = self.entity_id(&address.entity)?;
+        let matches = if *resolved_entity == reference.entity {
+            // We already looked up this entity. An index from another
+            // snapshot can still map the key to a different entity below.
+            *self.field_id(&entity.schema, &address.entity, &address.field)? == reference.field
+        } else {
+            self.resolve_field(document, &address)? == *reference
+        };
+        if !matches {
             return Err(AddressIndexError::BoundAddressMismatch {
                 reference: reference.clone(),
             });

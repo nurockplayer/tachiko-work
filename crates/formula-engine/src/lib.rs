@@ -4,6 +4,8 @@ mod cell_failure;
 #[cfg(test)]
 mod column_graph_differential;
 mod evaluation;
+mod full_calculation;
+use full_calculation::full_calculation_parts;
 mod lookup_binding;
 mod parser;
 mod partitioned;
@@ -20,7 +22,9 @@ pub mod test_instrumentation {
 }
 
 pub use cell_failure::{CellFailure, CellFailureCode};
-use lookup_binding::{bind_lookup, extract_value_columns, lookup_key_matches};
+use lookup_binding::{
+    bind_lookup, extract_column_totals, extract_value_columns, lookup_key_matches, project_columns,
+};
 pub use partitioned::PartitionedMap;
 use partitioned::PartitionedSet;
 
@@ -726,17 +730,14 @@ pub fn project_expression(
     expression: &Expression,
 ) -> Result<String, CanonicalAuthoringProjectionError> {
     validate_expression_structure(expression)?;
-    // Column totals are projected through their own identity, so only the
-    // direct references need a human-address round-trip proof here.
-    let references = direct_references(owner, expression);
     let Ok(index) = AddressIndex::build(document) else {
         return Err(
             CanonicalAuthoringProjectionError::UnresolvableBoundReferences {
-                targets: references,
+                targets: direct_references(owner, expression),
             },
         );
     };
-    project_through_index(document, &index, owner, expression, references)
+    project_through_index(document, &index, owner, expression)
 }
 
 /// Project a bound formula through an [`AddressIndex`] the caller built once.
@@ -754,10 +755,7 @@ pub fn project_expression_with_index(
     expression: &Expression,
 ) -> Result<String, CanonicalAuthoringProjectionError> {
     validate_expression_structure(expression)?;
-    // Column totals are projected through their own identity, so only the
-    // direct references need a human-address round-trip proof here.
-    let references = direct_references(owner, expression);
-    project_through_index(document, index, owner, expression, references)
+    project_through_index(document, index, owner, expression)
 }
 
 fn project_through_index(
@@ -765,17 +763,19 @@ fn project_through_index(
     index: &AddressIndex,
     owner: &FieldRef,
     expression: &Expression,
-    references: BTreeSet<FieldRef>,
 ) -> Result<String, CanonicalAuthoringProjectionError> {
     let mut addresses = BTreeMap::new();
     let mut unresolved = BTreeSet::new();
-    for target in references {
-        match index.field_address(document, &target) {
+    for (target, _) in expression.reference_uses(owner) {
+        let std::collections::btree_map::Entry::Vacant(entry) = addresses.entry(target) else {
+            continue;
+        };
+        match index.field_address(document, entry.key()) {
             Ok(address) => {
-                addresses.insert(target, address);
+                entry.insert(address);
             }
             Err(_) => {
-                unresolved.insert(target);
+                unresolved.insert(entry.into_key());
             }
         }
     }
@@ -787,27 +787,7 @@ fn project_through_index(
         );
     }
 
-    let mut columns = BTreeMap::new();
-    let mut unresolved_columns = BTreeSet::new();
-    let numeric_columns = extract_value_columns(document, owner, expression);
-    for column in extract_column_totals(expression) {
-        match column_address(document, &column, numeric_columns.contains(&column)) {
-            Some(address) => {
-                columns.insert(column, address);
-            }
-            None => {
-                unresolved_columns.insert(column);
-            }
-        }
-    }
-    if !unresolved_columns.is_empty() {
-        return Err(
-            CanonicalAuthoringProjectionError::UnresolvableBoundColumns {
-                columns: unresolved_columns,
-            },
-        );
-    }
-
+    let columns = project_columns(document, owner, expression)?;
     let projected = render_bound(expression, owner, &addresses, &columns);
     if projected.len() > parser::MAX_INPUT_BYTES {
         return Err(ExpressionComplexityError::CanonicalLengthLimit.into());
@@ -1070,32 +1050,6 @@ fn render_criterion(
 
 fn render_column(address: &ColumnAddress) -> String {
     format!("[{}.{}:column]", address.schema, address.field)
-}
-
-/// Resolve a column identity to the document's current human keys.
-///
-/// A value column must still be a Number column, because canonical text only
-/// round-trips if the projected address binds back to the same column total.
-/// A criterion column may hold any scalar.
-fn column_address(
-    document: &Document,
-    column: &ColumnRef,
-    require_number: bool,
-) -> Option<ColumnAddress> {
-    let schema = document.schemas.get(&column.schema)?;
-    let field = schema.fields.get(&column.field)?;
-    if matches!(field.field_type, FieldType::Reference { .. }) {
-        return None;
-    }
-    if require_number && field.field_type != FieldType::Number {
-        return None;
-    }
-    Some(ColumnAddress::new(schema.key.clone(), field.key.clone()))
-}
-
-/// Collect every column identity named by a bound expression.
-fn extract_column_totals(expression: &Expression) -> BTreeSet<ColumnRef> {
-    expression.column_totals().into_iter().cloned().collect()
 }
 
 /// Validate node and depth limits for a directly supplied bound expression.
@@ -2104,47 +2058,24 @@ type FormulaNodes<'document> = BTreeMap<FieldRef, &'document Expression>;
 type FailureMap = BTreeMap<FieldRef, CalculationFailure>;
 type CellFailures = BTreeMap<FieldRef, CellFailure>;
 
-fn full_calculation_parts(document: &Document) -> FullCalculationParts {
-    #[cfg(feature = "test-instrumentation")]
-    test_instrumentation::FULL_CALCULATION_RUNS.with(|runs| runs.set(runs.get() + 1));
-    let (nodes, formulas, graph) = collect_calculation_nodes(document);
-    let mut failures = pregraph_failures(document, &nodes, &formulas);
-    assign_cycle_failures(&formulas, &graph, &mut failures);
-    let mut values = initial_values(&nodes, &failures);
-    let mut cell_failures = BTreeMap::new();
-    evaluate_remaining_formulas(
-        document,
-        &formulas,
-        &graph,
-        &mut failures,
-        &mut cell_failures,
-        &mut values,
-    );
-    FullCalculationParts {
-        nodes: nodes.into_keys().collect(),
-        values: PartitionedMap::from_sorted_iter(values),
-        failures,
-        cell_failures,
-        graph,
-    }
-}
-
 fn collect_calculation_nodes(
     document: &Document,
 ) -> (ValueNodes<'_>, FormulaNodes<'_>, DependencyGraph) {
-    let mut nodes = BTreeMap::new();
-    let mut formulas = BTreeMap::new();
+    let mut nodes = Vec::new();
+    let mut formulas: Vec<(FieldRef, &Expression)> = Vec::new();
     for (entity_id, entity) in &document.entities {
         for (field_id, value) in &entity.fields {
             if matches!(value, Value::Number(_) | Value::Date(_) | Value::Formula(_)) {
                 let field = FieldRef::new(entity_id.clone(), field_id.clone());
-                nodes.insert(field.clone(), value);
                 if let Value::Formula(expression) = value {
-                    formulas.insert(field, expression);
+                    formulas.push((field.clone(), expression));
                 }
+                nodes.push((field, value));
             }
         }
     }
+    let nodes = nodes.into_iter().collect();
+    let formulas = formulas.into_iter().collect();
     let graph = DependencyGraph::new(document, &formulas);
     (nodes, formulas, graph)
 }
@@ -2203,8 +2134,8 @@ struct DependencyGraph {
 
 #[derive(Default)]
 struct GraphBuilder {
-    reference_uses: BTreeMap<FieldRef, BTreeSet<FieldRef>>,
-    column_uses: BTreeMap<FieldRef, BTreeSet<ColumnRef>>,
+    reference_uses: Vec<(FieldRef, BTreeSet<FieldRef>)>,
+    column_uses: Vec<(FieldRef, BTreeSet<ColumnRef>)>,
     cell_readers: BTreeMap<FieldRef, BTreeSet<FieldRef>>,
     column_readers: BTreeMap<ColumnRef, BTreeSet<FieldRef>>,
     column_slots: BTreeMap<ColumnRef, BTreeSet<FieldRef>>,
@@ -2244,8 +2175,8 @@ impl GraphBuilder {
                 self.column_slots.insert(column.clone(), slots);
             }
         }
-        self.reference_uses.insert(formula.clone(), references);
-        self.column_uses.insert(formula.clone(), columns);
+        self.reference_uses.push((formula.clone(), references));
+        self.column_uses.push((formula.clone(), columns));
     }
 
     fn finish(self) -> DependencyGraph {
@@ -2900,7 +2831,7 @@ fn evaluate_remaining_formulas<V: ValueStore>(
         remaining_dependency_counts.remove(&formula);
         let expression = formulas[&formula];
         for column in extract_column_totals(expression) {
-            columns.fill(document, values, failures, &column);
+            columns.fill(document, values, (failures, cell_failures), &column);
         }
         let mut evaluation = evaluation::Evaluation {
             document,
@@ -2908,18 +2839,10 @@ fn evaluate_remaining_formulas<V: ValueStore>(
             values,
             columns: &mut columns,
         };
-        let result = evaluate_formula(&mut evaluation, expression, failures, cell_failures);
-        match result {
-            Ok(value) => values.put(formula.clone(), value),
-            Err(failure) if field_type(document, &formula) == Some(&FieldType::Auto) => {
-                cell_failures.insert(
-                    formula.clone(),
-                    CellFailure::from_error(&formula, &failure, cell_failures),
-                );
-            }
-            Err(failure) => {
-                failures.insert(formula.clone(), failure);
-            }
+        if let Some(value) =
+            evaluate_ready_formula(&mut evaluation, expression, failures, cell_failures)
+        {
+            values.put(formula.clone(), value);
         }
 
         // Release this cell's direct readers, then the column it is a slot of.
@@ -2955,6 +2878,28 @@ fn evaluate_remaining_formulas<V: ValueStore>(
         remaining_dependency_counts.is_empty(),
         "SCC condensation must be acyclic"
     );
+}
+
+fn evaluate_ready_formula<V: ValueStore>(
+    evaluation: &mut evaluation::Evaluation<'_, V>,
+    expression: &Expression,
+    failures: &mut FailureMap,
+    cell_failures: &mut CellFailures,
+) -> Option<CalculatedValue> {
+    let formula = evaluation.owner;
+    match evaluate_formula(evaluation, expression, failures, cell_failures) {
+        Ok(value) => return Some(value),
+        Err(failure) if field_type(evaluation.document, formula) == Some(&FieldType::Auto) => {
+            cell_failures.insert(
+                formula.clone(),
+                CellFailure::from_error(formula, &failure, cell_failures),
+            );
+        }
+        Err(failure) => {
+            failures.insert(formula.clone(), failure);
+        }
+    }
+    None
 }
 
 fn evaluate_formula<V: ValueStore>(
