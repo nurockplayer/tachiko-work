@@ -97,18 +97,28 @@ fn open(
         })
         .collect();
     let extra_columns = vec![Vec::<Value>::new(); types.len()];
+    let selection = json!({"column_types":types, "extra_columns":extra_columns});
+    let (host, opened) = open_with_selection(original, keep_summary_rows, selection);
+    (host, opened, types)
+}
+
+fn open_with_selection(
+    original: &[u8],
+    keep_summary_rows: bool,
+    selection: Value,
+) -> (DesignerHost, Value) {
     let mut host = DesignerHost::new();
     let opened = ok(&send(
         &mut host,
         &json!({
             "type":"import", "format":"xlsx", "install":true, "occurrence_id":OCCURRENCE,
             "csv_options":{"delimiter":",", "header":true, "keep_summary_rows":keep_summary_rows},
-            "selection":{"column_types":types, "extra_columns":extra_columns}
+            "selection":selection
         }),
         original,
     )
     .reply);
-    (host, opened, types)
+    (host, opened)
 }
 
 fn edit_and_save(original: &[u8]) -> (usize, String, HostReply) {
@@ -125,6 +135,16 @@ fn edit_and_save(original: &[u8]) -> (usize, String, HostReply) {
             _ => None,
         })
         .unwrap();
+    let reply = edit_existing_and_save(&mut host, ids, column, &text);
+    (column, text, reply)
+}
+
+fn edit_existing_and_save(
+    host: &mut DesignerHost,
+    ids: &Value,
+    column: usize,
+    text: &str,
+) -> HostReply {
     let edited = ok(&host.request(&serde_json::to_vec(&json!({
         "type":"edit_cells", "expected_revision":"resident/0",
         "edits":[{"target":{"entity":ids["rows"][0]["entity_id"], "field":ids["columns"][column]["field_id"]},
@@ -132,12 +152,11 @@ fn edit_and_save(original: &[u8]) -> (usize, String, HostReply) {
     })).unwrap()));
     let expected = ok(&host.observe_occurrence());
     assert_eq!(expected["revision"], edited["resulting_revision"]);
-    let reply = send(
-        &mut host,
+    send(
+        host,
         &json!({"type":"export_xlsx_overwrite", "expected":expected}),
         &[],
-    );
-    (column, text, reply)
+    )
 }
 
 fn parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
@@ -189,6 +208,50 @@ fn xlsx_overwrite_preserves_ordinary_source_packages() {
         println!("{name}");
         check_saved(original, column, text, saved);
     }
+}
+
+#[test]
+fn xlsx_overwrite_refuses_imported_scalar_conversion() {
+    let mut original = parts(BUDGET);
+    let xml = String::from_utf8(original.remove(FIRST_SHEET).unwrap()).unwrap();
+    let number = r#"<c r="C2" s="2" t="n"><v>143294</v></c>"#;
+    assert!(xml.contains(number));
+    original.insert(
+        FIRST_SHEET.into(),
+        xml.replace(
+            number,
+            r#"<c r="C2" t="inlineStr"><is><t>143294</t></is></c>"#,
+        )
+        .into_bytes(),
+    );
+    let (_, _, saved) = edit_and_save(&pack(original));
+    assert_import_changes_refused(saved, "Budget!C2");
+}
+
+#[test]
+fn xlsx_overwrite_refuses_imported_extra_column() {
+    let (mut host, opened) = open_with_selection(
+        BUDGET,
+        false,
+        json!({
+            "column_types":[["text","number","number","number","date"]],
+            "extra_columns":[[{"name":"Notes","field_type":"text"}]]
+        }),
+    );
+    let ids = &opened["metadata"]["sheets"][0];
+    assert_eq!(ids["columns"][5]["name"], "Notes");
+    let saved = edit_existing_and_save(&mut host, ids, 0, "Changed facilities");
+    assert_import_changes_refused(saved, "Budget");
+}
+
+fn assert_import_changes_refused(saved: HostReply, path: &str) {
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert!(saved.bytes.is_none(), "overwrite returned bytes: {wire}");
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    let diagnostic = &wire["error"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "xlsx_source_import_changed", "{wire}");
+    assert_eq!(diagnostic["path"], path, "{wire}");
+    assert!(diagnostic["message"].as_str().unwrap().contains("Save a copy"));
 }
 
 #[test]
