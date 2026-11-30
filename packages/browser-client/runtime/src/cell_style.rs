@@ -168,7 +168,8 @@ impl DesignerRuntime {
                 style.number_format = Some(format.clone());
             }
             CellStyleChange::Border { target, value } => {
-                let borders = self.effective_borders(candidate, cell.schema, cell.entity, cell.field);
+                let borders =
+                    self.effective_borders(candidate, cell.schema, cell.entity, cell.field);
                 style.borders = Some(edit_borders(&borders, *target, *value, cell.edges));
             }
             CellStyleChange::ToggleBold | CellStyleChange::ToggleItalic => unreachable!(),
