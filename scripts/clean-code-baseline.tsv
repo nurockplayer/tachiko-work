@@ -5,14 +5,10 @@ args	crates/diff-engine/src/canonical_delta.rs	canonical_delta_scoped	6
 args	crates/diff-engine/src/lib.rs	compare_entities	6
 args	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	6
 args	crates/formula-engine/src/lib.rs	render_bound_binary	6
-args	crates/merge-engine/src/conflict_v2.rs	<MergeConflictV2>::new	6
-args	crates/merge-engine/src/lib.rs	merge_entities	6
-args	crates/merge-engine/src/lib.rs	merge_entity	7
 args	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_expression	6
 args	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value	9
 args	crates/semantic-core/src/validation.rs	validate_column_conditional	6
 args	crates/semantic-core/src/validation.rs	validate_formula_reference	6
-args	crates/semantic-core/src/validation.rs	validate_value	8
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::evaluate_analysis	7
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis	7
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis_pair	12
@@ -117,7 +113,6 @@ body	crates/formula-engine/src/lib.rs	cyclic_components	88
 body	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	62
 body	crates/formula-engine/src/lib.rs	pregraph_failures	99
 body	crates/formula-engine/src/lib.rs	render_bound	151
-body	crates/formula-engine/src/parser.rs	<Parser<'input>>::parse_function	97
 body	crates/formula-engine/src/parser.rs	format_unbound_expression	119
 body	crates/formula-engine/src/parser.rs	push_children	89
 body	crates/semantic-core/src/model.rs	<Expression>::expression_type_with_auto	77
@@ -536,10 +531,10 @@ file	crates/diff-engine/src/canonical_delta.rs		867
 file	crates/diff-engine/src/lib.rs		974
 file	crates/formula-engine/src/evaluation.rs		1237
 file	crates/formula-engine/src/lib.rs		3115
-file	crates/formula-engine/src/parser.rs		1185
-file	crates/merge-engine/src/lib.rs		969
+file	crates/formula-engine/src/parser.rs		1129
+file	crates/merge-engine/src/lib.rs		859
 file	crates/semantic-core/src/model.rs		1515
-file	crates/semantic-core/src/validation.rs		1745
+file	crates/semantic-core/src/validation.rs		1674
 file	crates/storage/src/direct_ro/v2.rs		1319
 file	crates/storage/src/portable_package/v1.rs		1042
 file	crates/storage/src/roproj/v1.rs		1401
@@ -614,7 +609,6 @@ reason	crates/formula-engine/tests/conditional_aggregate.rs	incremental_calculat
 reason	crates/formula-engine/tests/conditional_aggregate.rs	value allow(clippy::unnecessary_wraps)	1
 reason	crates/semantic-core/src/instrumentation.rs	enabled[cfg(feature="capacity-instrumentation")] allow(clippy::missing_const_for_fn)	1
 reason	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value allow(clippy::too_many_arguments)	1
-reason	crates/semantic-core/src/validation.rs	validate_value allow(clippy::too_many_arguments)	1
 reason	crates/semantic-core/tests/diagnostic_contract.rs	duplicate_keys_identify_distinct_store_entries_when_declared_ids_match allow(clippy::too_many_lines)	1
 reason	crates/storage/src/direct_ro/v2.rs	deserialize_round_digits allow(clippy::cast_possible_truncation,clippy::cast_sign_loss)	1
 reason	crates/storage/src/direct_ro/v2.rs	write_expression allow(clippy::too_many_lines)	1

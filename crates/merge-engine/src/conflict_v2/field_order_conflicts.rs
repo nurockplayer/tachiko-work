@@ -1,6 +1,6 @@
 use tachiko_semantic_core::Document;
 
-use super::{ConflictFacetV2, ConflictTarget, MergeConflictV2, MergeValueV2};
+use super::{ConflictFacetV2, ConflictFactsV2, ConflictTarget, MergeConflictV2, MergeValueV2};
 
 pub(super) fn add_new_schema_field_order_conflicts(
     base: &Document,
@@ -20,9 +20,11 @@ pub(super) fn add_new_schema_field_order_conflicts(
                     &base.id,
                     ConflictTarget::Schema(schema_id.clone()),
                     ConflictFacetV2::FieldOrder,
-                    None,
-                    Some(MergeValueV2::FieldOrder(l.field_order.clone())),
-                    Some(MergeValueV2::FieldOrder(r.field_order.clone())),
+                    ConflictFactsV2 {
+                        base: None,
+                        left: Some(MergeValueV2::FieldOrder(l.field_order.clone())),
+                        right: Some(MergeValueV2::FieldOrder(r.field_order.clone())),
+                    },
                 ));
             }
         }
