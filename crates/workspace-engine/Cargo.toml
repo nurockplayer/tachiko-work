@@ -19,10 +19,10 @@ capacity-instrumentation = ["tachiko-semantic-core/capacity-instrumentation"]
 
 [dependencies]
 serde.workspace = true
-tachiko-diff-engine = { version = "0.1.0", path = "../diff-engine" }
-tachiko-formula-engine = { version = "0.1.0", path = "../formula-engine" }
-tachiko-merge-engine = { version = "0.1.0", path = "../merge-engine" }
-tachiko-semantic-core = { version = "0.1.0", path = "../semantic-core" }
+tachiko-diff-engine = { version = "1.0.0", path = "../diff-engine" }
+tachiko-formula-engine = { version = "1.0.0", path = "../formula-engine" }
+tachiko-merge-engine = { version = "1.0.0", path = "../merge-engine" }
+tachiko-semantic-core = { version = "1.0.0", path = "../semantic-core" }
 thiserror.workspace = true
 
 [dev-dependencies]
