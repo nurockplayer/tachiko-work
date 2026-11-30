@@ -321,7 +321,6 @@ branches	crates/storage/src/direct_ro/v2.rs	<ExpressionV2>::validate	33
 branches	crates/storage/src/direct_ro/v2.rs	write_expression	33
 branches	crates/storage/src/lib.rs	enforce_v2_number_token_limit	27
 branches	crates/storage/src/lib.rs	normalize_v2_number_tokens	16
-branches	crates/storage/src/portable_package/v1.rs	parse_manifest	15
 branches	crates/storage/src/presentation.rs	parse_presentation	16
 branches	crates/storage/src/roproj/host.rs	collect_entity_records	13
 branches	crates/storage/src/roproj/host.rs	require_exact_root_entries_inner	28
@@ -571,7 +570,7 @@ file	crates/merge-engine/src/lib.rs		1068
 file	crates/semantic-core/src/model.rs		1515
 file	crates/semantic-core/src/validation.rs		1781
 file	crates/storage/src/direct_ro/v2.rs		1392
-file	crates/storage/src/portable_package/v1.rs		1069
+file	crates/storage/src/portable_package/v1.rs		1064
 file	crates/storage/src/roproj/v1.rs		1401
 file	crates/storage/src/roproj/v2.rs		1627
 file	crates/storage/src/roproj/v3.rs		2903
