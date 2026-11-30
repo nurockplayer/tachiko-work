@@ -4,6 +4,7 @@ mod criterion_index_cell;
 mod decimal_carry;
 mod lookup;
 mod lookup_key;
+mod sum_partials;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1288,7 +1289,10 @@ fn value_count(len: usize) -> f64 {
 /// of Python's `math.fsum`): non-overlapping partials hold the sum exactly.
 /// A non-finite result means the sum left f64.
 #[must_use]
-#[allow(clippy::float_cmp)] // exactness tests on error terms are the algorithm
+#[allow(
+    clippy::float_cmp,
+    reason = "Only an exactly zero residual can be discarded"
+)]
 pub fn exact_sum(values: impl Iterator<Item = f64>) -> f64 {
     let mut partials: Vec<f64> = Vec::new();
     for mut value in values {
@@ -1314,30 +1318,7 @@ pub fn exact_sum(values: impl Iterator<Item = f64>) -> f64 {
         partials.truncate(kept);
         partials.push(value);
     }
-    let Some(mut high) = partials.pop() else {
-        return 0.0;
-    };
-    let mut low = 0.0;
-    while let Some(partial) = partials.pop() {
-        let previous = high;
-        high = previous + partial;
-        low = partial - (high - previous);
-        if low != 0.0 {
-            break;
-        }
-    }
-    // Round half to even across the remaining partials.
-    if partials
-        .last()
-        .is_some_and(|next| (low < 0.0 && *next < 0.0) || (low > 0.0 && *next > 0.0))
-    {
-        let doubled = low * 2.0;
-        let rounded = high + doubled;
-        if doubled == rounded - high {
-            high = rounded;
-        }
-    }
-    high
+    sum_partials::finish_sum(partials)
 }
 
 // The first key is always the cell's own typed key. SUMIF's additional
