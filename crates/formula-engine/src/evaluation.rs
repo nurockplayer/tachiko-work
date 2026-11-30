@@ -483,8 +483,10 @@ impl<V: ValueStore> Evaluation<'_, V> {
                     else_value,
                 } => {
                     pending.push(condition);
-                    if let Ok(condition) = self.condition(condition) {
-                        pending.push(if condition { then_value } else { else_value });
+                    match self.condition(condition) {
+                        Ok(true) => pending.push(then_value),
+                        Ok(false) => pending.push(else_value),
+                        Err(_) => {}
                     }
                 }
                 Expression::IfError { value, fallback } => {
