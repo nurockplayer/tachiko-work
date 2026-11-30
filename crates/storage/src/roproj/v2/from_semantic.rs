@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    BinaryArgumentsV2, COLUMN_TOTAL_REFUSAL, CONDITIONAL_EXPRESSION_REFUSAL, Expression,
+    ExpressionV2, FieldRefV2, FormatError, LOOKUP_EXPRESSION_REFUSAL, NumberV2,
+    SAME_ROW_REFERENCE_REFUSAL, invalid_representation,
+};
 
 impl ExpressionV2 {
     pub(super) fn from_semantic(expression: &Expression) -> Result<Self, FormatError> {
