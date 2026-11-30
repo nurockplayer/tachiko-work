@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+mod condition_operands;
 mod conditional;
 mod criterion_index_cell;
 mod decimal_carry;
@@ -942,35 +943,9 @@ impl<V: ValueStore> Evaluation<'_, V> {
                 operator,
                 left,
                 right,
-            } => {
-                if super::field_type(self.document, self.owner) == Some(&FieldType::Auto)
-                    || [left, right].into_iter().any(|operand| {
-                        operand
-                            .reference_uses(self.owner)
-                            .into_iter()
-                            .any(|(target, _)| {
-                                super::field_type(self.document, &target) == Some(&FieldType::Auto)
-                            })
-                    })
-                {
-                    let left = self.comparison_operand(left)?;
-                    let right = self.comparison_operand(right)?;
-                    compare(*operator, left.as_ref(), right.as_ref())
-                } else {
-                    let left = self.number(left)?;
-                    let right = self.number(right)?;
-                    compare_order(*operator, Some(left.cmp(&right)))
-                }
-            }
-            Expression::And(arguments) | Expression::Or(arguments) => {
-                let and = matches!(expression, Expression::And(_));
-                let mut result = and;
-                for argument in arguments {
-                    let value = self.condition(argument)?;
-                    result = if and { result & value } else { result | value };
-                }
-                Ok(result)
-            }
+            } => self.compare_condition(*operator, left, right),
+            Expression::And(arguments) => self.fold_conditions(arguments, true),
+            Expression::Or(arguments) => self.fold_conditions(arguments, false),
             Expression::Not(value) => self.condition(value).map(|value| !value),
             Expression::IsBlank(value) => {
                 let reference = self.reference_operand(value)?;
