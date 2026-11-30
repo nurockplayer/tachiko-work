@@ -2,6 +2,7 @@ use std::borrow::Cow;
 mod conditional;
 mod criterion_index_cell;
 mod decimal_carry;
+mod failed_reference_columns;
 mod lookup;
 mod lookup_key;
 mod sum_partials;
@@ -22,6 +23,30 @@ use conditional::{ConditionalCriteria, reduce};
 #[cfg(test)]
 use conditional_walks::{bypass_caches, record_row, record_walk};
 use criterion_index_cell::criterion_cell;
+
+#[derive(Clone, Copy)]
+struct LookupOperands<'a> {
+    key: &'a Expression,
+    key_column: &'a ColumnRef,
+    result_column: &'a ColumnRef,
+    if_missing: Option<&'a Expression>,
+}
+
+impl<'a> LookupOperands<'a> {
+    fn new(
+        key: &'a Expression,
+        key_column: &'a ColumnRef,
+        result_column: &'a ColumnRef,
+        if_missing: Option<&'a Expression>,
+    ) -> Self {
+        Self {
+            key,
+            key_column,
+            result_column,
+            if_missing,
+        }
+    }
+}
 
 /// In a normal build the walk counters and the forced-walk switch do not exist.
 #[cfg(not(test))]
@@ -428,59 +453,30 @@ impl<V: ValueStore> Evaluation<'_, V> {
         while let Some(node) = pending.pop() {
             match node {
                 Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
-                    if is_failed(reference) {
-                        references.insert(reference.clone());
-                    }
+                    references.extend(is_failed(reference).then(|| reference.clone()));
                 }
                 Expression::SameRowReference(field)
                 | Expression::AnchoredSameRowReference(field) => {
                     let reference = FieldRef::new(self.owner.entity.clone(), field.clone());
-                    if is_failed(&reference) {
-                        references.insert(reference);
-                    }
+                    references.extend(is_failed(&reference).then_some(reference));
                 }
                 Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
                     references.extend(self.columns.entry(column).first_failed.iter().cloned());
                 }
-                // A conditional aggregate reads every cell of every column it
-                // names, matched row or not, so any failed contributor fails
-                // the formula. That is stricter than Excel and visible.
                 Expression::ColumnConditional {
                     aggregate,
                     criteria,
-                } => {
-                    if let ConditionalAggregate::Sum(column)
-                    | ConditionalAggregate::Average(column) = aggregate.as_ref()
-                    {
-                        references.extend(self.columns.entry(column).first_failed.iter().cloned());
-                    }
-                    for criterion in criteria {
-                        references.extend(
-                            self.columns
-                                .entry(&criterion.column)
-                                .first_failed
-                                .iter()
-                                .cloned(),
-                        );
-                        pending.extend(criterion.value.as_deref());
-                    }
-                }
+                } => self.failed_conditional(aggregate, criteria, &mut pending, &mut references),
                 Expression::Lookup {
                     key,
                     key_column,
                     result_column,
                     if_missing,
-                } => {
-                    pending.push(key);
-                    for column in [key_column, result_column] {
-                        references.extend(self.columns.entry(column).first_failed.iter().cloned());
-                    }
-                    if let Some(value) = if_missing {
-                        if matches!(self.lookup_row(key, key_column), Ok(None)) {
-                            pending.push(value);
-                        }
-                    }
-                }
+                } => self.failed_lookup(
+                    LookupOperands::new(key, key_column, result_column, if_missing.as_deref()),
+                    &mut pending,
+                    &mut references,
+                ),
                 Expression::If {
                     condition,
                     then_value,
