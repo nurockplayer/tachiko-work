@@ -46,12 +46,32 @@ fn last_summary_row(scan: &mut Tags<'_>, header: usize) -> Result<Option<usize>,
     while let Some(tag) = scan.next_within(2)? {
         let number = index(&tag, b"r")? + 1;
         let (body, _) = scan.payload(&tag)?;
-        if number > last.0 {
+        if number > last.0 && has_cell_content(body)? {
             last = (number, body);
         }
     }
     let (row, body) = last;
     Ok(trailing_aggregate(body, header, row)?.then_some(row))
+}
+
+fn has_cell_content(bytes: &[u8]) -> Result<bool, DesignerError> {
+    let mut reader = Reader::from_reader(bytes);
+    loop {
+        match reader.read_event().map_err(package_error)? {
+            Event::Start(tag) | Event::Empty(tag) if tag.local_name().as_ref() == b"f" => {
+                return Ok(true);
+            }
+            Event::Start(tag) if tag.local_name().as_ref() == b"is" => return Ok(true),
+            Event::Start(tag)
+                if tag.local_name().as_ref() == b"v"
+                    && !reader.read_text(tag.name()).map_err(package_error)?.is_empty() =>
+            {
+                return Ok(true);
+            }
+            Event::Eof => return Ok(false),
+            _ => {}
+        }
+    }
 }
 
 pub(super) fn worksheet(
