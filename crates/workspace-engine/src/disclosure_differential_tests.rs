@@ -757,7 +757,6 @@ fn one_edit_walks_a_read_column_a_bounded_number_of_times() {
 mod reference {
     use super::super::*;
 
-    #[allow(clippy::too_many_lines)] // Faithful copy of the replaced catalogue.
     pub(super) fn derive_disclosures(
         lifecycle: &PatchLifecycle,
         before: &Document,
@@ -775,7 +774,10 @@ mod reference {
         Ok(disclosures)
     }
 
-    #[allow(clippy::too_many_lines)] // Faithful copy of the replaced catalogue.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Preserve the previous command dispatch verbatim for the differential comparison."
+    )]
     fn insert_command_disclosures(
         lifecycle: &PatchLifecycle,
         before: &Document,
@@ -972,7 +974,10 @@ mod reference {
         });
     }
 
-    #[allow(clippy::too_many_lines)] // Faithful copy of the replaced catalogue.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Preserve the previous change dispatch verbatim for the differential comparison."
+    )]
     fn insert_change_disclosures(
         lifecycle: &PatchLifecycle,
         before: &Document,
