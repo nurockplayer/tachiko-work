@@ -516,7 +516,6 @@ file	crates/diff-engine/src/lib.rs		974
 file	crates/formula-engine/src/evaluation.rs		1210
 file	crates/formula-engine/src/lib.rs		3115
 file	crates/formula-engine/src/parser.rs		1129
-file	crates/merge-engine/src/lib.rs		859
 file	crates/semantic-core/src/model.rs		1515
 file	crates/semantic-core/src/validation.rs		1636
 file	crates/storage/src/direct_ro/v2.rs		1141
