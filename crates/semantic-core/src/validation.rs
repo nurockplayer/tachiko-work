@@ -2,12 +2,14 @@ mod conditional_operand;
 mod constraint_declaration;
 mod lookup;
 mod numeric_target;
+mod present_entity_field;
 mod reference_diagnostic;
 mod schema_fields;
 use conditional_operand::validate_conditional_operand;
 use constraint_declaration::constraint_declaration_is_invalid;
 use lookup::validate_lookup;
 use numeric_target::numeric_target_mismatch;
+use present_entity_field::{EntityFieldValidation, validate_present_entity_field};
 use reference_diagnostic::reference_schema_mismatch;
 use schema_fields::validate_schema_fields;
 
@@ -222,9 +224,11 @@ pub fn validate_entity_field_core(document: &Document, field: &FieldRef) -> Vec<
     };
     match entity.fields.get(&field.field) {
         Some(value) => validate_present_entity_field(
-            document,
-            schema,
-            &field.entity,
+            EntityFieldValidation {
+                document,
+                schema,
+                entity_id: &field.entity,
+            },
             &field.field,
             value,
             false,
@@ -459,11 +463,14 @@ fn validate_entities(
 
         validate_required_fields(schema, entity_id, entity, diagnostics);
 
+        let context = EntityFieldValidation {
+            document,
+            schema,
+            entity_id,
+        };
         for (field, value) in &entity.fields {
             validate_present_entity_field(
-                document,
-                schema,
-                entity_id,
+                context,
                 field,
                 value,
                 include_formula_references,
@@ -471,44 +478,6 @@ fn validate_entities(
             );
         }
     }
-}
-
-fn validate_present_entity_field(
-    document: &Document,
-    schema: &Schema,
-    entity_id: &crate::EntityId,
-    field: &crate::FieldId,
-    value: &Value,
-    include_formula_references: bool,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    let field_path = || format!("entities.{entity_id}.fields.{field}");
-    let field_ref = || FieldRef::new(entity_id.clone(), field.clone());
-    let Some(definition) = schema.fields.get(field) else {
-        diagnostics.push(
-            core_diagnostic(
-                field_path(),
-                DiagnosticCode::UNEXPECTED_FIELD,
-                format!("field '{field}' is not declared by schema '{}'", schema.id),
-                vec![SemanticSubject::EntityField(field_ref())],
-            )
-            .with_related_subjects(vec![SemanticSubject::SchemaField {
-                schema: schema.id.clone(),
-                field: field.clone(),
-            }]),
-        );
-        return;
-    };
-    validate_value(
-        document,
-        &field_ref,
-        value,
-        &definition.field_type,
-        &definition.constraint,
-        &field_path,
-        include_formula_references,
-        diagnostics,
-    );
 }
 
 fn validate_schema_keys(document: &Document, diagnostics: &mut Vec<Diagnostic>) {

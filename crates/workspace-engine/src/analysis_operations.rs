@@ -19,6 +19,7 @@ use crate::{
     SchemaId, Value,
 };
 
+mod candidate_disclosure;
 mod candidate_domain;
 mod group_key;
 mod predicate_targets;
@@ -531,42 +532,19 @@ impl PatchLifecycle {
         let requested_fields = requested_fields(definition);
         let mut formula_roots = Vec::new();
         for entity_id in &candidates {
-            let entity = &document.entities[entity_id];
-            requirements.insert(analysis_entity_requirement(
-                document_scope,
-                document,
-                entity_id,
-                &entity.schema,
-            ));
-            for field in &requested_fields {
-                let target = FieldRef::new(entity_id.clone(), field.clone());
-                requirements.insert(self.field_scope(document, &target).map_or_else(
-                    |_| document_requirement.clone(),
-                    |scope| DisclosureRequirement {
-                        family: OperationFamily::AnalysisQuery,
-                        scope,
-                    },
-                ));
-                if matches!(entity.fields.get(field), Some(Value::Formula(_)))
-                    && is_calculated_field(definition, field)
-                {
-                    formula_roots.push(target);
-                }
-                if let Some(Value::Reference(reference)) = entity.fields.get(field) {
-                    let scope = document.entities.get(reference).map_or_else(
-                        || document_requirement.clone(),
-                        |referenced| {
-                            analysis_entity_requirement(
-                                document_scope,
-                                document,
-                                &referenced.id,
-                                &referenced.schema,
-                            )
-                        },
-                    );
-                    requirements.insert(scope);
-                }
-            }
+            candidate_disclosure::collect(
+                self,
+                candidate_disclosure::CandidateDisclosure {
+                    document_scope,
+                    document,
+                    definition,
+                    document_requirement: &document_requirement,
+                    entity_id,
+                },
+                &requested_fields,
+                &mut requirements,
+                &mut formula_roots,
+            );
         }
 
         insert_formula_dependency_requirements(
