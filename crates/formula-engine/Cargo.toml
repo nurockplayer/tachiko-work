@@ -17,7 +17,7 @@ rust-version.workspace = true
 test-instrumentation = []
 
 [dependencies]
-tachiko-semantic-core = { version = "0.1.0", path = "../semantic-core" }
+tachiko-semantic-core = { version = "1.0.0", path = "../semantic-core" }
 thiserror.workspace = true
 
 [lints]

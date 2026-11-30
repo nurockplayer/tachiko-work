@@ -4,6 +4,54 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+## [1.0.0] - 2026-11-30
+
+Work 1.0 supports blank headerless workbooks with sparse edits, first-row header
+promotion and tagged Auto formula results. Saved projects recalculate formulas on
+reopen. The release also preserves cell formatting when creating a table from a
+range (#989), preserves supported Auto lookup results in XLSX with a disclosed
+cached-value export where needed (#1000), and improves working-size formula load
+and reads after editing in the browser runtime (#1079).
+
+### Migration and compatibility
+
+- Existing valid canonical `.roproj/v3` trees, portable `.ro` v1 packages over
+  v3, and direct `.ro` JSON v2 files within their supported vocabulary require
+  no conversion. Use portable `.ro` or `.roproj/v3` for Auto columns and other
+  state that direct JSON v2 cannot represent. Older Work builds can refuse files
+  that use constructs added during the pre-1.0 window. For a Sheet rollback,
+  use the exact previous Work pin and keep a copy of the project from before it
+  was saved with the newer version. See the
+  [storage vocabulary and compatibility corpus](docs/specs/format-freeze-vocabulary.md)
+  for the version boundary and typed refusals (#579).
+
+### Known limitations
+
+- The remaining Auto work in #668 slices 6–10 is deferred to 1.1. It covers
+  mixed-value aggregates, view totals, Find and sort, durable positional ranges
+  and reads, A1 ranges that extend into unallocated rows, mixed/formula XLSX
+  import as Auto and export-difference reporting, and Auto-to-declared retype
+  preview and commit. Raw A1 formula authoring into an unallocated target
+  also moves to 1.1 (#944).
+- Formula export still refuses some deleted-reference LOOKUP keys and
+  SUMIF/COUNTIF criteria (#1038). A Number formula that depends on a cell with
+  `#REF!` blocks XLSX export during preflight (#1088). Resolve the broken
+  reference before exporting an affected workbook.
+- Copying formulas into unallocated rows or columns (#983) and Cut → Paste
+  Values into unused cells (#1045) are outside the supported paths. AutoSum over
+  a selected range remains open (#814).
+- Bound Text, Boolean and Date literals and `TODAY()` remain outside the stored
+  expression vocabulary. Column-level date formats require Date fields.
+  Individual Auto cells can use date display styles.
+- Footer and title records and conditional-formatting rules are readable stored
+  shapes. Footer/title and merged-cell authoring are outside 1.0, and
+  conditional-formatting UI and interoperability remain limited. Edited cell
+  styles in legacy TextCapacity imports can be refused on XLSX save/reopen (#939).
+- Cold WASM XLSX inspection missed its capacity target in the formula-bearing
+  Stage 5c profile (#932).
+
+### Changes since 0.1.0
+
 - Cut and paste into unallocated worksheet space with `moveCellsAt`. Work
   allocates the destination and moves the cells in one Undo step (#1013).
 
@@ -123,8 +171,7 @@ All notable changes to Tachiko Work are documented in this file.
   Number/Text/Date/Boolean tags, optional blanks and distinct empty Text.
   Implied per-cell formats, Undo/Redo, v3 and portable `.ro` preserve values and
   tags. Browser protocol, worker client and WASM bridge expose Auto input;
-  delta/conflict v2 preserve it, frozen writers refuse it, and Auto formula
-  entry remains explicitly unsupported (#887, #668 PR1).
+  delta/conflict v2 preserve it and frozen writers refuse it (#887, #668 PR1).
 
 - Resident project inspection (`inspectCurrentProject`) recovers the current
   imported worksheet mapping after a lost lifecycle or Undo/Redo reply, so
@@ -989,4 +1036,5 @@ All notable changes to Tachiko Work are documented in this file.
 - A release-equivalent local gate that selects stable Rust for ordinary builds
   and independently proves compatibility with exact Rust 1.85.0.
 
+[1.0.0]: https://github.com/nurockplayer/tachiko-work/releases/tag/v1.0.0
 [0.1.0]: https://github.com/nurockplayer/tachiko-work/releases/tag/v0.1.0
