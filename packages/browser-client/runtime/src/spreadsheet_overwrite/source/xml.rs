@@ -6,7 +6,10 @@ use quick_xml::{
     name::ResolveResult,
 };
 
-use crate::{DesignerError, interop_adapter::coordinate};
+use crate::{
+    DesignerError,
+    interop_adapter::{column_aggregate, coordinate},
+};
 
 use super::{SheetEdits, WORKBOOK, column_name, contents, finding, package_error, refusal};
 
@@ -23,6 +26,32 @@ pub(super) fn has_formulas(bytes: &[u8]) -> bool {
             _ => {}
         }
     }
+}
+
+pub(super) fn trailing_summary(
+    bytes: &[u8],
+    header: usize,
+) -> Result<Option<usize>, DesignerError> {
+    let mut scan = Tags::new(bytes);
+    while let Some(tag) = scan.next()? {
+        if tag.depth == 1 && tag.is(b"sheetData") && !tag.empty {
+            return last_summary_row(&mut scan, header);
+        }
+    }
+    Ok(None)
+}
+
+fn last_summary_row(scan: &mut Tags<'_>, header: usize) -> Result<Option<usize>, DesignerError> {
+    let mut last = (0, &[][..]);
+    while let Some(tag) = scan.next_within(2)? {
+        let number = index(&tag, b"r")? + 1;
+        let (body, _) = scan.payload(&tag)?;
+        if number > last.0 {
+            last = (number, body);
+        }
+    }
+    let (row, body) = last;
+    Ok(trailing_aggregate(body, header, row)?.then_some(row))
 }
 
 pub(super) fn worksheet(
@@ -275,6 +304,31 @@ impl Worksheet<'_> {
             ));
         }
         Ok(())
+    }
+}
+
+fn trailing_aggregate(bytes: &[u8], header: usize, row: usize) -> Result<bool, DesignerError> {
+    // A retained source summary can appear as a cached scalar in the import.
+    // Read the original formula before deciding whether the row can be followed.
+    let mut reader = Reader::from_reader(bytes);
+    let mut column = 0;
+    loop {
+        let text = match reader.read_event().map_err(package_error)? {
+            Event::Start(tag) if tag.local_name().as_ref() == b"c" => {
+                let address = decoded_attr(&tag, b"r")?.expect("admitted cell address");
+                (_, column) = coordinate(&address).map_err(package_error)?;
+                continue;
+            }
+            Event::Start(tag) if tag.local_name().as_ref() == b"f" => {
+                reader.read_text(tag.name()).map_err(package_error)?
+            }
+            Event::Eof => return Ok(false),
+            _ => continue,
+        };
+        let formula = quick_xml::escape::unescape(&text).map_err(package_error)?;
+        if column_aggregate(&formula, column, header, row - 1, row).is_some() {
+            return Ok(true);
+        }
     }
 }
 

@@ -13,7 +13,7 @@ use crate::{
     interop_document::InteropSheetMetadata,
 };
 
-use super::{SourcePosition, finding, package_error, refusal};
+use super::{finding, package_error, refusal};
 
 mod xml;
 
@@ -25,7 +25,8 @@ pub(super) struct Original {
     baseline: Document,
     presentation: PresentationStore,
     paths: Vec<String>,
-    positions: Vec<SourcePosition>,
+    offsets: Vec<u32>,
+    summary_rows: Vec<Option<usize>>,
     has_formulas: bool,
 }
 
@@ -57,19 +58,29 @@ impl Original {
     pub(super) fn new(
         runtime: &DesignerRuntime,
         bytes: &[u8],
-        positions: Vec<SourcePosition>,
+        offsets: Vec<u32>,
     ) -> Result<Self, DesignerError> {
         let parts = archive(bytes, runtime.profile == SessionProfile::WorkingSize)
             .map_err(package_error)?;
         let paths = source_sheet_paths(&parts, runtime.profile == SessionProfile::WorkingSize)
             .map_err(package_error)?;
         let has_formulas = paths.iter().any(|path| xml::has_formulas(&parts[path]));
+        let summary_rows = if has_formulas {
+            paths
+                .iter()
+                .zip(&offsets)
+                .map(|(path, offset)| xml::trailing_summary(&parts[path], *offset as usize + 1))
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            vec![None; paths.len()]
+        };
         Ok(Self {
             bytes: bytes.to_vec(),
             baseline: runtime.session.document().clone(),
             presentation: runtime.presentation.clone(),
             paths,
-            positions,
+            offsets,
+            summary_rows,
             has_formulas,
         })
     }
@@ -89,16 +100,15 @@ impl Original {
         let sheets = &imported.metadata.sheets;
         let mut edits = Vec::with_capacity(sheets.len());
         for (index, sheet) in sheets.iter().enumerate() {
-            let position = &self.positions[index];
-            let Some(changes) =
-                sheet_edits(&self.baseline, document, sheet, position.header_offset)
-            else {
+            let Some(changes) = sheet_edits(
+                &self.baseline,
+                document,
+                sheet,
+                self.offsets[index] as usize,
+            ) else {
                 return Ok(None);
             };
-            if let Some(row) = position
-                .summary_row
-                .filter(|_| !changes.appended.is_empty())
-            {
+            if let Some(row) = self.summary_rows[index].filter(|_| !changes.appended.is_empty()) {
                 return Err(refusal(vec![finding(
                     "xlsx_source_summary_append",
                     &format!("{}!{row}:{row}", sheet.name),

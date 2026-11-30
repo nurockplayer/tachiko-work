@@ -4376,7 +4376,7 @@ fn summary_label(value: &str) -> bool {
 }
 
 /// `rows` holds data rows only; `header_row` is the 1-based source row of the header.
-pub(super) fn summary_row(rows: &[Vec<SourceCell>], header_row: usize) -> Option<(usize, Vec<SummaryCell>)> {
+fn summary_row(rows: &[Vec<SourceCell>], header_row: usize) -> Option<(usize, Vec<SummaryCell>)> {
     let last = rows.len().checked_sub(1)?;
     let mut kept = last;
     while kept > 0 && !rows[kept - 1].iter().any(present) {
@@ -4433,7 +4433,7 @@ fn summary_cells(
     Some(cells)
 }
 
-fn column_aggregate(
+pub(super) fn column_aggregate(
     formula: &str,
     column: usize,
     header_row: usize,

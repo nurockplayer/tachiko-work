@@ -298,7 +298,10 @@ fn xlsx_overwrite_refuses_append_below_summary() {
         let (mut host, opened, _) = open(original, &source.sheets, keep_summary_rows);
         let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
         let saved = append_and_save(&mut host, field, &json!("resident/0"));
-        assert!(saved.bytes.is_none());
+        assert!(
+            saved.bytes.is_none(),
+            "keep_summary_rows={keep_summary_rows}"
+        );
         let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
         assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
         let diagnostic = &wire["error"]["diagnostics"][0];

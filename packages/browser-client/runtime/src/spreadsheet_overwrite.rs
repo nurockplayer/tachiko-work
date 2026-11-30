@@ -20,14 +20,9 @@ pub(super) struct OverwriteProof {
     source: Result<std::sync::Arc<source::Original>, FidelityFinding>,
 }
 
-pub(super) struct SourcePosition {
-    pub(super) header_offset: usize,
-    pub(super) summary_row: Option<usize>,
-}
-
 pub(super) fn remember(
     candidate: Option<&mut DesignerRuntime>,
-    original: Option<(&[u8], Vec<SourcePosition>)>,
+    original: Option<(&[u8], Vec<u32>)>,
     response: &DesignerResponse,
 ) {
     if let (Some(candidate), Some((original, offsets))) = (candidate, original) {
