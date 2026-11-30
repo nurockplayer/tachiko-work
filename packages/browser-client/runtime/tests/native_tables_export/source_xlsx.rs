@@ -240,7 +240,7 @@ fn budget_with_blank(original: &[u8]) -> Vec<u8> {
 fn invoice_without_summary(original: &[u8]) -> Vec<u8> {
     let mut members = parts(original);
     let xml = std::str::from_utf8(&members[FIRST_SHEET]).unwrap();
-    let data_row = xml.replace("<f>SUM(D4:D8)</f><v>197.9</v>", "<f>D8</f><v>30</v>");
+    let data_row = xml.replace(">SUM(D4:D8)</f><v>197.9</v>", ">D8</f><v>30</v>");
     assert_ne!(data_row, xml);
     members.insert(FIRST_SHEET.into(), data_row.into_bytes());
     pack(members)
