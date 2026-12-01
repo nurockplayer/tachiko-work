@@ -1,2 +1,0 @@
-rule	path	item	ceiling
-reason	crates/workspace-engine/src/incremental_preparation_tests.rs	prepared_evaluation_matches_full_validation_for_every_candidate_kind allow(clippy::too_many_lines)	1

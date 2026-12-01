@@ -182,218 +182,242 @@ fn publish(session: &mut ResidentWorkspaceSession, candidate: &Document) {
         .expect("the candidate differs from the installed document");
 }
 
+type CandidateCase = (&'static str, Document, Document);
+
+fn append_value_and_formula_edits(cases: &mut Vec<CandidateCase>, base: &Document) {
+    let mut value_edit = base.clone();
+    set(&mut value_edit, "e1", "g", number(9.0));
+    cases.push(("value edit", base.clone(), value_edit));
+
+    let mut formula_edit = base.clone();
+    set(
+        &mut formula_edit,
+        "e1",
+        "h",
+        Value::Formula(multiply(reference("e1", "g"), literal(3.0))),
+    );
+    cases.push(("formula edit", base.clone(), formula_edit));
+
+    let mut several_edits = base.clone();
+    set(&mut several_edits, "e1", "g", number(4.0));
+    set(&mut several_edits, "e2", "f", Value::Text("changed".into()));
+    several_edits
+        .entities
+        .get_mut(&EntityId::from("e2"))
+        .expect("entity exists")
+        .fields
+        .remove(&FieldId::from("h"));
+    cases.push(("several edits", base.clone(), several_edits));
+}
+
+fn failed_formula_base(base: &Document) -> Document {
+    let mut failed_base = base.clone();
+    set(
+        &mut failed_base,
+        "e1",
+        "h",
+        Value::Formula(divide(literal(1.0), literal(0.0))),
+    );
+    failed_base
+}
+
+fn append_formula_failure_cases(
+    cases: &mut Vec<CandidateCase>,
+    base: &Document,
+    failed_base: &Document,
+) {
+    let mut fixed = failed_base.clone();
+    set(
+        &mut fixed,
+        "e1",
+        "h",
+        Value::Formula(add(reference("e1", "g"), literal(1.0))),
+    );
+    cases.push(("fixes a failing formula", failed_base.clone(), fixed));
+
+    let mut failing = base.clone();
+    set(
+        &mut failing,
+        "e1",
+        "h",
+        Value::Formula(divide(literal(1.0), literal(0.0))),
+    );
+    cases.push(("introduces a division by zero", base.clone(), failing));
+
+    let mut zero_divisor = base.clone();
+    set(&mut zero_divisor, "e2", "g", number(0.0));
+    set(
+        &mut zero_divisor,
+        "e1",
+        "h",
+        Value::Formula(divide(reference("e1", "g"), reference("e2", "g"))),
+    );
+    cases.push(("division by a zero cell", base.clone(), zero_divisor));
+
+    let mut cyclic = base.clone();
+    set(&mut cyclic, "e1", "h", Value::Formula(reference("e1", "h")));
+    cases.push(("formula cycle", base.clone(), cyclic));
+
+    let mut missing_reference = base.clone();
+    set(
+        &mut missing_reference,
+        "e1",
+        "h",
+        Value::Formula(reference("absent", "g")),
+    );
+    cases.push(("reference error", base.clone(), missing_reference));
+}
+
+fn append_entity_membership_cases(cases: &mut Vec<CandidateCase>, base: &Document) {
+    let mut added_entity = base.clone();
+    added_entity.entities.insert(
+        EntityId::from("e3"),
+        row(
+            "e3",
+            "s",
+            BTreeMap::from([
+                ("f".into(), Value::Text("three".into())),
+                ("g".into(), number(3.0)),
+                (
+                    "h".into(),
+                    Value::Formula(add(reference("e3", "g"), literal(1.0))),
+                ),
+            ]),
+        ),
+    );
+    cases.push(("entity added", base.clone(), added_entity));
+
+    let mut with_third = base.clone();
+    with_third.entities.insert(
+        EntityId::from("e3"),
+        row("e3", "s", BTreeMap::from([("g".into(), number(3.0))])),
+    );
+    let mut removed_entity = with_third.clone();
+    removed_entity.entities.remove(&EntityId::from("e3"));
+    cases.push(("entity removed", with_third, removed_entity));
+
+    let mut empty_entity_added = base.clone();
+    empty_entity_added
+        .entities
+        .insert(EntityId::from("empty"), row("empty", "s", BTreeMap::new()));
+    cases.push(("zero-field entity added", base.clone(), empty_entity_added));
+
+    let mut with_empty = base.clone();
+    with_empty
+        .entities
+        .insert(EntityId::from("empty"), row("empty", "s", BTreeMap::new()));
+    let mut empty_entity_removed = with_empty.clone();
+    empty_entity_removed
+        .entities
+        .remove(&EntityId::from("empty"));
+    cases.push((
+        "zero-field entity removed",
+        with_empty,
+        empty_entity_removed,
+    ));
+}
+
+fn append_schema_edit_cases(cases: &mut Vec<CandidateCase>, base: &Document) {
+    let mut field_added = base.clone();
+    field_added
+        .schemas
+        .get_mut(&SchemaId::from("s"))
+        .expect("schema exists")
+        .fields
+        .insert("n".into(), optional_number("n"));
+    set(&mut field_added, "e1", "n", number(7.0));
+    cases.push(("schema field added", base.clone(), field_added));
+
+    let mut with_field = base.clone();
+    with_field
+        .schemas
+        .get_mut(&SchemaId::from("s"))
+        .expect("schema exists")
+        .fields
+        .insert("n".into(), optional_number("n"));
+    set(&mut with_field, "e1", "n", number(7.0));
+    let mut field_removed = with_field.clone();
+    field_removed
+        .schemas
+        .get_mut(&SchemaId::from("s"))
+        .expect("schema exists")
+        .fields
+        .remove(&FieldId::from("n"));
+    field_removed
+        .entities
+        .get_mut(&EntityId::from("e1"))
+        .expect("entity exists")
+        .fields
+        .remove(&FieldId::from("n"));
+    cases.push(("schema field removed", with_field, field_removed));
+
+    let mut retyped = base.clone();
+    retyped
+        .schemas
+        .get_mut(&SchemaId::from("s"))
+        .expect("schema exists")
+        .fields
+        .get_mut(&FieldId::from("g"))
+        .expect("field exists")
+        .field_type = FieldType::Text;
+    cases.push(("schema field retyped", base.clone(), retyped));
+
+    let mut constrained = base.clone();
+    constrained
+        .schemas
+        .get_mut(&SchemaId::from("s"))
+        .expect("schema exists")
+        .fields
+        .get_mut(&FieldId::from("g"))
+        .expect("field exists")
+        .constraint = FieldConstraint::NumberInclusiveRange {
+        min: Number::new(0.0).expect("finite"),
+        max: Number::new(5.0).expect("finite"),
+    };
+    set(&mut constrained, "e2", "g", number(9.0));
+    cases.push(("constraint set", base.clone(), constrained));
+}
+
+fn append_invalid_and_failed_base_cases(
+    cases: &mut Vec<CandidateCase>,
+    base: &Document,
+    failed_base: Document,
+) {
+    let mut invalid_base = base.clone();
+    set(
+        &mut invalid_base,
+        "e1",
+        "g",
+        Value::Text("not a number".into()),
+    );
+    let mut invalid_base_edit = invalid_base.clone();
+    set(
+        &mut invalid_base_edit,
+        "e2",
+        "f",
+        Value::Text("edited".into()),
+    );
+    cases.push(("base itself invalid", invalid_base, invalid_base_edit));
+
+    cases.push(("base itself failed", failed_base.clone(), {
+        let mut edited = failed_base;
+        set(&mut edited, "e1", "g", number(6.0));
+        edited
+    }));
+}
+
 /// Every kind of candidate must reach exactly the report and calculation a
 /// full calculation gives, including the ones that fail to calculate.
-#[allow(clippy::too_many_lines)] // One case table, each case a few lines.
 #[test]
 fn prepared_evaluation_matches_full_validation_for_every_candidate_kind() {
     let base = base_document();
-
-    let cases: Vec<(&str, Document, Document)> = {
-        let mut cases = Vec::new();
-
-        let mut value_edit = base.clone();
-        set(&mut value_edit, "e1", "g", number(9.0));
-        cases.push(("value edit", base.clone(), value_edit));
-
-        let mut formula_edit = base.clone();
-        set(
-            &mut formula_edit,
-            "e1",
-            "h",
-            Value::Formula(multiply(reference("e1", "g"), literal(3.0))),
-        );
-        cases.push(("formula edit", base.clone(), formula_edit));
-
-        let mut several_edits = base.clone();
-        set(&mut several_edits, "e1", "g", number(4.0));
-        set(&mut several_edits, "e2", "f", Value::Text("changed".into()));
-        several_edits
-            .entities
-            .get_mut(&EntityId::from("e2"))
-            .expect("entity exists")
-            .fields
-            .remove(&FieldId::from("h"));
-        cases.push(("several edits", base.clone(), several_edits));
-
-        let mut failed_base = base.clone();
-        set(
-            &mut failed_base,
-            "e1",
-            "h",
-            Value::Formula(divide(literal(1.0), literal(0.0))),
-        );
-        let mut fixed = failed_base.clone();
-        set(
-            &mut fixed,
-            "e1",
-            "h",
-            Value::Formula(add(reference("e1", "g"), literal(1.0))),
-        );
-        cases.push(("fixes a failing formula", failed_base.clone(), fixed));
-
-        let mut failing = base.clone();
-        set(
-            &mut failing,
-            "e1",
-            "h",
-            Value::Formula(divide(literal(1.0), literal(0.0))),
-        );
-        cases.push(("introduces a division by zero", base.clone(), failing));
-
-        let mut zero_divisor = base.clone();
-        set(&mut zero_divisor, "e2", "g", number(0.0));
-        set(
-            &mut zero_divisor,
-            "e1",
-            "h",
-            Value::Formula(divide(reference("e1", "g"), reference("e2", "g"))),
-        );
-        cases.push(("division by a zero cell", base.clone(), zero_divisor));
-
-        let mut cyclic = base.clone();
-        set(&mut cyclic, "e1", "h", Value::Formula(reference("e1", "h")));
-        cases.push(("formula cycle", base.clone(), cyclic));
-
-        let mut missing_reference = base.clone();
-        set(
-            &mut missing_reference,
-            "e1",
-            "h",
-            Value::Formula(reference("absent", "g")),
-        );
-        cases.push(("reference error", base.clone(), missing_reference));
-
-        let mut added_entity = base.clone();
-        added_entity.entities.insert(
-            EntityId::from("e3"),
-            row(
-                "e3",
-                "s",
-                BTreeMap::from([
-                    ("f".into(), Value::Text("three".into())),
-                    ("g".into(), number(3.0)),
-                    (
-                        "h".into(),
-                        Value::Formula(add(reference("e3", "g"), literal(1.0))),
-                    ),
-                ]),
-            ),
-        );
-        cases.push(("entity added", base.clone(), added_entity));
-
-        let mut with_third = base.clone();
-        with_third.entities.insert(
-            EntityId::from("e3"),
-            row("e3", "s", BTreeMap::from([("g".into(), number(3.0))])),
-        );
-        let mut removed_entity = with_third.clone();
-        removed_entity.entities.remove(&EntityId::from("e3"));
-        cases.push(("entity removed", with_third, removed_entity));
-
-        let mut empty_entity_added = base.clone();
-        empty_entity_added
-            .entities
-            .insert(EntityId::from("empty"), row("empty", "s", BTreeMap::new()));
-        cases.push(("zero-field entity added", base.clone(), empty_entity_added));
-
-        let mut with_empty = base.clone();
-        with_empty
-            .entities
-            .insert(EntityId::from("empty"), row("empty", "s", BTreeMap::new()));
-        let mut empty_entity_removed = with_empty.clone();
-        empty_entity_removed
-            .entities
-            .remove(&EntityId::from("empty"));
-        cases.push((
-            "zero-field entity removed",
-            with_empty,
-            empty_entity_removed,
-        ));
-
-        let mut field_added = base.clone();
-        field_added
-            .schemas
-            .get_mut(&SchemaId::from("s"))
-            .expect("schema exists")
-            .fields
-            .insert("n".into(), optional_number("n"));
-        set(&mut field_added, "e1", "n", number(7.0));
-        cases.push(("schema field added", base.clone(), field_added));
-
-        let mut with_field = base.clone();
-        with_field
-            .schemas
-            .get_mut(&SchemaId::from("s"))
-            .expect("schema exists")
-            .fields
-            .insert("n".into(), optional_number("n"));
-        set(&mut with_field, "e1", "n", number(7.0));
-        let mut field_removed = with_field.clone();
-        field_removed
-            .schemas
-            .get_mut(&SchemaId::from("s"))
-            .expect("schema exists")
-            .fields
-            .remove(&FieldId::from("n"));
-        field_removed
-            .entities
-            .get_mut(&EntityId::from("e1"))
-            .expect("entity exists")
-            .fields
-            .remove(&FieldId::from("n"));
-        cases.push(("schema field removed", with_field, field_removed));
-
-        let mut retyped = base.clone();
-        retyped
-            .schemas
-            .get_mut(&SchemaId::from("s"))
-            .expect("schema exists")
-            .fields
-            .get_mut(&FieldId::from("g"))
-            .expect("field exists")
-            .field_type = FieldType::Text;
-        cases.push(("schema field retyped", base.clone(), retyped));
-
-        let mut constrained = base.clone();
-        constrained
-            .schemas
-            .get_mut(&SchemaId::from("s"))
-            .expect("schema exists")
-            .fields
-            .get_mut(&FieldId::from("g"))
-            .expect("field exists")
-            .constraint = FieldConstraint::NumberInclusiveRange {
-            min: Number::new(0.0).expect("finite"),
-            max: Number::new(5.0).expect("finite"),
-        };
-        set(&mut constrained, "e2", "g", number(9.0));
-        cases.push(("constraint set", base.clone(), constrained));
-
-        let mut invalid_base = base.clone();
-        set(
-            &mut invalid_base,
-            "e1",
-            "g",
-            Value::Text("not a number".into()),
-        );
-        let mut invalid_base_edit = invalid_base.clone();
-        set(
-            &mut invalid_base_edit,
-            "e2",
-            "f",
-            Value::Text("edited".into()),
-        );
-        cases.push(("base itself invalid", invalid_base, invalid_base_edit));
-
-        cases.push(("base itself failed", failed_base.clone(), {
-            let mut edited = failed_base;
-            set(&mut edited, "e1", "g", number(6.0));
-            edited
-        }));
-
-        cases
-    };
+    let mut cases = Vec::new();
+    append_value_and_formula_edits(&mut cases, &base);
+    let failed_base = failed_formula_base(&base);
+    append_formula_failure_cases(&mut cases, &base, &failed_base);
+    append_entity_membership_cases(&mut cases, &base);
+    append_schema_edit_cases(&mut cases, &base);
+    append_invalid_and_failed_base_cases(&mut cases, &base, failed_base);
 
     for (label, base, candidate) in cases {
         let session = ResidentWorkspaceSession::new("scope".into(), base);
