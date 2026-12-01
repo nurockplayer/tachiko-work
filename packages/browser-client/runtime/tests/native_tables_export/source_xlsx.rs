@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeMap,
     io::{Cursor, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use serde_json::{Value, json};
@@ -511,11 +511,23 @@ fn check_sparse_edits(name: &str, original: &[u8]) {
     assert_eq!(after[FIRST_SHEET], expected.as_bytes());
 }
 
+fn audit_workbook_path(directory: Option<&Path>, name: &str) -> PathBuf {
+    if let Some(directory) = directory {
+        return directory.join(format!("{name}.xlsx"));
+    }
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR"));
+    match name {
+        "08-work-two-sheets" => runtime.join("../tests/fixtures/interop/ordinary-two-sheet.xlsx"),
+        "09-work-cross-sheet" => runtime.join("../tests/fixtures/interop/reference-two-sheet.xlsx"),
+        // The Sheet cases use the public fixtures from tachiko-sheet at 30b4d65.
+        _ => runtime.join(format!("tests/native_tables_export/fixtures/{name}.xlsx")),
+    }
+}
+
 #[test]
-#[ignore = "requires the Sheet XLSX audit corpus"]
+#[ignore = "runs the full XLSX overwrite audit corpus"]
 fn xlsx_overwrite_audit_corpus() {
-    let directory =
-        std::env::var_os("WORK_XLSX_AUDIT_CORPUS").expect("Sheet audit corpus directory");
+    let directory = std::env::var_os("WORK_XLSX_AUDIT_CORPUS").map(PathBuf::from);
     let mut saved_count = 0;
     for name in [
         "01-sheet-invoice",
@@ -535,7 +547,9 @@ fn xlsx_overwrite_audit_corpus() {
         "22-pivot-like",
         "24-title-and-total",
     ] {
-        let original = std::fs::read(Path::new(&directory).join(format!("{name}.xlsx"))).unwrap();
+        let path = audit_workbook_path(directory.as_deref(), name);
+        let original = std::fs::read(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
         match name {
             "10-department-budget" => check_sparse_edits(name, &budget_with_blank(&original)),
             "01-sheet-invoice" => check_sparse_edits(name, &invoice_without_summary(&original)),
