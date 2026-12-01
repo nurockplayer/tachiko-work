@@ -117,19 +117,19 @@ fn assert_formula_overwrite_and_undo(
     collection: &str,
     index: usize,
     request: DesignerRequest,
-    replacement: StoredValueProjection,
-    result: StoredValueProjection,
+    replacement: &StoredValueProjection,
+    result: &StoredValueProjection,
 ) {
     let before = table(runtime, collection).rows[0].fields[index].clone();
     assert!(before.formula.is_some());
     assert!(matches!(
         before.calculated.as_ref(),
-        Some(CalculationProjection::Value { result: Some(actual), .. }) if *actual == result
+        Some(CalculationProjection::Value { result: Some(actual), .. }) if actual == result
     ));
 
     runtime.handle(request).unwrap();
     let after = &table(runtime, collection).rows[0].fields[index];
-    assert_eq!(after.stored.as_ref(), Some(&replacement));
+    assert_eq!(after.stored.as_ref(), Some(replacement));
     assert!(after.formula.is_none());
 
     history(runtime, false);
@@ -163,10 +163,10 @@ fn overwrite_text_formula(paste: bool) {
         &collection,
         0,
         request,
-        StoredValueProjection::Text {
+        &StoredValueProjection::Text {
             value: "Acme".into(),
         },
-        StoredValueProjection::Text {
+        &StoredValueProjection::Text {
             value: "Bulk".into(),
         },
     );
@@ -209,10 +209,10 @@ fn typed_formula_overwrite_date_edit() {
                 value: "2026-12-24".into(),
             },
         },
-        StoredValueProjection::Date {
+        &StoredValueProjection::Date {
             value: Date::parse("2026-12-24").unwrap(),
         },
-        StoredValueProjection::Date {
+        &StoredValueProjection::Date {
             value: Date::parse("2026-12-01").unwrap(),
         },
     );
