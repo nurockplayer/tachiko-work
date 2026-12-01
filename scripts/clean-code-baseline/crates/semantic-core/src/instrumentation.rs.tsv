@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	crates/semantic-core/src/instrumentation.rs	enabled[cfg(feature="capacity-instrumentation")] allow(clippy::missing_const_for_fn)	1

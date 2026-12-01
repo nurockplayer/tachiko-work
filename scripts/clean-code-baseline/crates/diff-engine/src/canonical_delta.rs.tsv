@@ -1,0 +1,10 @@
+rule	path	item	ceiling
+args	crates/diff-engine/src/canonical_delta.rs	canonical_delta_scoped	6
+body	crates/diff-engine/src/canonical_delta.rs	<CanonicalDirectFact>::ordering_key	71
+body	crates/diff-engine/src/canonical_delta.rs	compare_entity	72
+body	crates/diff-engine/src/canonical_delta.rs	compare_schema	109
+branches	crates/diff-engine/src/canonical_delta.rs	<CanonicalDirectFact>::ordering_key	27
+branches	crates/diff-engine/src/canonical_delta.rs	compare_entity	13
+branches	crates/diff-engine/src/canonical_delta.rs	compare_schema	31
+file	crates/diff-engine/src/canonical_delta.rs		867
+reason	crates/diff-engine/src/canonical_delta.rs	compare_schema allow(clippy::too_many_lines)	1

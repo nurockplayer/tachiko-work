@@ -350,6 +350,13 @@ struct FormulaReasoningSubject<'a> {
     principal: &'a PrincipalId,
 }
 
+#[derive(Clone, Copy)]
+struct ValidationDisclosureInputs<'a> {
+    document_scope: &'a DocumentScopeId,
+    source_document: &'a Document,
+    principal: &'a PrincipalId,
+}
+
 impl PatchLifecycle {
     /// Query one formula through existing formula, validation, and Grant authority.
     ///
@@ -859,15 +866,14 @@ impl PatchLifecycle {
 
     fn complete_validation_projection(
         &self,
-        document_scope: &DocumentScopeId,
-        document: &Document,
+        inputs: ValidationDisclosureInputs<'_>,
         family: OperationFamily,
-        principal: &PrincipalId,
         now: TrustedInstant,
         report: ValidationReport,
     ) -> Option<ValidationReport> {
-        let requirements = document_requirements(document_scope, document, family);
-        self.authorize_query(principal, &requirements, now)
+        let requirements =
+            document_requirements(inputs.document_scope, inputs.source_document, family);
+        self.authorize_query(inputs.principal, &requirements, now)
             .is_ok()
             .then_some(report)
     }
@@ -988,13 +994,6 @@ fn calculation_direct_dependents(outcome: &CalculationOutcome, target: &FieldRef
         CalculationOutcome::Failed(failures) => failures.direct_dependents(target),
     };
     dependents.into_iter().collect()
-}
-
-fn calculation_affected_by(outcome: &CalculationOutcome, target: &FieldRef) -> Vec<FieldRef> {
-    match outcome {
-        CalculationOutcome::Complete(calculation) => calculation.affected_by(target),
-        CalculationOutcome::Failed(failures) => failures.affected_by(target),
-    }
 }
 
 /// The projected calculation outcome of one field.

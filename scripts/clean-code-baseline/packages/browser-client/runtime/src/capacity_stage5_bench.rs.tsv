@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	packages/browser-client/runtime/src/capacity_stage5_bench.rs	capacity_stage5_qualification allow(clippy::assertions_on_constants)	1

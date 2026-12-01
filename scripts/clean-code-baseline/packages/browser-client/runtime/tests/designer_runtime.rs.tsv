@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	packages/browser-client/runtime/tests/designer_runtime.rs	budget_open_and_formula_updates_use_the_authoritative_cross_collection_lifecycle allow(clippy::too_many_lines)	1
