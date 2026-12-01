@@ -203,7 +203,7 @@ fn typed_functions_and_comparisons_use_reference_types() {
         .unwrap();
     output.field_type = FieldType::Text;
     for source in [
-        r#"IF(4>=4,[.quantity],0)"#,
+        r"IF(4>=4,[.quantity],0)",
         r#"TEXT([.category],"0")"#,
         r#"TEXT(DATE([.d],11,1),"0")"#,
         r#"IF([.category]=[.quantity],"Equal","Different")"#,
