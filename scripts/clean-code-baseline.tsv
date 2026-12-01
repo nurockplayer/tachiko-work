@@ -566,7 +566,6 @@ reason	crates/formula-engine/src/lib.rs	bind_round_digits allow(clippy::cast_pos
 reason	crates/formula-engine/src/lib.rs	pregraph_failures allow(clippy::too_many_lines)	1
 reason	crates/formula-engine/src/lib.rs	render_bound allow(clippy::too_many_lines)	1
 reason	crates/formula-engine/tests/conditional_aggregate.rs	a_criterion_can_read_another_cell allow(clippy::too_many_lines)	1
-reason	crates/formula-engine/tests/conditional_aggregate.rs	document allow(clippy::too_many_lines)	1
 reason	crates/formula-engine/tests/conditional_aggregate.rs	incremental_calculation_equals_full allow(clippy::too_many_lines)	1
 reason	crates/formula-engine/tests/conditional_aggregate.rs	value allow(clippy::unnecessary_wraps)	1
 reason	crates/semantic-core/src/instrumentation.rs	enabled[cfg(feature="capacity-instrumentation")] allow(clippy::missing_const_for_fn)	1
