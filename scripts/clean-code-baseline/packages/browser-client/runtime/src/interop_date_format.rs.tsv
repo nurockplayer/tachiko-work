@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+args	packages/browser-client/runtime/src/interop_date_format.rs	cell_style	6

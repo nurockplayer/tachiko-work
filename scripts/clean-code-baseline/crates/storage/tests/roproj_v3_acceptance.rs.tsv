@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	crates/storage/tests/roproj_v3_acceptance.rs	field_member_order_and_constraint_bytes_are_fixed allow(clippy::unicode_not_nfc)	1

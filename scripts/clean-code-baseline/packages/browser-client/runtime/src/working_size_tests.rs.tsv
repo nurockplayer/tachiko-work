@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	packages/browser-client/runtime/src/working_size_tests.rs	allow(clippy::too_many_lines)	1

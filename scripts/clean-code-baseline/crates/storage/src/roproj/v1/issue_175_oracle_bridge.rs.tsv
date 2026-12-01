@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	issue_175_admit_a0_a1 allow(dead_code) cfg_attr(test)	1

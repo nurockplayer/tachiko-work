@@ -1,0 +1,9 @@
+rule	path	item	ceiling
+args	crates/diff-engine/src/lib.rs	compare_entities	6
+body	crates/diff-engine/src/lib.rs	<SemanticDiff>::render_text	75
+body	crates/diff-engine/src/lib.rs	render_change	91
+branches	crates/diff-engine/src/lib.rs	compare_entities	15
+branches	crates/diff-engine/src/lib.rs	compare_schema	17
+branches	crates/diff-engine/src/lib.rs	render_change	17
+branches	crates/diff-engine/src/lib.rs	require_diff_supported	17
+file	crates/diff-engine/src/lib.rs		974

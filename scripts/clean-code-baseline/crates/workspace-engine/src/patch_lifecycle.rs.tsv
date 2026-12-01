@@ -1,0 +1,86 @@
+rule	path	item	ceiling
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::approve	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::authorize_publication_boundary	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::evaluate_candidate	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::evaluate_candidate_v2	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::execute	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::execute_profile	7
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::execute_v2	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::finalize_evaluation	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::new	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::new_v2	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::new_with_profile	7
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_collection	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_entity	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_schema_field	7
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_remove_collection	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_remove_schema_field	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_rename_schema_field	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::preview	7
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::preview_profile	10
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::preview_proposal_witnessed	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::preview_v2	7
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::preview_v2_proposal_witnessed	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::preview_v2_witnessed	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::preview_witnessed	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::propose	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::propose_inner	9
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::propose_prepared	7
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::propose_prepared_witnessed	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::require_execution_approval_active	7
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::restore_after_publication_failure	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::validate_execution_approval	6
+args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::verify_publication	7
+body	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_change_disclosures	156
+body	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_command_disclosures	118
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchBodyIndex>::new	97
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::approve	69
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::evaluate_candidate	80
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::evaluate_candidate_v2	99
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::execute_profile	187
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::keyed_grouped_sum_query_disclosures	80
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_collection	77
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_entity	64
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_schema_field	98
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_candidate	497
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_remove_collection	68
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_remove_schema_field	143
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::preview_profile	75
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::propose_inner	174
+body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::publish_candidate	84
+body	crates/workspace-engine/src/patch_lifecycle.rs	admit_command_names	88
+body	crates/workspace-engine/src/patch_lifecycle.rs	command_payload_approx_bytes	82
+body	crates/workspace-engine/src/patch_lifecycle.rs	scope_covers	68
+branches	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_calculation_dependency_disclosures	14
+branches	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_change_disclosures	64
+branches	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_command_disclosures	32
+branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchBodyIndex>::new	15
+branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::execute_profile	34
+branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::keyed_grouped_sum_query_disclosures	15
+branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_append_schema_field	14
+branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_candidate	93
+branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_remove_schema_field	21
+branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::propose_inner	27
+branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::restore_after_publication_failure	13
+branches	crates/workspace-engine/src/patch_lifecycle.rs	admit_command_names	16
+branches	crates/workspace-engine/src/patch_lifecycle.rs	command_payload_approx_bytes	21
+branches	crates/workspace-engine/src/patch_lifecycle.rs	duplicate_constraint_write	22
+depth	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_change_disclosures	4
+depth	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_command_disclosures	4
+depth	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::insert_keyed_grouped_sum_formula_roots	4
+depth	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_candidate	4
+file	crates/workspace-engine/src/patch_lifecycle.rs		6758
+inline-test	crates/workspace-engine/src/patch_lifecycle.rs	calculated_date_formula_impacts_reach_patch_evidence	21
+inline-test	crates/workspace-engine/src/patch_lifecycle.rs	disclosure_slot_walk_count[cfg(test)]	22
+inline-test	crates/workspace-engine/src/patch_lifecycle.rs	tests[cfg(test)]	1415
+pub	crates/workspace-engine/src/patch_lifecycle.rs		186
+reason	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_change_disclosures allow(clippy::too_many_lines)	1
+reason	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_command_disclosures allow(clippy::too_many_lines)	1
+reason	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::execute_profile allow(clippy::too_many_lines)	1
+reason	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_candidate allow(clippy::too_many_lines)	1
+reason	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_remove_schema_field allow(clippy::too_many_lines)	1
+reason	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::preview_profile allow(clippy::too_many_arguments)	1
+reason	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::propose_inner allow(clippy::too_many_arguments)	1
+reason	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::propose_inner allow(clippy::too_many_lines)	1
+reason	crates/workspace-engine/src/patch_lifecycle.rs	tests[cfg(test)]::keyed_grouped_sum_document allow(clippy::too_many_lines)	1
+reason	crates/workspace-engine/src/patch_lifecycle.rs	tests[cfg(test)]::nested_storage_grows_the_weight allow(clippy::too_many_lines)	1

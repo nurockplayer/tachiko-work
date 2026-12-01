@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	packages/browser-client/runtime/tests/imported_structural_export.rs	imported_style_inventory_refuses_before_excel_format_resource_limits allow(clippy::too_many_lines)	1

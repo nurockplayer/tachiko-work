@@ -1,0 +1,3 @@
+rule	path	item	ceiling
+reason	packages/browser-client/runtime/tests/v3_acceptance_fixtures/mod.rs	inspect_existing_api allow(dead_code)	1
+reason	packages/browser-client/runtime/tests/v3_acceptance_fixtures/mod.rs	open_existing_api allow(dead_code)	1

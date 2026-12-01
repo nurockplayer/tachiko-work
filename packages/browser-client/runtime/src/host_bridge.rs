@@ -707,6 +707,7 @@ fn import_spreadsheet(
     let workbook = request.source(project, retained, |format, options, working| {
         import_source(project, format, options, working)
     })?;
+    let original = request.overwrite_source(project, &workbook);
     let mut result = match request.profile {
         None => {
             let (candidate, imported) =
@@ -734,11 +735,7 @@ fn import_spreadsheet(
             }
         }
     };
-    crate::spreadsheet_overwrite::remember(
-        result.candidate.as_mut(),
-        request.original(project),
-        &result.response,
-    );
+    crate::spreadsheet_overwrite::remember(result.candidate.as_mut(), original, &result.response);
     Ok(result)
 }
 
