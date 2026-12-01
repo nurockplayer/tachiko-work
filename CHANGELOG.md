@@ -6,6 +6,9 @@ All notable changes to Tachiko Work are documented in this file.
 
 - Preserve the opened XLSX when saving edits to blank cells, appended rows,
   and cleared values in place (#978).
+- Type text-returning `IF`, `TEXT`, and `DATE` formulas. Save them in
+  `.roproj/v4` or a portable package with a v4 payload and keep live
+  Excel-equivalent formulas and their cached results on XLSX export.
 - Keep exact-match lookup formulas in XLSX when Excel can reproduce the
   cached result, including Sheet N16's missing-key `#N/A`.
 

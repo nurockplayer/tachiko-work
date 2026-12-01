@@ -1,3 +1,6 @@
+mod expression_children;
+mod typed_expression;
+
 use std::{
     borrow::Borrow,
     cmp::Ordering,
@@ -838,6 +841,12 @@ pub struct ColumnCriterion {
 pub enum Expression {
     DeletedReference {},
     Number(Number),
+    TextLiteral(String),
+    TextFormat {
+        value: Box<Self>,
+        format: String,
+    },
+    DateConstructor(Box<[Self; 3]>),
     Reference(FieldRef),
     // The formula owner's own field: the entity is resolved from the formula
     // that contains this node, so the node stores only the field identity and
@@ -959,6 +968,10 @@ impl DatePartKind {
 pub enum FormulaExpressionType {
     Number,
     Condition,
+    Text,
+    Date,
+    Boolean,
+    Any,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -987,193 +1000,16 @@ impl ComparisonOperator {
 }
 
 impl Expression {
-    /// Direct children in evaluation order, including both conditional branches.
-    #[must_use]
-    pub fn children(&self) -> Vec<&Self> {
-        match self {
-            Self::Number(_)
-            | Self::DeletedReference {}
-            | Self::Reference(_)
-            | Self::SameRowReference(_)
-            | Self::AnchoredReference(_)
-            | Self::AnchoredSameRowReference(_)
-            | Self::ColumnTotal(_)
-            | Self::ColumnAggregate { .. } => Vec::new(),
-            Self::Lookup {
-                key, if_missing, ..
-            } => std::iter::once(key.as_ref())
-                .chain(if_missing.as_deref())
-                .collect(),
-            Self::ColumnConditional { criteria, .. } => criteria
-                .iter()
-                .filter_map(|criterion| criterion.value.as_deref())
-                .collect(),
-            Self::Add { left, right }
-            | Self::Subtract { left, right }
-            | Self::Multiply { left, right }
-            | Self::Divide { left, right }
-            | Self::Minimum { left, right }
-            | Self::Maximum { left, right }
-            | Self::Compare { left, right, .. } => vec![left, right],
-            Self::If {
-                condition,
-                then_value,
-                else_value,
-            } => vec![condition, then_value, else_value],
-            Self::IfError { value, fallback } => vec![value, fallback],
-            Self::Days { end, start } => vec![end, start],
-            Self::And(arguments) | Self::Or(arguments) => arguments.iter().collect(),
-            Self::Not(value)
-            | Self::Abs(value)
-            | Self::Round { value, .. }
-            | Self::RoundUp { value, .. }
-            | Self::RoundDown { value, .. }
-            | Self::DatePart { operand: value, .. }
-            | Self::Weekday { operand: value, .. }
-            | Self::IsBlank(value) => vec![value],
-        }
-    }
-
-    /// Mutable children for identity-preserving formula remapping.
-    pub fn children_mut(&mut self) -> Vec<&mut Self> {
-        match self {
-            Self::Number(_)
-            | Self::DeletedReference {}
-            | Self::Reference(_)
-            | Self::SameRowReference(_)
-            | Self::AnchoredReference(_)
-            | Self::AnchoredSameRowReference(_)
-            | Self::ColumnTotal(_)
-            | Self::ColumnAggregate { .. } => Vec::new(),
-            Self::Lookup {
-                key, if_missing, ..
-            } => std::iter::once(key.as_mut())
-                .chain(if_missing.as_deref_mut())
-                .collect(),
-            Self::ColumnConditional { criteria, .. } => criteria
-                .iter_mut()
-                .filter_map(|criterion| criterion.value.as_deref_mut())
-                .collect(),
-            Self::Add { left, right }
-            | Self::Subtract { left, right }
-            | Self::Multiply { left, right }
-            | Self::Divide { left, right }
-            | Self::Minimum { left, right }
-            | Self::Maximum { left, right }
-            | Self::Compare { left, right, .. } => vec![left, right],
-            Self::If {
-                condition,
-                then_value,
-                else_value,
-            } => vec![condition, then_value, else_value],
-            Self::IfError { value, fallback } => vec![value, fallback],
-            Self::Days { end, start } => vec![end, start],
-            Self::And(arguments) | Self::Or(arguments) => arguments.iter_mut().collect(),
-            Self::Not(value)
-            | Self::Abs(value)
-            | Self::Round { value, .. }
-            | Self::RoundUp { value, .. }
-            | Self::RoundDown { value, .. }
-            | Self::DatePart { operand: value, .. }
-            | Self::Weekday { operand: value, .. }
-            | Self::IsBlank(value) => vec![value],
-        }
-    }
-    const fn is_reference_operand(&self) -> bool {
-        matches!(
-            self,
-            Self::Reference(_)
-                | Self::SameRowReference(_)
-                | Self::AnchoredReference(_)
-                | Self::AnchoredSameRowReference(_)
-                | Self::DeletedReference {}
-        )
-    }
-
     /// Infer the non-value condition type after structural bounds are checked.
     #[must_use]
     pub fn expression_type(&self) -> Option<FormulaExpressionType> {
         self.expression_type_with_auto(false)
     }
 
-    /// Infer expression shape with Auto cells admitting tagged conditions and values.
+    /// Infer expression shape without a document snapshot.
     #[must_use]
     pub fn expression_type_with_auto(&self, auto: bool) -> Option<FormulaExpressionType> {
-        use FormulaExpressionType::{Condition, Number};
-        let valid = |operand: &Self, expected| {
-            operand
-                .expression_type_with_auto(auto)
-                .is_some_and(|kind| auto || kind == expected)
-        };
-        match self {
-            Self::Number(_)
-            | Self::DeletedReference {}
-            | Self::Reference(_)
-            | Self::SameRowReference(_)
-            | Self::AnchoredReference(_)
-            | Self::AnchoredSameRowReference(_)
-            | Self::ColumnTotal(_)
-            | Self::ColumnAggregate { .. } => Some(Number),
-            Self::Lookup {
-                key, if_missing, ..
-            } => (valid(key, Number)
-                && if_missing
-                    .as_deref()
-                    .is_none_or(|value| valid(value, Number)))
-            .then_some(Number),
-            Self::ColumnConditional { criteria, .. } => criteria
-                .iter()
-                .all(|criterion| {
-                    criterion
-                        .value
-                        .as_deref()
-                        .is_none_or(|expression| valid(expression, Number))
-                })
-                .then_some(Number),
-            Self::Add { left, right }
-            | Self::Subtract { left, right }
-            | Self::Multiply { left, right }
-            | Self::Divide { left, right }
-            | Self::Minimum { left, right }
-            | Self::Maximum { left, right } => {
-                (valid(left, Number) && valid(right, Number)).then_some(Number)
-            }
-            Self::Compare { left, right, .. } => {
-                (valid(left, Number) && valid(right, Number)).then_some(Condition)
-            }
-            Self::If {
-                condition,
-                then_value,
-                else_value,
-            } => (valid(condition, Condition)
-                && valid(then_value, Number)
-                && valid(else_value, Number))
-            .then_some(Number),
-            Self::And(arguments) | Self::Or(arguments) => (!arguments.is_empty()
-                && arguments.iter().all(|argument| valid(argument, Condition)))
-            .then_some(Condition),
-            Self::IfError { value, fallback } => {
-                (valid(value, Number) && valid(fallback, Number)).then_some(Number)
-            }
-            Self::Not(value) => (valid(value, Condition)).then_some(Condition),
-            Self::Abs(value) => (valid(value, Number)).then_some(Number),
-            Self::Round { value, digits }
-            | Self::RoundUp { value, digits }
-            | Self::RoundDown { value, digits } => {
-                (*digits <= 10 && valid(value, Number)).then_some(Number)
-            }
-            Self::DatePart { operand, .. } => operand.is_reference_operand().then_some(Number),
-            Self::Weekday {
-                operand,
-                return_type,
-            } => {
-                ((1..=3).contains(return_type) && operand.is_reference_operand()).then_some(Number)
-            }
-            Self::Days { end, start } => {
-                (end.is_reference_operand() && start.is_reference_operand()).then_some(Number)
-            }
-            Self::IsBlank(value) => value.is_reference_operand().then_some(Condition),
-        }
+        self.expression_type_with_references(auto, &|_| FormulaExpressionType::Any)
     }
 
     /// References whose value is read on every evaluation: everything except
@@ -1254,12 +1090,7 @@ impl Expression {
                         }
                     }
                 }
-                _ => pending.extend(
-                    node.children()
-                        .into_iter()
-                        .rev()
-                        .map(|child| (child, numeric)),
-                ),
+                _ => pending.extend(node.child_reference_uses(numeric)),
             }
         }
         uses

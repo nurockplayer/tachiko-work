@@ -1,5 +1,10 @@
 //! Storage-owned `.roproj/v3` DTOs and canonical tree codec.
 
+mod current;
+mod typed;
+use current::check_expression_version;
+pub use current::{decode_current, document_version, encode_current};
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     convert::Infallible,
@@ -24,6 +29,7 @@ use crate::{
 };
 
 pub const ROPROJ_V3_FORMAT_VERSION: u32 = 3;
+pub const ROPROJ_V4_FORMAT_VERSION: u32 = 4;
 // A deepest valid entity is: entity -> fields -> value -> 63 conditional
 // aggregates, each adding `args`, `criteria`, a criterion and the expression
 // under `value`, then a last conditional whose innermost container is a
@@ -127,7 +133,7 @@ impl CanonicalRoProjectV3 {
         files: Vec<(String, Vec<u8>)>,
         profile: impl FnOnce(&Document) -> Result<(), E>,
     ) -> Result<(Self, Document), CanonicalRoProjectV3AdmissionError<E>> {
-        Self::admit_files(files, profile, |error| {
+        Self::admit_files(files, ROPROJ_V3_FORMAT_VERSION, profile, |error| {
             FormatError::InvalidRoProjectRepresentation {
                 message: format!("invalid keyed grouped-sum definition: {error}"),
             }
@@ -140,7 +146,12 @@ impl CanonicalRoProjectV3 {
         files: Vec<(String, Vec<u8>)>,
         definition_error: impl FnOnce(KeyedGroupedSumDefinitionError) -> FormatError,
     ) -> Result<Self, FormatError> {
-        match Self::admit_files(files, |_| Ok::<(), Infallible>(()), definition_error) {
+        match Self::admit_files(
+            files,
+            ROPROJ_V4_FORMAT_VERSION,
+            |_| Ok::<(), Infallible>(()),
+            definition_error,
+        ) {
             Ok((tree, _)) => Ok(tree),
             Err(CanonicalRoProjectV3AdmissionError::Format(error)) => Err(error),
             Err(CanonicalRoProjectV3AdmissionError::Profile(never)) => match never {},
@@ -149,6 +160,7 @@ impl CanonicalRoProjectV3 {
 
     fn admit_files<E>(
         files: Vec<(String, Vec<u8>)>,
+        supported: u32,
         profile: impl FnOnce(&Document) -> Result<(), E>,
         definition_error: impl FnOnce(KeyedGroupedSumDefinitionError) -> FormatError,
     ) -> Result<(Self, Document), CanonicalRoProjectV3AdmissionError<E>> {
@@ -183,8 +195,8 @@ impl CanonicalRoProjectV3 {
         let tree = CanonicalRoProjectV3 {
             files: canonical_files,
         };
-        let (document, collection_order) =
-            decode_unvalidated(&tree).map_err(CanonicalRoProjectV3AdmissionError::Format)?;
+        let (document, collection_order, version) = decode_unvalidated(&tree, supported)
+            .map_err(CanonicalRoProjectV3AdmissionError::Format)?;
         profile(&document).map_err(CanonicalRoProjectV3AdmissionError::Profile)?;
         check_v3_document(&document).map_err(CanonicalRoProjectV3AdmissionError::Format)?;
         validate_semantic_expression_limits(&document)
@@ -198,7 +210,7 @@ impl CanonicalRoProjectV3 {
                 .map_err(|error| presentation_error(&error))
                 .map_err(CanonicalRoProjectV3AdmissionError::Format)?;
         }
-        let expected = encode_validated(&document, &collection_order)
+        let expected = encode_validated(&document, &collection_order, version)
             .map_err(CanonicalRoProjectV3AdmissionError::Format)?;
         // `decode_presentation` already proved the optional member canonical, so
         // only the required nineteen files participate in this comparison.
@@ -221,7 +233,7 @@ impl CanonicalRoProjectV3 {
             Some(bytes) => decode_presentation(bytes)?,
             None => PresentationStore::default(),
         };
-        store.collection_order = decode_manifest(self.files[0].bytes())?
+        store.collection_order = decode_manifest(self.files[0].bytes(), ROPROJ_V4_FORMAT_VERSION)?
             .collection_order
             .unwrap_or_default()
             .into_iter()
@@ -427,6 +439,9 @@ enum ValueV3 {
 pub(crate) enum ExpressionV3 {
     DeletedReference {},
     Number(NumberV3),
+    TextLiteral(String),
+    TextFormat(TextFormatArguments),
+    DateConstructor(Box<[ExpressionV3; 3]>),
     Reference(FieldRefV3),
     SameRowReference(String),
     AnchoredReference(FieldRefV3),
@@ -455,6 +470,13 @@ pub(crate) enum ExpressionV3 {
     Weekday(WeekdayArgumentsV3),
     Days(DaysArgumentsV3),
     IsBlank(Box<ExpressionV3>),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TextFormatArguments {
+    value: Box<ExpressionV3>,
+    format: String,
 }
 
 #[derive(Deserialize)]
@@ -671,13 +693,15 @@ impl DefinitionV3 {
 /// Returns [`FormatError::InvalidDocument`] when semantic validation fails or
 /// [`FormatError::Json`] when canonical JSON string encoding fails.
 pub fn encode(document: &Document) -> Result<CanonicalRoProjectV3, FormatError> {
-    encode_with_collection_order(document, &[])
+    encode_with_collection_order(document, &[], ROPROJ_V3_FORMAT_VERSION)
 }
 
 fn encode_with_collection_order(
     document: &Document,
     order: &[SchemaId],
+    version: u32,
 ) -> Result<CanonicalRoProjectV3, FormatError> {
+    check_expression_version(document, version)?;
     check_v3_document(document)?;
     validate_semantic_expression_limits(document)?;
     validate_keyed_grouped_sum_definitions(document).map_err(|error| {
@@ -686,14 +710,16 @@ fn encode_with_collection_order(
         }
     })?;
     validate_collection_order(document, order)?;
-    encode_validated(document, order)
+    encode_validated(document, order, version)
 }
 
 fn encode_validated(
     document: &Document,
     order: &[SchemaId],
+    version: u32,
 ) -> Result<CanonicalRoProjectV3, FormatError> {
-    let manifest = ManifestV3::from_semantic(document, order);
+    let mut manifest = ManifestV3::from_semantic(document, order);
+    manifest.format_version = version;
     let mut schemas = document
         .schemas
         .values()
@@ -748,7 +774,11 @@ fn encode_validated(
 /// representation error, or [`FormatError::InvalidDocument`] when semantic
 /// validation fails.
 pub fn decode(tree: &CanonicalRoProjectV3) -> Result<Document, FormatError> {
-    let (document, _) = decode_unvalidated(tree)?;
+    decode_with_limit(tree, ROPROJ_V3_FORMAT_VERSION)
+}
+
+fn decode_with_limit(tree: &CanonicalRoProjectV3, supported: u32) -> Result<Document, FormatError> {
+    let (document, _, _) = decode_unvalidated(tree, supported)?;
     check_v3_document(&document)?;
     validate_semantic_expression_limits(&document)?;
     Ok(document)
@@ -767,8 +797,16 @@ pub fn encode_with_presentation(
     document: &Document,
     store: &PresentationStore,
 ) -> Result<CanonicalRoProjectV3, FormatError> {
+    encode_presented(document, store, ROPROJ_V3_FORMAT_VERSION)
+}
+
+fn encode_presented(
+    document: &Document,
+    store: &PresentationStore,
+    version: u32,
+) -> Result<CanonicalRoProjectV3, FormatError> {
     validate_presentation(store, document).map_err(|error| presentation_error(&error))?;
-    let mut tree = encode_with_collection_order(document, &store.collection_order)?;
+    let mut tree = encode_with_collection_order(document, &store.collection_order, version)?;
     if let Some(bytes) = encode_presentation(store)? {
         tree.files.push(CanonicalRoProjectFileV3 {
             path: ROPROJ_V3_PRESENTATION_PATH.to_owned(),
@@ -833,12 +871,16 @@ pub fn migrate_v2(
 
 fn decode_unvalidated(
     tree: &CanonicalRoProjectV3,
-) -> Result<(Document, Vec<SchemaId>), FormatError> {
-    let manifest = decode_manifest(tree.file(ROPROJ_V3_PATHS[0]).ok_or_else(|| {
-        FormatError::InvalidRoProjectRepresentation {
-            message: "canonical tree is missing manifest.json".to_owned(),
-        }
-    })?)?;
+    supported: u32,
+) -> Result<(Document, Vec<SchemaId>, u32), FormatError> {
+    let manifest = decode_manifest(
+        tree.file(ROPROJ_V3_PATHS[0]).ok_or_else(|| {
+            FormatError::InvalidRoProjectRepresentation {
+                message: "canonical tree is missing manifest.json".to_owned(),
+            }
+        })?,
+        supported,
+    )?;
     let schemas: Vec<SchemaV3> = decode_json_file(
         ROPROJ_V3_PATHS[1],
         tree.file(ROPROJ_V3_PATHS[1]).ok_or_else(|| {
@@ -861,6 +903,7 @@ fn decode_unvalidated(
         entities,
         keyed_grouped_sum_definitions: definitions,
     };
+    check_expression_version(&document, manifest.format_version)?;
     let order = manifest
         .collection_order
         .unwrap_or_default()
@@ -868,7 +911,7 @@ fn decode_unvalidated(
         .map(SchemaId::from)
         .collect::<Vec<_>>();
     validate_collection_order(&document, &order)?;
-    Ok((document, order))
+    Ok((document, order, manifest.format_version))
 }
 
 fn validate_collection_order(document: &Document, order: &[SchemaId]) -> Result<(), FormatError> {
@@ -896,7 +939,7 @@ fn check_v3_document(document: &Document) -> Result<(), FormatError> {
     }
 }
 
-fn decode_manifest(bytes: &[u8]) -> Result<ManifestV3, FormatError> {
+fn decode_manifest(bytes: &[u8], supported: u32) -> Result<ManifestV3, FormatError> {
     let path = ROPROJ_V3_PATHS[0];
     let source = utf8(path, bytes)?;
     let inspection = inspect_roproj(source, ROPROJ_V3_MAX_JSON_NESTING)
@@ -920,10 +963,10 @@ fn decode_manifest(bytes: &[u8]) -> Result<ManifestV3, FormatError> {
     if version == 0 {
         return Err(FormatError::RoProjectVersionMalformed);
     }
-    if version != ROPROJ_V3_FORMAT_VERSION {
+    if !(ROPROJ_V3_FORMAT_VERSION..=supported).contains(&version) {
         return Err(FormatError::UnsupportedRoProjectVersion {
             found: version,
-            supported: ROPROJ_V3_FORMAT_VERSION,
+            supported,
         });
     }
     let manifest: ManifestV3 = serde_json::from_value(value).map_err(|error| {
@@ -931,7 +974,7 @@ fn decode_manifest(bytes: &[u8]) -> Result<ManifestV3, FormatError> {
             message: format!("manifest.json does not match .roproj/v3: {error}"),
         }
     })?;
-    if manifest.format != "tachiko.roproj" || manifest.format_version != ROPROJ_V3_FORMAT_VERSION {
+    if manifest.format != "tachiko.roproj" || manifest.format_version != version {
         return Err(FormatError::RoProjectVersionMalformed);
     }
     require_id("document id", &manifest.document.id)?;
@@ -1340,28 +1383,18 @@ impl ExpressionV3 {
                     }
                     stack.push((&arguments.value, depth + 1));
                 }
-                Self::DatePart(args) => {
-                    require_wire_operand(&args.operand, "date function")?;
-                    stack.push((&args.operand, depth + 1));
-                }
-                Self::Weekday(args) => {
-                    require_wire_operand(&args.operand, "date function")?;
-                    if !(1..=3).contains(&args.return_type) {
-                        return invalid_representation("invalid WEEKDAY return_type".to_owned());
-                    }
-                    stack.push((&args.operand, depth + 1));
-                }
-                Self::Days(args) => {
-                    require_wire_operand(&args.end, "date function")?;
-                    require_wire_operand(&args.start, "date function")?;
-                    stack.push((&args.start, depth + 1));
-                    stack.push((&args.end, depth + 1));
+                Self::DatePart(_)
+                | Self::Weekday(_)
+                | Self::Days(_)
+                | Self::TextFormat(_)
+                | Self::DateConstructor(_) => {
+                    node.push_typed_children(depth, &mut stack)?;
                 }
                 Self::IsBlank(expression) => {
                     require_wire_operand(expression, "ISBLANK")?;
                     stack.push((expression, depth + 1));
                 }
-                Self::Number(_) | Self::DeletedReference {} => {}
+                Self::Number(_) | Self::TextLiteral(_) | Self::DeletedReference {} => {}
             }
         }
         Ok(())
@@ -1441,18 +1474,12 @@ impl ExpressionV3 {
                 value: Box::new(arguments.value.into_semantic()?),
                 digits: arguments.digits,
             },
-            Self::DatePart(args) => Expression::DatePart {
-                part: args.part,
-                operand: Box::new(args.operand.into_semantic()?),
-            },
-            Self::Weekday(args) => Expression::Weekday {
-                operand: Box::new(args.operand.into_semantic()?),
-                return_type: args.return_type,
-            },
-            Self::Days(args) => Expression::Days {
-                end: Box::new(args.end.into_semantic()?),
-                start: Box::new(args.start.into_semantic()?),
-            },
+            expression @ (Self::DatePart(_)
+            | Self::Weekday(_)
+            | Self::Days(_)
+            | Self::TextLiteral(_)
+            | Self::TextFormat(_)
+            | Self::DateConstructor(_)) => expression.typed_into_semantic()?,
             Self::IsBlank(expression) => Expression::IsBlank(Box::new(expression.into_semantic()?)),
         })
     }
@@ -1814,21 +1841,12 @@ impl ExpressionV3 {
                 value: Box::new(Self::from_semantic(value)),
                 digits: *digits,
             }),
-            Expression::DatePart { part, operand } => Self::DatePart(DatePartArgumentsV3 {
-                part: *part,
-                operand: Box::new(Self::from_semantic(operand)),
-            }),
-            Expression::Weekday {
-                operand,
-                return_type,
-            } => Self::Weekday(WeekdayArgumentsV3 {
-                operand: Box::new(Self::from_semantic(operand)),
-                return_type: *return_type,
-            }),
-            Expression::Days { end, start } => Self::Days(DaysArgumentsV3 {
-                end: Box::new(Self::from_semantic(end)),
-                start: Box::new(Self::from_semantic(start)),
-            }),
+            Expression::DatePart { .. }
+            | Expression::Weekday { .. }
+            | Expression::Days { .. }
+            | Expression::TextLiteral(_)
+            | Expression::TextFormat { .. }
+            | Expression::DateConstructor(_) => Self::typed_from_semantic(expression),
             Expression::IsBlank(expression) => {
                 Self::IsBlank(Box::new(Self::from_semantic(expression)))
             }
@@ -2415,41 +2433,12 @@ pub(crate) fn write_expression(
             compact_member_prefix(output, "args")?;
             write_expression(output, expression)?;
         }
-        ExpressionV3::DatePart(args) => {
-            compact_member_string(output, "op", "date_part", true)?;
-            compact_member_prefix(output, "args")?;
-            output.push('{');
-            compact_member_string(output, "part", args.part.as_str(), true)?;
-            compact_member_prefix(output, "operand")?;
-            write_expression(output, &args.operand)?;
-            output.push('}');
-        }
-        ExpressionV3::Weekday(args) => {
-            compact_member_string(output, "op", "weekday", true)?;
-            compact_member_prefix(output, "args")?;
-            output.push('{');
-            compact_member_prefix(output, "operand")?;
-            write_expression(output, &args.operand)?;
-            output.push(',');
-            compact_member_number(
-                output,
-                "return_type",
-                NumberV3(f64::from(args.return_type)),
-                false,
-            )?;
-            output.push('}');
-        }
-        ExpressionV3::Days(args) => {
-            compact_member_string(output, "op", "days", true)?;
-            compact_member_prefix(output, "args")?;
-            output.push('{');
-            compact_member_prefix(output, "end")?;
-            write_expression(output, &args.end)?;
-            output.push(',');
-            compact_member_prefix(output, "start")?;
-            write_expression(output, &args.start)?;
-            output.push('}');
-        }
+        ExpressionV3::DatePart(_)
+        | ExpressionV3::Weekday(_)
+        | ExpressionV3::Days(_)
+        | ExpressionV3::TextLiteral(_)
+        | ExpressionV3::TextFormat(_)
+        | ExpressionV3::DateConstructor(_) => typed::write_typed(output, expression)?,
         ExpressionV3::IsBlank(expression) => {
             compact_member_string(output, "op", "is_blank", true)?;
             compact_member_prefix(output, "args")?;
@@ -2656,90 +2645,29 @@ fn validate_semantic_expression_limits(document: &Document) -> Result<(), Format
                         "formula expression exceeds {MAX_EXPRESSION_NODES}-node limit"
                     ));
                 }
-                match node {
-                    Expression::Add { left, right }
-                    | Expression::Subtract { left, right }
-                    | Expression::Multiply { left, right }
-                    | Expression::Divide { left, right }
-                    | Expression::Minimum { left, right }
-                    | Expression::Maximum { left, right }
-                    | Expression::Compare { left, right, .. }
-                    | Expression::IfError {
-                        value: left,
-                        fallback: right,
-                    } => {
-                        stack.push((right, depth + 1));
-                        stack.push((left, depth + 1));
-                    }
-                    Expression::If {
-                        condition,
-                        then_value,
-                        else_value,
-                    } => {
-                        stack.push((else_value, depth + 1));
-                        stack.push((then_value, depth + 1));
-                        stack.push((condition, depth + 1));
-                    }
-                    Expression::And(expressions) | Expression::Or(expressions) => {
-                        stack.extend(expressions.iter().map(|expression| (expression, depth + 1)));
-                    }
-                    Expression::Not(expression) | Expression::Abs(expression) => {
-                        stack.push((expression, depth + 1));
-                    }
-                    Expression::Round { value, digits }
-                    | Expression::RoundUp { value, digits }
-                    | Expression::RoundDown { value, digits } => {
-                        if *digits > 10 {
-                            return invalid_representation(format!(
-                                "ROUND digits must be between 0 and 10, found {digits}"
-                            ));
-                        }
-                        stack.push((value, depth + 1));
-                    }
-                    Expression::DatePart { operand, .. } | Expression::Weekday { operand, .. } => {
-                        require_semantic_operand(operand, "date function")?;
-                        if matches!(node, Expression::Weekday { return_type, .. } if !(1..=3).contains(return_type))
-                        {
-                            return invalid_representation(
-                                "invalid WEEKDAY return_type".to_owned(),
-                            );
-                        }
-                        stack.push((operand, depth + 1));
-                    }
-                    Expression::Days { end, start } => {
-                        require_semantic_operand(end, "date function")?;
-                        require_semantic_operand(start, "date function")?;
-                        stack.push((start, depth + 1));
-                        stack.push((end, depth + 1));
-                    }
-                    Expression::IsBlank(expression) => {
-                        require_semantic_operand(expression, "ISBLANK")?;
-                        stack.push((expression, depth + 1));
-                    }
-                    Expression::Lookup {
-                        key, if_missing, ..
-                    } => {
-                        stack.push((key, depth + 1));
-                        if let Some(value) = if_missing {
-                            stack.push((value, depth + 1));
-                        }
-                    }
-                    Expression::ColumnConditional { criteria, .. } => {
-                        stack.extend(
-                            criteria
-                                .iter()
-                                .filter_map(|criterion| criterion.value.as_deref())
-                                .map(|expression| (expression, depth + 1)),
-                        );
-                    }
-                    Expression::Number(_)
-                    | Expression::DeletedReference {}
-                    | Expression::Reference(_)
-                    | Expression::SameRowReference(_)
-                    | Expression::AnchoredReference(_)
-                    | Expression::AnchoredSameRowReference(_)
-                    | Expression::ColumnTotal(_)
-                    | Expression::ColumnAggregate { .. } => {}
+                typed::validate_semantic_operands(node)?;
+                let children = node.children();
+                let child_depth = depth + 1;
+                if matches!(
+                    node,
+                    Expression::And(_)
+                        | Expression::Or(_)
+                        | Expression::Lookup { .. }
+                        | Expression::ColumnConditional { .. }
+                        | Expression::DateConstructor(_)
+                ) {
+                    stack.extend(
+                        children
+                            .into_iter()
+                            .map(|expression| (expression, child_depth)),
+                    );
+                } else {
+                    stack.extend(
+                        children
+                            .into_iter()
+                            .rev()
+                            .map(|expression| (expression, child_depth)),
+                    );
                 }
             }
         }

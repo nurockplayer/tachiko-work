@@ -23,6 +23,8 @@ pub(super) fn copy_non_reference_token(
         DELETED_REFERENCE.len()
     } else if ch.is_ascii_digit() || ch == '.' {
         number_token_length(rest.as_bytes())
+    } else if ch == '"' {
+        formula_string_length(rest).ok_or_else(|| tracker_error("unterminated formula string"))?
     } else {
         geometry.operator(ch)?;
         ch.len_utf8()
@@ -30,6 +32,17 @@ pub(super) fn copy_non_reference_token(
     output.push_str(&rest[..length]);
     *cursor += length;
     Ok(deleted_reference)
+}
+
+pub(crate) fn formula_string_length(source: &str) -> Option<usize> {
+    let mut cursor = 1;
+    loop {
+        cursor += source[cursor..].find('"')? + 1;
+        if source.as_bytes().get(cursor) != Some(&b'"') {
+            return Some(cursor);
+        }
+        cursor += 1;
+    }
 }
 
 // Keep the spelling of scientific notation through the shared formula parser.
@@ -92,6 +105,24 @@ pub(super) fn prepare_import_formula_maps(
 
 pub(super) type FormulaCell = (SourceValue, Option<String>, Option<CellFailureCode>);
 
+pub(crate) fn export_calculated_scalar(outcome: &FormulaCalculationOutcome) -> Option<SourceValue> {
+    Some(match outcome {
+        FormulaCalculationOutcome::Value(number) => SourceValue::Number {
+            value: number.get(),
+        },
+        FormulaCalculationOutcome::Text(value) => SourceValue::Text {
+            value: value.clone(),
+        },
+        FormulaCalculationOutcome::Boolean(value) => SourceValue::Boolean { value: *value },
+        FormulaCalculationOutcome::Date(date) => SourceValue::Date {
+            value: date.to_string(),
+        },
+        FormulaCalculationOutcome::CellFailure(_)
+        | FormulaCalculationOutcome::Failure(_)
+        | FormulaCalculationOutcome::Unavailable => return None,
+    })
+}
+
 pub(super) fn export_formula_cell(
     runtime: &DesignerRuntime,
     expression: &Expression,
@@ -100,23 +131,18 @@ pub(super) fn export_formula_cell(
     (profile, values_only): (OutputProfile, bool),
 ) -> Result<FormulaCell, DesignerError> {
     let result = runtime.session.query_fields(std::slice::from_ref(target))?;
-    let (value, error) = match &result.value()[0].calculated_value {
-        Some(FormulaCalculationOutcome::Value(number)) => (
-            SourceValue::Number {
-                value: number.get(),
-            },
-            None,
-        ),
+    let (value, error) = match result.value()[0].calculated_value.as_ref() {
         Some(FormulaCalculationOutcome::CellFailure(failure))
             if !values_only && failure.code == CellFailureCode::Reference =>
         {
             (SourceValue::Empty, Some(failure.code))
         }
-        _ => {
-            return Err(tracker_error(
-                "formula export requires a complete authoritative Number result",
-            ));
-        }
+        outcome => (
+            outcome.and_then(export_calculated_scalar).ok_or_else(|| {
+                tracker_error("formula export requires a complete authoritative scalar result")
+            })?,
+            None,
+        ),
     };
     if values_only {
         return Ok((value, None, error));
@@ -133,4 +159,80 @@ pub(super) fn export_formula_cell(
         });
     }
     Ok((value, Some(formula), error))
+}
+
+fn excel_string_literal(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
+}
+
+pub(super) fn translatable_function(name: &str) -> bool {
+    matches!(
+        name,
+        "MIN"
+            | "MAX"
+            | "IF"
+            | "AND"
+            | "OR"
+            | "NOT"
+            | "ROUND"
+            | "IFERROR"
+            | "YEAR"
+            | "MONTH"
+            | "DAY"
+            | "WEEKDAY"
+            | "DAYS"
+            | "ABS"
+            | "ROUNDUP"
+            | "ROUNDDOWN"
+            | "ISBLANK"
+            | "TEXT"
+            | "DATE"
+    )
+}
+pub(super) fn export_typed(
+    expression: &Expression,
+    owner: &FieldRef,
+    addresses: &BTreeMap<FieldRef, super::ExportCell>,
+    columns: &BTreeMap<super::ColumnRef, super::ExportColumn>,
+    present: &BTreeSet<FieldRef>,
+) -> Result<String, DesignerError> {
+    use super::{export_date_argument, export_function, export_in};
+    match expression {
+        Expression::DatePart { part, operand } => Ok(format!(
+            "{}({})",
+            part.as_str().to_ascii_uppercase(),
+            export_date_argument(operand, owner, addresses, columns, present)?
+        )),
+        Expression::Weekday {
+            operand,
+            return_type,
+        } => {
+            let operand = export_date_argument(operand, owner, addresses, columns, present)?;
+            if *return_type == 1 {
+                Ok(format!("WEEKDAY({operand})"))
+            } else {
+                Ok(format!("WEEKDAY({operand},{return_type})"))
+            }
+        }
+        Expression::Days { end, start } => Ok(format!(
+            "DAYS({},{})",
+            export_date_argument(end, owner, addresses, columns, present)?,
+            export_date_argument(start, owner, addresses, columns, present)?
+        )),
+        Expression::TextLiteral(text) => Ok(excel_string_literal(text)),
+        Expression::TextFormat { value, format } => Ok(format!(
+            "TEXT({},{})",
+            export_in(value, owner, addresses, columns, present)?,
+            excel_string_literal(format),
+        )),
+        Expression::DateConstructor(arguments) => export_function(
+            "DATE",
+            arguments.as_ref(),
+            owner,
+            addresses,
+            columns,
+            present,
+        ),
+        _ => unreachable!("typed formula node"),
+    }
 }

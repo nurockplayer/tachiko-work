@@ -20,6 +20,10 @@
     "code": "portable_package.unsupported_payload_representation"
   },
   {
+    "name": "payload-v4-claim-with-v3-root",
+    "code": "portable_package.integrity_mismatch"
+  },
+  {
     "name": "old-payload-claims-before-body",
     "code": "portable_package.unsupported_payload_representation"
   },

@@ -30,14 +30,15 @@ fn empty_v3_roundtrip_keeps_definitions_and_all_empty_shards() {
     let decoded = decode(&bytes).unwrap();
     assert_eq!(decoded.tree(), &tree);
     assert_eq!(encode(decoded.tree()).unwrap(), bytes);
+    let files_without_definitions = tree
+        .files()
+        .iter()
+        .filter(|file| file.path() != "definitions.json")
+        .map(|file| (file.path().to_owned(), file.bytes().to_vec()))
+        .collect::<Vec<_>>();
     assert_ne!(
         payload_root(&tree),
-        calculate_payload_root(
-            tree.files()
-                .iter()
-                .filter(|file| file.path() != "definitions.json")
-                .map(|file| (file.path(), file.bytes()))
-        )
+        payload_root_from_files(&files_without_definitions, 3)
     );
 }
 
@@ -69,7 +70,7 @@ fn invalid_saved_definition_is_semantic_while_noncanonical_bytes_remain_represen
         }
         // Rebuild headers/CRCs and the root so admission reaches payload
         // validation rather than an earlier integrity refusal.
-        let manifest = render_manifest(&payload_root_from_files(&files));
+        let manifest = render_manifest(&payload_root_from_files(&files, 3), 3);
         let mut entries = vec![Entry {
             name: PACKAGE_PATHS[0],
             body: manifest.as_bytes(),
@@ -99,7 +100,7 @@ fn invalid_saved_definition_is_semantic_while_noncanonical_bytes_remain_represen
 
 #[test]
 fn payload_versions_are_lexical_positive_integers_and_never_fall_back() {
-    let manifest = render_manifest(&[0; 32]);
+    let manifest = render_manifest(&[0; 32], 3);
     for token in ["0", "-1", "3.0", "3e0", "\"3\"", "null", "true", "[]", "{}"] {
         let changed = manifest.replace(
             "\"payload_format_version\": 3",
@@ -116,7 +117,7 @@ fn payload_versions_are_lexical_positive_integers_and_never_fall_back() {
     for token in [
         "1",
         "2",
-        "4",
+        "5",
         "4294967296",
         "999999999999999999999999999999999999",
         &"9".repeat(400),
@@ -135,7 +136,7 @@ fn payload_versions_are_lexical_positive_integers_and_never_fall_back() {
 
 #[test]
 fn payload_profile_refuses_unknown_and_malformed_claims_separately() {
-    let manifest = render_manifest(&[0; 32]);
+    let manifest = render_manifest(&[0; 32], 3);
     let unknown = manifest.replace("tachiko.roproj", "other.roproj");
     assert!(matches!(
         parse_manifest(unknown.as_bytes()),

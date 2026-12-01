@@ -1,6 +1,7 @@
 //! Native filesystem admission and publication for `.roproj/v1`.
 
 use std::{
+    convert::Infallible,
     ffi::OsString,
     fs::{self, File},
     io::{self, Read},
@@ -50,22 +51,23 @@ pub fn read_canonical_roproj(path: impl AsRef<Path>) -> Result<CanonicalRoProjec
 pub fn read_canonical_roproj_v3(
     path: impl AsRef<Path>,
 ) -> Result<CanonicalRoProjectV3, FormatError> {
-    read_canonical_roproj_v3_inner(path.as_ref(), None)
+    read_canonical_roproj_v3_inner(path.as_ref(), None, super::v3::ROPROJ_V3_FORMAT_VERSION)
 }
 
 fn read_canonical_roproj_v3_inner(
     root: &Path,
     mut budget: Option<ReadBudget>,
+    supported: u32,
 ) -> Result<CanonicalRoProjectV3, FormatError> {
     require_directory(root, "canonical .roproj/v3 root")?;
     // Dispatch before applying the v3 layout or reading any payload body.
     require_regular_file(&root.join("manifest.json"), "manifest.json")?;
     let manifest = read_file_with_budget(&root.join("manifest.json"), &mut budget)?;
     let version = manifest_version(&manifest)?;
-    if version != super::v3::ROPROJ_V3_FORMAT_VERSION {
+    if !(super::v3::ROPROJ_V3_FORMAT_VERSION..=supported).contains(&version) {
         return Err(FormatError::UnsupportedRoProjectVersion {
             found: version,
-            supported: super::v3::ROPROJ_V3_FORMAT_VERSION,
+            supported,
         });
     }
     require_exact_root_entries_v3(root)?;
@@ -93,7 +95,25 @@ fn read_canonical_roproj_v3_inner(
             });
         }
     }
-    CanonicalRoProjectV3::try_from_files(files)
+    admit_current_or_v3(files, supported)
+}
+
+fn admit_current_or_v3(
+    files: Vec<(String, Vec<u8>)>,
+    supported: u32,
+) -> Result<CanonicalRoProjectV3, FormatError> {
+    if supported == super::v3::ROPROJ_V3_FORMAT_VERSION {
+        CanonicalRoProjectV3::try_from_files(files)
+    } else {
+        use super::v3::CanonicalRoProjectV3AdmissionError::{Format, Profile};
+        match CanonicalRoProjectV3::try_from_current_files_with_profile(files, |_| {
+            Ok::<(), Infallible>(())
+        }) {
+            Ok((tree, _)) => Ok(tree),
+            Err(Format(error)) => Err(error),
+            Err(Profile(never)) => match never {},
+        }
+    }
 }
 
 /// Publish an exact canonical `.roproj/v3` tree through exclusive sibling staging.
@@ -114,6 +134,13 @@ pub fn publish_roproj_v3(
             .map(|file| (file.path().to_owned(), file.bytes().to_vec()))
             .collect(),
     )?;
+    publish_current_project(path, &validated)
+}
+
+pub(crate) fn publish_current_project(
+    path: &Path,
+    tree: &CanonicalRoProjectV3,
+) -> Result<(), FormatError> {
     match fs::symlink_metadata(path) {
         Ok(_) => {
             return Err(FormatError::AlreadyExists {
@@ -129,7 +156,7 @@ pub fn publish_roproj_v3(
         }
     }
     let staging = create_staging_directory(path)?;
-    if let Err(error) = write_staging_tree_v3(&staging, &validated) {
+    if let Err(error) = write_staging_tree_v3(&staging, tree) {
         remove_staging_directory(&staging)?;
         return Err(error);
     }
@@ -234,6 +261,7 @@ pub(crate) fn read_canonical_roproj_v3_bounded(
             limit,
             remaining: limit,
         }),
+        super::v3::ROPROJ_V4_FORMAT_VERSION,
     )
 }
 
@@ -279,7 +307,7 @@ pub fn load_roproj(path: impl AsRef<Path>) -> Result<Document, FormatError> {
     decode(&tree)
 }
 
-/// Load an exact canonical v1 or v3 directory using manifest-first dispatch.
+/// Load an exact canonical v1, v3 or v4 directory using manifest-first dispatch.
 ///
 /// Each admitted version retains its existing strict reader and decoder. V2
 /// and all other versions are refused; loading never migrates the source.
@@ -296,10 +324,14 @@ pub fn load_roproj_v1_or_v3(path: impl AsRef<Path>) -> Result<Document, FormatEr
     let manifest = read_file(&manifest_path)?;
     match manifest_version(&manifest)? {
         super::v1::ROPROJ_V1_FORMAT_VERSION => load_roproj(root),
-        super::v3::ROPROJ_V3_FORMAT_VERSION => super::v3::decode(&read_canonical_roproj_v3(root)?),
+        super::v3::ROPROJ_V3_FORMAT_VERSION | super::v3::ROPROJ_V4_FORMAT_VERSION => {
+            let tree =
+                read_canonical_roproj_v3_inner(root, None, super::v3::ROPROJ_V4_FORMAT_VERSION)?;
+            super::v3::decode_current(&tree)
+        }
         found => Err(FormatError::UnsupportedRoProjectVersion {
             found,
-            supported: super::v3::ROPROJ_V3_FORMAT_VERSION,
+            supported: super::v3::ROPROJ_V4_FORMAT_VERSION,
         }),
     }
 }

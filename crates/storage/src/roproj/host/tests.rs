@@ -12,7 +12,7 @@ fn directory_load_refuses_unsupported_versions_before_payload_admission() {
     ));
     fs::create_dir(&root).unwrap();
     // No payload or canonical layout: the manifest must decide first.
-    for version in [2, 4] {
+    for version in [2, 5] {
         fs::write(
             root.join("manifest.json"),
             format!(r#"{{"format":"tachiko.roproj","format_version":{version}}}"#),
@@ -20,7 +20,7 @@ fn directory_load_refuses_unsupported_versions_before_payload_admission() {
         .unwrap();
         assert!(matches!(
             super::load_roproj_v1_or_v3(&root),
-            Err(crate::FormatError::UnsupportedRoProjectVersion { found, supported: 3 })
+            Err(crate::FormatError::UnsupportedRoProjectVersion { found, supported: 4 })
                 if found == version
         ));
     }

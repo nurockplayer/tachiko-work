@@ -1,7 +1,6 @@
 use tachiko_semantic_core::{
-    ColumnAddress, ColumnAggregateFunction, ComparisonOperator, CriterionTest, DatePartKind,
-    FieldAddress, FieldKey, MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, Number,
-    is_valid_identifier,
+    ColumnAddress, ColumnAggregateFunction, ComparisonOperator, DatePartKind, FieldAddress,
+    FieldKey, MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, Number, is_valid_identifier,
 };
 use thiserror::Error;
 
@@ -39,6 +38,12 @@ pub struct UnboundColumnCriterion {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UnboundExpression {
     Number(Number),
+    TextLiteral(String),
+    TextFormat {
+        value: Box<Self>,
+        format: String,
+    },
+    DateConstructor(Box<[Self; 3]>),
     DeletedReference,
     Reference(FieldAddress),
     // `[.field]`: the field on the entity that owns the formula.
@@ -308,27 +313,12 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
             format_unbound_expression(value),
             format_unbound_expression(digits)
         ),
-        UnboundExpression::DatePart { part, operand } => format!(
-            "{}({})",
-            part.as_str().to_ascii_uppercase(),
-            format_unbound_expression(operand)
-        ),
-        UnboundExpression::Weekday {
-            operand,
-            return_type,
-        } => match return_type {
-            Some(kind) => format!(
-                "WEEKDAY({}, {})",
-                format_unbound_expression(operand),
-                format_unbound_expression(kind)
-            ),
-            None => format!("WEEKDAY({})", format_unbound_expression(operand)),
-        },
-        UnboundExpression::Days { end, start } => format!(
-            "DAYS({}, {})",
-            format_unbound_expression(end),
-            format_unbound_expression(start)
-        ),
+        UnboundExpression::DatePart { .. }
+        | UnboundExpression::Weekday { .. }
+        | UnboundExpression::Days { .. }
+        | UnboundExpression::TextLiteral(_)
+        | UnboundExpression::TextFormat { .. }
+        | UnboundExpression::DateConstructor(_) => extended_call::format_typed(expression),
         UnboundExpression::IsBlank(value) => format_unary("ISBLANK", value),
     }
 }
@@ -407,8 +397,8 @@ fn format_column(column: &ColumnAddress) -> String {
     format!("[{}.{}:column]", column.schema, column.field)
 }
 
-fn format_string_literal(text: &str) -> String {
-    format!("\"{text}\"")
+pub(crate) fn format_string_literal(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
 }
 
 fn format_function(name: &str, arguments: &[UnboundExpression]) -> String {
@@ -472,13 +462,10 @@ fn push_children<'expression>(
             stack.push((then_value, child_depth));
             stack.push((condition, child_depth));
         }
-        UnboundExpression::And(arguments) | UnboundExpression::Or(arguments) => {
-            stack.extend(
-                arguments
-                    .iter()
-                    .rev()
-                    .map(|argument| (argument, child_depth)),
-            );
+        UnboundExpression::And(_)
+        | UnboundExpression::Or(_)
+        | UnboundExpression::DateConstructor(_) => {
+            extended_call::push_argument_children(expression, stack, child_depth);
         }
         UnboundExpression::Weekday {
             operand,
@@ -491,6 +478,7 @@ fn push_children<'expression>(
         }
         UnboundExpression::Not(value)
         | UnboundExpression::DatePart { operand: value, .. }
+        | UnboundExpression::TextFormat { value, .. }
         | UnboundExpression::Abs(value)
         | UnboundExpression::IsBlank(value) => {
             stack.push((value, child_depth));
@@ -533,6 +521,7 @@ fn push_children<'expression>(
             }));
         }
         UnboundExpression::Number(_)
+        | UnboundExpression::TextLiteral(_)
         | UnboundExpression::DeletedReference
         | UnboundExpression::Reference(_)
         | UnboundExpression::SameRowReference(_)
@@ -681,6 +670,11 @@ impl<'input> Parser<'input> {
                 Ok(UnboundExpression::DeletedReference)
             }
             b'0'..=b'9' | b'.' => self.parse_number(),
+            b'"' => {
+                self.record_node(self.position)?;
+                self.read_string_literal()
+                    .map(UnboundExpression::TextLiteral)
+            }
             b'[' => self.parse_reference(),
             b'(' => self.parse_parenthesized(),
             byte if byte.is_ascii_alphabetic() => self.parse_function(),
@@ -839,6 +833,8 @@ impl<'input> Parser<'input> {
                 | "DAY"
                 | "WEEKDAY"
                 | "DAYS"
+                | "DATE"
+                | "TEXT"
         ) {
             return self.parse_extended_function(start, &upper);
         }
@@ -881,7 +877,9 @@ impl<'input> Parser<'input> {
                 let value = Box::new(arguments.pop().expect("checked arity"));
                 UnboundExpression::IfError { value, fallback }
             }
-            "YEAR" | "MONTH" | "DAY" => extended_call::date_part(name, &mut arguments),
+            "YEAR" | "MONTH" | "DAY" | "DATE" | "TEXT" => {
+                return extended_call::typed_call(start, name, arguments);
+            }
             "WEEKDAY" => {
                 let operand = Box::new(arguments.remove(0));
                 let return_type = arguments.pop().map(Box::new);
@@ -1014,52 +1012,6 @@ impl<'input> Parser<'input> {
         Ok((
             ComparisonOperator::Equal,
             Some(Box::new(self.parse_additive()?)),
-        ))
-    }
-
-    fn parse_criterion_literal(
-        &mut self,
-    ) -> Result<(ComparisonOperator, Option<Box<UnboundExpression>>), FormulaParseError> {
-        let start = self.position;
-        self.position += 1;
-        let mut value = String::new();
-        loop {
-            let Some(byte) = self.peek() else {
-                self.position = self.input.len();
-                return Err(self.error("unterminated string literal"));
-            };
-            if byte == b'"' {
-                if self.bytes.get(self.position + 1) == Some(&b'"') {
-                    value.push('"');
-                    self.position += 2;
-                } else {
-                    self.position += 1;
-                    break;
-                }
-            } else {
-                let character = self.input[self.position..]
-                    .chars()
-                    .next()
-                    .expect("position is inside the input");
-                value.push(character);
-                self.position += character.len_utf8();
-            }
-        }
-        let test = CriterionTest::parse(&value).map_err(|error| {
-            FormulaParseError::new(start, format!("invalid criterion literal: {error}"))
-        })?;
-        let operator = test.operator();
-        if test.is_blank() {
-            return Ok((operator, None));
-        }
-        if let Some(value) = test.number_operand() {
-            let number = Number::new(value)
-                .map_err(|_| FormulaParseError::new(start, "criterion number is not finite"))?;
-            return Ok((operator, Some(Box::new(UnboundExpression::Number(number)))));
-        }
-        Err(FormulaParseError::new(
-            start,
-            "text, date and yes/no criteria can't be written in the formula yet; put the value in a cell and reference it",
         ))
     }
 
