@@ -64,7 +64,7 @@ vector and empty input. It never imports or runs a Rust package codec.
 - Payload root: `cdf2cec90364b1562f5f8e483ace2f98f4d26a1f609818bff1194048270abf17`
 
 `runtime-control.hex` packages the unconstrained control. `refusals.json` maps
-30 independently built refusal vectors to the spec's stable symbolic classes.
+31 independently built refusal vectors to the spec's stable symbolic classes.
 Payload canonicality/semantic/mismatch cases have newly computed CRCs and roots;
 CRC corruption deliberately retains stale CRCs, and integrity corruption has a
 valid manifest CRC. The semantic-invalid case changes an entity's schema

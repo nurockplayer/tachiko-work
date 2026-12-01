@@ -112,6 +112,7 @@ for (const [name, code, change] of [
   ['unknown-version', 'unsupported_version', {format_version: 2}],
   ['unknown-payload-profile', 'unsupported_payload_representation', {payload_format: 'other.payload'}],
   ['unknown-payload-version', 'unsupported_payload_representation', {payload_format_version: 5}],
+  ['payload-v4-claim-with-v3-root', 'integrity_mismatch', {payload_format_version: 4}],
   ['old-payload-claims-before-body', 'unsupported_payload_representation', {payload_format_version: 1}],
   ['integrity', 'integrity_mismatch', {payload_root_sha256: '0'.repeat(64)}],
 ]) refusal(name, code, zip(entries(input, change)));

@@ -210,7 +210,7 @@ refusal_case!(
 );
 refusal_case!(
     ac3_payload_v4_claim_with_v3_root,
-    "unknown-payload-version",
+    "payload-v4-claim-with-v3-root",
     "integrity_mismatch"
 );
 refusal_case!(
