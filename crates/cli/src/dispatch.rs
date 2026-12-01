@@ -1,5 +1,5 @@
 use super::{AnalyzeCommands, EntityCommands, FormulaCommands, RoProjectCommands, commands};
-use commands::CommandError;
+use commands::{AnalysisQueryInput, CommandError};
 
 pub(super) fn analyze(command: AnalyzeCommands) -> Result<String, CommandError> {
     match command {
@@ -29,22 +29,24 @@ pub(super) fn analyze(command: AnalyzeCommands) -> Result<String, CommandError> 
             group_by,
             results,
             compare,
-        } => commands::analyze_query(
-            &path,
-            schema_flag
+        } => {
+            let schema = schema_flag
                 .as_deref()
                 .or(schema.as_deref())
                 .ok_or_else(|| CommandError::InvalidAnalysisSyntax {
                     kind: "schema",
                     value: String::new(),
                     expected: "a stable schema ID",
-                })?,
-            &entities,
-            &predicates,
-            group_by.as_deref(),
-            &results,
-            compare.as_deref(),
-        ),
+                })?;
+            let input = AnalysisQueryInput {
+                schema,
+                entities: &entities,
+                predicates: &predicates,
+                group_by: group_by.as_deref(),
+                results: &results,
+            };
+            commands::analyze_query(&path, input, compare.as_deref())
+        }
     }
 }
 
