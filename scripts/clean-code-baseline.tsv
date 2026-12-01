@@ -570,7 +570,6 @@ reason	crates/formula-engine/tests/conditional_aggregate.rs	incremental_calculat
 reason	crates/formula-engine/tests/conditional_aggregate.rs	value allow(clippy::unnecessary_wraps)	1
 reason	crates/semantic-core/src/instrumentation.rs	enabled[cfg(feature="capacity-instrumentation")] allow(clippy::missing_const_for_fn)	1
 reason	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value allow(clippy::too_many_arguments)	1
-reason	crates/semantic-core/tests/diagnostic_contract.rs	duplicate_keys_identify_distinct_store_entries_when_declared_ids_match allow(clippy::too_many_lines)	1
 reason	crates/storage/src/direct_ro/v2.rs	deserialize_round_digits allow(clippy::cast_possible_truncation,clippy::cast_sign_loss)	1
 reason	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	issue_175_admit_a0_a1 allow(dead_code) cfg_attr(test)	1
 reason	crates/storage/src/roproj/v1/issue_175_research.rs	admit_one_pass_host allow(clippy::too_many_lines)	1
