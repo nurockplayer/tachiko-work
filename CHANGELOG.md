@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Preserve the opened XLSX when saving edits to blank cells, appended rows,
+  and cleared values in place (#978).
 - Keep exact-match lookup formulas in XLSX when Excel can reproduce the
   cached result, including Sheet N16's missing-key `#N/A`.
 
