@@ -316,9 +316,9 @@ fn formula(runtime: &mut DesignerRuntime, revision: u32, source: &str) {
         .unwrap();
 }
 
-/// Rejected nonnumeric targets must be classified by `FormulaUpdate` lifecycle admission.
+/// Formula type mismatches must be classified by `FormulaUpdate` lifecycle admission.
 #[test]
-fn rejected_nonnumeric_formula_target_does_not_preempt_lifecycle_admission_or_history() {
+fn rejected_formula_type_mismatch_leaves_history_unchanged() {
     let mut runtime = fixture();
     let before = runtime.export_project("resident/0").unwrap().bytes;
     let error = runtime
@@ -327,8 +327,11 @@ fn rejected_nonnumeric_formula_target_does_not_preempt_lifecycle_admission_or_hi
             target: "r1.label".into(),
             source: "1".to_owned(),
         })
-        .expect_err("a Text target must be rejected by FormulaUpdate admission");
-    assert_eq!(error.failure_projection("resident/0").code, "edit_rejected");
+        .expect_err("a numeric formula cannot fill a Text field");
+    assert_eq!(
+        error.failure_projection("resident/0").code,
+        "formula_type_mismatch"
+    );
     assert_eq!(runtime.export_project("resident/0").unwrap().bytes, before);
 
     formula(&mut runtime, 0, "3");
