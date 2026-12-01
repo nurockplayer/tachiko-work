@@ -5,7 +5,7 @@ use tachiko_workspace_engine::trim_display_name;
 
 use crate::{
     DesignerError, DesignerResponse, DesignerRuntime, FieldRef, HeaderFallbackProjection,
-    HeaderFallbackReason, PublicationProjection, SchemaId, SemanticCommand, auto_input,
+    HeaderFallbackReason, PublicationProjection, Schema, SchemaId, SemanticCommand, auto_input,
     blank_workbook, display_text, name_admission, view_value,
 };
 
@@ -49,6 +49,47 @@ pub(super) fn header_names(
     }
     name_admission::refuse(failures)?;
     Ok((names, reasons))
+}
+
+struct HeaderFieldCommands {
+    forward: Vec<SemanticCommand>,
+    inverse: Vec<SemanticCommand>,
+    fallbacks: Vec<HeaderFallbackProjection>,
+}
+
+fn header_field_commands(
+    schema_id: &SchemaId,
+    schema: &Schema,
+    columns: &[crate::ColumnSpec],
+    headings: impl Iterator<Item = (String, Option<HeaderFallbackReason>)>,
+) -> HeaderFieldCommands {
+    let mut forward = Vec::new();
+    let mut inverse = Vec::new();
+    let mut fallbacks = Vec::new();
+    for (column, (name, reason)) in columns.iter().zip(headings) {
+        inverse.push(SemanticCommand::SetSchemaFieldDisplayName {
+            schema: schema_id.clone(),
+            field: column.id.clone(),
+            display_name: schema.fields[&column.id].display_name.clone(),
+        });
+        if let Some(reason) = reason {
+            fallbacks.push(HeaderFallbackProjection {
+                field: column.id.to_string(),
+                name: name.clone(),
+                reason,
+            });
+        }
+        forward.push(SemanticCommand::SetSchemaFieldDisplayName {
+            schema: schema_id.clone(),
+            field: column.id.clone(),
+            display_name: Some(name),
+        });
+    }
+    HeaderFieldCommands {
+        forward,
+        inverse,
+        fallbacks,
+    }
 }
 
 impl DesignerRuntime {
@@ -114,26 +155,15 @@ impl DesignerRuntime {
             },
             SemanticCommand::AppendEntity { entity: row },
         ];
-        let mut fallbacks = Vec::new();
-        for ((column, name), reason) in spec.columns.iter().zip(names).zip(reasons) {
-            inverse.push(SemanticCommand::SetSchemaFieldDisplayName {
-                schema: schema_id.clone(),
-                field: column.id.clone(),
-                display_name: schema.fields[&column.id].display_name.clone(),
-            });
-            if let Some(reason) = reason {
-                fallbacks.push(HeaderFallbackProjection {
-                    field: column.id.to_string(),
-                    name: name.clone(),
-                    reason,
-                });
-            }
-            forward.push(SemanticCommand::SetSchemaFieldDisplayName {
-                schema: schema_id.clone(),
-                field: column.id.clone(),
-                display_name: Some(name),
-            });
-        }
+        let fields = header_field_commands(
+            &schema_id,
+            schema,
+            &spec.columns,
+            names.into_iter().zip(reasons),
+        );
+        forward.extend(fields.forward);
+        inverse.extend(fields.inverse);
+        let fallbacks = fields.fallbacks;
         forward.push(SemanticCommand::RemoveEntity {
             entity: row_id.clone(),
         });

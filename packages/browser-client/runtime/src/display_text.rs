@@ -208,19 +208,7 @@ fn format_formatted(value: f64, format: &NumberFormat) -> String {
     } else if value.is_infinite() {
         "∞".to_owned()
     } else {
-        let decimal = shortest_decimal(value.abs());
-        let scaled = round_scaled(&decimal, decimals, percent);
-        let (integer, fraction) = split_scaled(scaled, decimals);
-        let mut body = if format.thousands_separator {
-            group_digits(&integer)
-        } else {
-            integer.clone()
-        };
-        if !fraction.is_empty() {
-            body.push('.');
-            body.push_str(&fraction);
-        }
-        body
+        format_finite_body(value.abs(), decimals, percent, format.thousands_separator)
     };
     // `Intl` keeps the sign of -0 but never signs NaN.
     let sign = if value.is_sign_negative() && !value.is_nan() {
@@ -241,6 +229,22 @@ fn format_formatted(value: f64, format: &NumberFormat) -> String {
             format!("{sign}{prefix}{body}")
         }
     }
+}
+
+fn format_finite_body(magnitude: f64, decimals: usize, percent: bool, grouping: bool) -> String {
+    let decimal = shortest_decimal(magnitude);
+    let scaled = round_scaled(&decimal, decimals, percent);
+    let (integer, fraction) = split_scaled(scaled, decimals);
+    let mut body = if grouping {
+        group_digits(&integer)
+    } else {
+        integer
+    };
+    if !fraction.is_empty() {
+        body.push('.');
+        body.push_str(&fraction);
+    }
+    body
 }
 
 fn currency_prefix(code: &str) -> String {
