@@ -1130,10 +1130,8 @@ fn import_workbook_document(
             &mut ledger,
         )?;
     }
-    // Formula slots are private temporary Numbers only. No candidate is
-    // exposed until all source formulas bind and calculate through Rust.
-    // The first occurrence admits the Number-slot document; its detached
-    // snapshot then owns the only copy every formula binds into.
+    // Formula slots temporarily hold values of the selected type. The
+    // admitted snapshot stays private until source formulas bind and calculate.
     let runtime = admit(document, PREFLIGHT_OCCURRENCE)?;
     let mut document = runtime.session.export_snapshot().into_document();
     drop(runtime);
@@ -1862,13 +1860,8 @@ fn build_import_sheet<'src>(
         for (column, cell) in cells.iter().enumerate() {
             let kind = selection.column_types[index][column].field_type();
             let value = if let Some(formula) = &cell.formula {
-                if kind != FieldType::Number {
-                    return Err(tracker_error(
-                        "source formulas require explicit Number column selection",
-                    ));
-                }
                 formulas.push((index, row_index, column, formula.as_str()));
-                Some(Value::Number(Number::new(0.0).expect("zero is finite")))
+                Some(import_formula_placeholder(&kind)?)
             } else {
                 let value = source_value(&cell.value)?;
                 let converted = value
@@ -1966,6 +1959,19 @@ fn normalize_import_date_styles(
                 }
             }
         }
+    }
+}
+
+fn import_formula_placeholder(kind: &FieldType) -> Result<Value, DesignerError> {
+    match kind {
+        FieldType::Number => Ok(Value::Number(Number::default())),
+        FieldType::Text => Ok(Value::Text(String::new())),
+        FieldType::Date => Ok(Value::Date(
+            Date::new(1900, 1, 1).expect("valid placeholder date"),
+        )),
+        _ => Err(tracker_error(
+            "source formulas require Number, Text or Date column selection",
+        )),
     }
 }
 
@@ -2356,8 +2362,7 @@ const LOOKUP_IMPORT_REASON: &str =
 const IMPORT_TYPE_REASON: &str =
     "formula operands are incompatible with the selected import field types";
 
-/// An imported formula outside the translated profile keeps Excel's cached
-/// Number in its temporary formula slot.
+/// An imported formula outside the translated profile keeps its compatible cached value.
 fn keep_import_cache(
     document: &mut Document,
     target: &FieldRef,
@@ -2383,19 +2388,25 @@ fn keep_import_cache(
             finding: finding.clone(),
         });
     }
-    let SourceValue::Number { value } = value else {
-        return Err(tracker_error("formula requires a numeric cached value"));
-    };
-    let number = Number::new(value).map_err(|_| DesignerError::InvalidNumberInput {
-        input: value.to_string(),
-    })?;
     let entity = document
         .entities
         .get_mut(&target.entity)
-        .ok_or_else(|| tracker_error("formula requires a numeric cached value"))?;
-    entity
-        .fields
-        .insert(target.field.clone(), Value::Number(number));
+        .ok_or_else(|| tracker_error("formula target is unavailable"))?;
+    let stored = source_value(&value)?;
+    if !matches!(
+        (entity.fields.get(&target.field), &stored),
+        (Some(Value::Number(_)), Some(Value::Number(_)))
+            | (Some(Value::Text(_)), Some(Value::Text(_)))
+            | (Some(Value::Date(_)), Some(Value::Date(_)))
+    ) {
+        return Err(tracker_error(
+            "formula cached value must match the selected column type",
+        ));
+    }
+    entity.fields.insert(
+        target.field.clone(),
+        stored.expect("compatible cached value is present"),
+    );
     Ok(())
 }
 
@@ -4007,9 +4018,8 @@ impl DesignerRuntime {
         self.export_imported_workbook_with_maps(expected_revision, metadata, output, None)
     }
 
-    // Import binding changes only Number slots to Number results/formulas;
-    // schema types, presence and worksheet coordinates stay identical. Reuse
-    // those maps for the representation proof after all metadata checks.
+    // Import binding preserves selected types, cell presence and worksheet
+    // coordinates. Reuse the maps for the representation proof.
     fn export_imported_workbook_with_maps(
         &self,
         expected_revision: &str,

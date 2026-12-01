@@ -35,7 +35,7 @@ use std::sync::Arc;
 use tachiko_semantic_core::{
     AddressIndex, AddressIndexError, ColumnAddress, ColumnCriterion, ColumnRef, ComparisonOperator,
     ConditionalAggregate, Date, Document, Expression, FieldAddress, FieldRef, FieldType,
-    FormulaExpressionType, MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, Number, Value,
+    MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, Number, Value,
 };
 use thiserror::Error;
 
@@ -124,7 +124,7 @@ pub fn bind_expression_with_index(
 ) -> Result<Expression, FormulaBindError> {
     validate_unbound_expression_structure(expression)?;
     let bound = bind_node(document, index, owner, expression)?;
-    if !formula_type_is_valid(document, owner, &bound) {
+    if !typed_nodes::formula_type_is_valid(document, owner, &bound) {
         return Err(FormulaBindError::TypeMismatch {
             message:
                 "conditions are only valid in IF, AND, OR, or NOT; ROUND requires a numeric value"
@@ -143,21 +143,6 @@ fn field_type<'a>(document: &'a Document, field: &FieldRef) -> Option<&'a FieldT
             .fields
             .get(&field.field)?
             .field_type,
-    )
-}
-
-fn formula_type_is_valid(document: &Document, owner: &FieldRef, expression: &Expression) -> bool {
-    use FormulaExpressionType::{Condition, Date, Number, Text};
-    let field = field_type(document, owner);
-    matches!(
-        (
-            expression.expression_type_with_auto(field == Some(&FieldType::Auto)),
-            field
-        ),
-        (Some(Number), _)
-            | (Some(Condition | Date | Text), Some(FieldType::Auto))
-            | (Some(Text), Some(FieldType::Text))
-            | (Some(Date), Some(FieldType::Date))
     )
 }
 
@@ -524,9 +509,9 @@ fn bind_node(
             then_value,
             else_value,
         } => Expression::If {
-            condition: Box::new(bind_node(document, index, owner, condition)?),
-            then_value: Box::new(bind_node(document, index, owner, then_value)?),
-            else_value: Box::new(bind_node(document, index, owner, else_value)?),
+            condition: Box::new(bind_criterion_value(document, index, owner, condition)?),
+            then_value: Box::new(bind_criterion_value(document, index, owner, then_value)?),
+            else_value: Box::new(bind_criterion_value(document, index, owner, else_value)?),
         },
         UnboundExpression::IfError { value, fallback } => Expression::IfError {
             value: Box::new(bind_node(document, index, owner, value)?),
@@ -2534,7 +2519,7 @@ fn pregraph_failures(
                 formula.clone(),
                 CalculationFailure::InvalidExpression { error },
             );
-        } else if !formula_type_is_valid(document, formula, expression) {
+        } else if !typed_nodes::formula_type_is_valid(document, formula, expression) {
             failures.insert(formula.clone(), CalculationFailure::TypeMismatch);
         }
     }

@@ -308,25 +308,21 @@ impl<V: ValueStore> Evaluation<'_, V> {
         reference: &FieldRef,
     ) -> Result<CalculatedValue, CalculationFailure> {
         if let Some(value) = self.values.calculated_value(reference) {
-            Ok(value)
-        } else if super::field_type(self.document, reference) == Some(&FieldType::Auto) {
-            match self.document.entities[&reference.entity]
-                .fields
-                .get(&reference.field)
-            {
-                Some(Value::Text(text)) => Ok(CalculatedValue::Text(text.clone())),
-                Some(Value::Boolean(value)) => Ok(CalculatedValue::Boolean(*value)),
-                None => Ok(CalculatedValue::Number(Number::default())),
-                Some(
-                    Value::Formula(_) | Value::Number(_) | Value::Date(_) | Value::Reference(_),
-                ) => Err(CalculationFailure::FailedDependencies {
-                    dependencies: BTreeSet::from([reference.clone()]),
-                }),
+            return Ok(value);
+        }
+        match self.document.entities[&reference.entity]
+            .fields
+            .get(&reference.field)
+        {
+            Some(Value::Text(text)) => Ok(CalculatedValue::Text(text.clone())),
+            Some(Value::Boolean(value)) => Ok(CalculatedValue::Boolean(*value)),
+            None if super::field_type(self.document, reference) == Some(&FieldType::Auto) => {
+                Ok(CalculatedValue::Number(Number::default()))
             }
-        } else {
-            self.reference(reference).map(CalculatedValue::Number)
+            _ => self.reference(reference).map(CalculatedValue::Number),
         }
     }
+
     // Static dependencies still govern scheduling, cycles, and invalidation.
     // Failure propagation follows only the branches that are actually read;
     // a column read names its first failed cell in entity order. The

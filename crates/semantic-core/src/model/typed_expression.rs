@@ -1,23 +1,34 @@
 use super::{ComparisonOperator, Expression, FormulaExpressionType};
+use FormulaExpressionType::{Any, Boolean, Condition, Date, Number, Text};
 
-pub(super) fn comparison_type(
+fn comparison_type(
     operator: ComparisonOperator,
-    left: &Expression,
-    right: &Expression,
+    left: FormulaExpressionType,
+    right: FormulaExpressionType,
     auto: bool,
 ) -> Option<FormulaExpressionType> {
-    use FormulaExpressionType::{Condition, Number};
-    let left_type = left.expression_type_with_auto(auto)?;
-    let right_type = right.expression_type_with_auto(auto)?;
-    let text = |node: &Expression| node.is_text_comparison_operand() || node.is_reference_operand();
+    let equality = matches!(
+        operator,
+        ComparisonOperator::Equal | ComparisonOperator::NotEqual
+    );
     (auto
-        || (left_type == Number && right_type == Number)
-        || (matches!(
-            operator,
-            ComparisonOperator::Equal | ComparisonOperator::NotEqual
-        ) && text(left)
-            && text(right)))
-    .then_some(Condition)
+        || (left == Any && right != Condition)
+        || (right == Any && left != Condition)
+        || (left == right && (matches!(left, Number | Date | Boolean) || left == Text && equality)))
+        .then_some(Condition)
+}
+
+fn branch_type(
+    selected: FormulaExpressionType,
+    alternative: FormulaExpressionType,
+    auto: bool,
+) -> Option<FormulaExpressionType> {
+    match (selected, alternative) {
+        _ if auto => Some(Any),
+        (Condition, _) | (_, Condition) => None,
+        (Any, _) | (_, Any) => Some(Any),
+        (left, right) => (left == right).then_some(left),
+    }
 }
 
 impl Expression {
@@ -27,35 +38,136 @@ impl Expression {
         matches!(self, Self::TextLiteral(_) | Self::TextFormat { .. })
     }
 
-    pub(super) fn typed_expression_type(&self, auto: bool) -> Option<FormulaExpressionType> {
-        use FormulaExpressionType::{Condition, Date, Number, Text};
-        let valid = |operand: &Self, expected| {
-            operand
-                .expression_type_with_auto(auto)
-                .is_some_and(|kind| auto || kind == expected)
+    /// Infer formula types using the caller's snapshot for scalar references.
+    #[must_use]
+    pub fn expression_type_with_references(
+        &self,
+        auto: bool,
+        reference_type: &impl Fn(&Self) -> FormulaExpressionType,
+    ) -> Option<FormulaExpressionType> {
+        let infer = |operand: &Self| operand.expression_type_with_references(auto, reference_type);
+        let valid_condition = |operand: &Self| {
+            infer(operand).is_some_and(|kind| auto || matches!(kind, Condition | Boolean | Any))
         };
         match self {
+            Self::Reference(_)
+            | Self::SameRowReference(_)
+            | Self::AnchoredReference(_)
+            | Self::AnchoredSameRowReference(_) => Some(reference_type(self)),
+            Self::DeletedReference {} => Some(Any),
             Self::TextLiteral(_) => Some(Text),
-            Self::TextFormat { value, .. } => value
-                .expression_type_with_auto(auto)
-                .filter(|kind| auto || matches!(kind, Number | Date))
+            Self::TextFormat { value, .. } => infer(value)
+                .filter(|kind| auto || matches!(kind, Number | Date | Any))
                 .map(|_| Text),
             Self::DateConstructor(arguments) => arguments
                 .iter()
-                .all(|argument| valid(argument, Number))
+                .all(|argument| {
+                    infer(argument).is_some_and(|kind| auto || matches!(kind, Number | Any))
+                })
                 .then_some(Date),
             Self::If {
                 condition,
                 then_value,
                 else_value,
-            } => {
-                let selected = then_value.expression_type_with_auto(auto)?;
-                let alternative = else_value.expression_type_with_auto(auto)?;
-                (valid(condition, Condition)
-                    && (auto || selected == alternative && selected != Condition))
-                    .then_some(if auto { Number } else { selected })
-            }
-            _ => unreachable!("typed formula node"),
+            } => valid_condition(condition)
+                .then(|| branch_type(infer(then_value)?, infer(else_value)?, auto))
+                .flatten(),
+            Self::Compare {
+                operator,
+                left,
+                right,
+            } => comparison_type(*operator, infer(left)?, infer(right)?, auto),
+            _ => self.operator_type(auto, infer, valid_condition),
         }
+    }
+
+    fn operator_type(
+        &self,
+        auto: bool,
+        infer: impl Fn(&Self) -> Option<FormulaExpressionType>,
+        valid_condition: impl Fn(&Self) -> bool,
+    ) -> Option<FormulaExpressionType> {
+        let numeric = |operand: &Self| numeric_operand(operand, auto, &infer);
+        match self {
+            Self::And(arguments) | Self::Or(arguments) => (!arguments.is_empty()
+                && arguments.iter().all(valid_condition))
+            .then_some(Condition),
+            Self::Not(value) => valid_condition(value).then_some(Condition),
+            Self::Add { left, right } | Self::Subtract { left, right } => offset_type(
+                infer(left)?,
+                infer(right)?,
+                matches!(self, Self::Subtract { .. }),
+                auto,
+            ),
+            Self::Multiply { left, right }
+            | Self::Divide { left, right }
+            | Self::Minimum { left, right }
+            | Self::Maximum { left, right } => (numeric(left) && numeric(right)).then_some(Number),
+            Self::IfError { value, fallback } => {
+                (numeric(value) && numeric(fallback)).then_some(Number)
+            }
+            Self::Abs(value) => numeric(value).then_some(Number),
+            Self::Round { value, digits }
+            | Self::RoundUp { value, digits }
+            | Self::RoundDown { value, digits } => {
+                (*digits <= 10 && numeric(value)).then_some(Number)
+            }
+            _ => self.cell_operation_type(numeric),
+        }
+    }
+
+    fn cell_operation_type(
+        &self,
+        numeric: impl Fn(&Self) -> bool,
+    ) -> Option<FormulaExpressionType> {
+        match self {
+            Self::Number(_) | Self::ColumnTotal(_) | Self::ColumnAggregate { .. } => Some(Number),
+            Self::Lookup {
+                key, if_missing, ..
+            } => (numeric(key) && if_missing.as_deref().is_none_or(&numeric)).then_some(Number),
+            Self::ColumnConditional { criteria, .. } => criteria
+                .iter()
+                .all(|criterion| criterion.value.as_deref().is_none_or(&numeric))
+                .then_some(Number),
+            Self::IsBlank(value) => value.is_reference_operand().then_some(Condition),
+            Self::DatePart { operand, .. } => operand.is_reference_operand().then_some(Number),
+            Self::Weekday {
+                operand,
+                return_type,
+            } => {
+                ((1..=3).contains(return_type) && operand.is_reference_operand()).then_some(Number)
+            }
+            Self::Days { end, start } => {
+                (end.is_reference_operand() && start.is_reference_operand()).then_some(Number)
+            }
+            _ => unreachable!("cell operation node"),
+        }
+    }
+}
+
+fn numeric_operand(
+    operand: &Expression,
+    auto: bool,
+    infer: impl Fn(&Expression) -> Option<FormulaExpressionType>,
+) -> bool {
+    // Reference validation still checks the legacy numeric target contract.
+    operand.is_reference_operand()
+        || infer(operand).is_some_and(|kind| auto || matches!(kind, Number | Any))
+}
+
+fn offset_type(
+    left: FormulaExpressionType,
+    right: FormulaExpressionType,
+    subtract: bool,
+    auto: bool,
+) -> Option<FormulaExpressionType> {
+    match (left, right) {
+        _ if auto => Some(Any),
+        (Number, Number) => Some(Number),
+        (Date, Date) if subtract => Some(Number),
+        (Date, Number) => Some(Date),
+        (Number, Date) if !subtract => Some(Date),
+        (Any, _) | (_, Any) => Some(Any),
+        _ => None,
     }
 }

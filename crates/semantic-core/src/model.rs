@@ -970,6 +970,8 @@ pub enum FormulaExpressionType {
     Condition,
     Text,
     Date,
+    Boolean,
+    Any,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1004,82 +1006,10 @@ impl Expression {
         self.expression_type_with_auto(false)
     }
 
-    /// Infer expression shape with Auto cells admitting tagged conditions and values.
+    /// Infer expression shape without a document snapshot.
     #[must_use]
     pub fn expression_type_with_auto(&self, auto: bool) -> Option<FormulaExpressionType> {
-        use FormulaExpressionType::{Condition, Number};
-        let valid = |operand: &Self, expected| {
-            operand
-                .expression_type_with_auto(auto)
-                .is_some_and(|kind| auto || kind == expected)
-        };
-        match self {
-            Self::TextLiteral(_)
-            | Self::TextFormat { .. }
-            | Self::DateConstructor(_)
-            | Self::If { .. } => self.typed_expression_type(auto),
-            Self::Number(_)
-            | Self::DeletedReference {}
-            | Self::Reference(_)
-            | Self::SameRowReference(_)
-            | Self::AnchoredReference(_)
-            | Self::AnchoredSameRowReference(_)
-            | Self::ColumnTotal(_)
-            | Self::ColumnAggregate { .. } => Some(Number),
-            Self::Lookup {
-                key, if_missing, ..
-            } => (valid(key, Number)
-                && if_missing
-                    .as_deref()
-                    .is_none_or(|value| valid(value, Number)))
-            .then_some(Number),
-            Self::ColumnConditional { criteria, .. } => criteria
-                .iter()
-                .all(|criterion| {
-                    criterion
-                        .value
-                        .as_deref()
-                        .is_none_or(|expression| valid(expression, Number))
-                })
-                .then_some(Number),
-            Self::Add { left, right }
-            | Self::Subtract { left, right }
-            | Self::Multiply { left, right }
-            | Self::Divide { left, right }
-            | Self::Minimum { left, right }
-            | Self::Maximum { left, right } => {
-                (valid(left, Number) && valid(right, Number)).then_some(Number)
-            }
-            Self::Compare {
-                operator,
-                left,
-                right,
-            } => typed_expression::comparison_type(*operator, left, right, auto),
-            Self::And(arguments) | Self::Or(arguments) => (!arguments.is_empty()
-                && arguments.iter().all(|argument| valid(argument, Condition)))
-            .then_some(Condition),
-            Self::IfError { value, fallback } => {
-                (valid(value, Number) && valid(fallback, Number)).then_some(Number)
-            }
-            Self::Not(value) => (valid(value, Condition)).then_some(Condition),
-            Self::Abs(value) => (valid(value, Number)).then_some(Number),
-            Self::Round { value, digits }
-            | Self::RoundUp { value, digits }
-            | Self::RoundDown { value, digits } => {
-                (*digits <= 10 && valid(value, Number)).then_some(Number)
-            }
-            Self::DatePart { operand, .. } => operand.is_reference_operand().then_some(Number),
-            Self::Weekday {
-                operand,
-                return_type,
-            } => {
-                ((1..=3).contains(return_type) && operand.is_reference_operand()).then_some(Number)
-            }
-            Self::Days { end, start } => {
-                (end.is_reference_operand() && start.is_reference_operand()).then_some(Number)
-            }
-            Self::IsBlank(value) => value.is_reference_operand().then_some(Condition),
-        }
+        self.expression_type_with_references(auto, &|_| FormulaExpressionType::Any)
     }
 
     /// References whose value is read on every evaluation: everything except

@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use tachiko_formula_engine::{
-    CalculatedValue, CalculationOutcome, bind_expression, calculate_complete, parse_expression,
-    project_expression,
+    CalculatedValue, CalculationOutcome, FormulaBindError, bind_expression, calculate_complete,
+    parse_expression, project_expression,
 };
 use tachiko_semantic_core::{
     Date, Document, DocumentId, Entity, EntityId, EntityKey, FieldConstraint, FieldDefinition,
@@ -179,6 +179,75 @@ fn if_branches_read_the_referenced_field_type() {
         FieldType::Number,
         CalculatedValue::Number(Number::new(4.0).unwrap()),
     );
+}
+
+#[test]
+fn typed_functions_and_comparisons_use_reference_types() {
+    assert_typed_value(
+        r#"IF([.category]=[r.category],"Equal","Different")"#,
+        FieldType::Text,
+        CalculatedValue::Text("Equal".into()),
+    );
+    assert_typed_value(
+        "DATE(2026,11,[.quantity])",
+        FieldType::Date,
+        CalculatedValue::Date(Date::new(2026, 11, 4).unwrap()),
+    );
+    let mut document = document();
+    let output = document
+        .schemas
+        .get_mut("schema")
+        .unwrap()
+        .fields
+        .get_mut("output")
+        .unwrap();
+    output.field_type = FieldType::Text;
+    for source in [
+        r#"IF(4>=4,[.quantity],0)"#,
+        r#"TEXT([.category],"0")"#,
+        r#"TEXT(DATE([.d],11,1),"0")"#,
+        r#"IF([.category]=[.quantity],"Equal","Different")"#,
+    ] {
+        let bound = bind_expression(
+            &document,
+            &FieldRef::new("r", "output"),
+            &parse_expression(source).unwrap(),
+        );
+        assert!(
+            matches!(bound, Err(FormulaBindError::TypeMismatch { .. })),
+            "{source}: {bound:?}"
+        );
+    }
+}
+
+#[test]
+fn if_accepts_unknown_auto_references_and_reads_known_auto_types() {
+    let mut document = document();
+    let fields = &mut document.schemas.get_mut("schema").unwrap().fields;
+    fields.get_mut("category").unwrap().field_type = FieldType::Auto;
+    fields.get_mut("opt").unwrap().field_type = FieldType::Auto;
+    fields.get_mut("output").unwrap().field_type = FieldType::Text;
+    let owner = FieldRef::new("r", "output");
+    for source in [
+        r#"IF(4>=4,[.category],"Retail")"#,
+        r#"IF(3>=4,[.opt],"Bulk")"#,
+    ] {
+        let expression =
+            bind_expression(&document, &owner, &parse_expression(source).unwrap()).unwrap();
+        document
+            .entities
+            .get_mut("r")
+            .unwrap()
+            .fields
+            .insert("output".into(), Value::Formula(expression));
+        let CalculationOutcome::Complete(result) = calculate_complete(&document) else {
+            panic!("calculation failed: {source}");
+        };
+        assert_eq!(
+            result.calculated_value(&owner),
+            Some(CalculatedValue::Text("Bulk".into()))
+        );
+    }
 }
 
 #[test]

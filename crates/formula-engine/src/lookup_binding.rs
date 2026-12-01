@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use tachiko_semantic_core::FormulaExpressionType;
+
 use super::{
     AddressIndex, CanonicalAuthoringProjectionError, ColumnAddress, ColumnRef,
     ConditionalAggregate, Document, Expression, FieldRef, FieldType, FormulaBindError,
-    FormulaExpressionType, UnboundExpression, bind_column_reference, bind_criterion_column,
-    bind_criterion_value, bind_node, field_type,
+    UnboundExpression, bind_column_reference, bind_criterion_column, bind_criterion_value,
+    bind_node, field_type,
 };
 
 fn lookup_key_type<'a>(
@@ -20,8 +22,11 @@ fn lookup_key_type<'a>(
             (&owner.entity, field)
         }
         _ => {
-            return (key.expression_type() == Some(FormulaExpressionType::Number))
-                .then_some(&FieldType::Number);
+            return matches!(
+                key.expression_type(),
+                Some(FormulaExpressionType::Number | FormulaExpressionType::Any)
+            )
+            .then_some(&FieldType::Number);
         }
     };
     let entity = document.entities.get(entity)?;

@@ -5,12 +5,17 @@ impl Expression {
         &self,
         numeric: bool,
     ) -> impl Iterator<Item = (&Self, bool)> {
-        let text_comparison = matches!(self, Self::Compare { left, right, .. }
-            if left.is_text_comparison_operand() || right.is_text_comparison_operand());
+        let scalar_operands = matches!(
+            self,
+            Self::Compare { .. }
+                | Self::If { .. }
+                | Self::TextFormat { .. }
+                | Self::DateConstructor(_)
+        );
         self.children().into_iter().rev().map(move |child| {
             (
                 child,
-                numeric && !(text_comparison && child.is_reference_operand()),
+                numeric && !(scalar_operands && child.is_reference_operand()),
             )
         })
     }
