@@ -13249,13 +13249,11 @@ fn parse_scalar(
 ) -> Result<Value, DesignerError> {
     match (old, input) {
         (Value::Formula(_), _) => parse_column_initializer(field_type, input),
-        (Value::Number(_), ScalarEditInput::Number { input }) => {
-            authored_number(input).map(Value::Number).ok_or_else(|| {
-                DesignerError::InvalidNumberInput {
-                    input: input.clone(),
-                }
-            })
-        }
+        (Value::Number(_), ScalarEditInput::Number { input }) => authored_number(input)
+            .map(Value::Number)
+            .ok_or_else(|| DesignerError::InvalidNumberInput {
+                input: input.clone(),
+            }),
         (Value::Text(_), ScalarEditInput::Text { value }) => Ok(Value::Text(value.clone())),
         (Value::Boolean(_), ScalarEditInput::Boolean { value }) => Ok(Value::Boolean(*value)),
         (Value::Date(_), ScalarEditInput::Date { value }) => authored_date(value)
