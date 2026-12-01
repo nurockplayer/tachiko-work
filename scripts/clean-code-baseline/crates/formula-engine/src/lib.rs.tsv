@@ -1,0 +1,39 @@
+rule	path	item	ceiling
+args	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	6
+args	crates/formula-engine/src/lib.rs	render_bound_binary	6
+body	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error	84
+body	crates/formula-engine/src/lib.rs	<RetainedCalculationState>::update	72
+body	crates/formula-engine/src/lib.rs	bind_node	168
+body	crates/formula-engine/src/lib.rs	cyclic_components	88
+body	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	62
+body	crates/formula-engine/src/lib.rs	pregraph_failures	99
+body	crates/formula-engine/src/lib.rs	render_bound	151
+branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_cycle_witness	22
+branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error	21
+branches	crates/formula-engine/src/lib.rs	<DependencyGraph>::reaching_fields	17
+branches	crates/formula-engine/src/lib.rs	<DependencyGraph>::replace_formula	22
+branches	crates/formula-engine/src/lib.rs	bind_conditional	13
+branches	crates/formula-engine/src/lib.rs	bind_node	37
+branches	crates/formula-engine/src/lib.rs	column_failures	14
+branches	crates/formula-engine/src/lib.rs	cyclic_components	34
+branches	crates/formula-engine/src/lib.rs	depth_first_finish_order	15
+branches	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	46
+branches	crates/formula-engine/src/lib.rs	pregraph_failures	50
+branches	crates/formula-engine/src/lib.rs	render_bound	30
+depth	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_cycle_witness	5
+depth	crates/formula-engine/src/lib.rs	<DependencyGraph>::reaching_fields	5
+depth	crates/formula-engine/src/lib.rs	<DependencyGraph>::replace_formula	5
+depth	crates/formula-engine/src/lib.rs	collect_calculation_nodes	4
+depth	crates/formula-engine/src/lib.rs	cyclic_components	4
+depth	crates/formula-engine/src/lib.rs	depth_first_finish_order	4
+depth	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	7
+depth	crates/formula-engine/src/lib.rs	pregraph_failures	5
+file	crates/formula-engine/src/lib.rs		3115
+inline-test	crates/formula-engine/src/lib.rs	causal_visits[cfg(test)]	16
+inline-test	crates/formula-engine/src/lib.rs	column_walk_counter[cfg(test)]	17
+pub	crates/formula-engine/src/lib.rs		70
+reason	crates/formula-engine/src/lib.rs	bind_node allow(clippy::cast_possible_truncation,clippy::cast_sign_loss)	1
+reason	crates/formula-engine/src/lib.rs	bind_node allow(clippy::too_many_lines)	1
+reason	crates/formula-engine/src/lib.rs	bind_round_digits allow(clippy::cast_possible_truncation,clippy::cast_sign_loss)	1
+reason	crates/formula-engine/src/lib.rs	pregraph_failures allow(clippy::too_many_lines)	1
+reason	crates/formula-engine/src/lib.rs	render_bound allow(clippy::too_many_lines)	1

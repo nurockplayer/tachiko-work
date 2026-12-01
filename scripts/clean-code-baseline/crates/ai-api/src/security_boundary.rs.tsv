@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+args	crates/ai-api/src/security_boundary.rs	submit_semantic_proposal	6

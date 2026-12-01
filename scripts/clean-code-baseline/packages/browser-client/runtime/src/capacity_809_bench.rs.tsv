@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	packages/browser-client/runtime/src/capacity_809_bench.rs	capacity_809_formula_table allow(clippy::assertions_on_constants,clippy::too_many_lines)	1
