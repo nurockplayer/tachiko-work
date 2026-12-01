@@ -2519,7 +2519,7 @@ fn pregraph_failures(
                 formula.clone(),
                 CalculationFailure::InvalidExpression { error },
             );
-        } else if !typed_nodes::formula_type_is_valid(document, formula, expression) {
+        } else if typed_nodes::has_type_mismatch(document, formula, expression) {
             failures.insert(formula.clone(), CalculationFailure::TypeMismatch);
         }
     }

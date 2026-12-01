@@ -46,6 +46,23 @@ pub(super) fn formula_type_is_valid(
     }
 }
 
+pub(super) fn has_type_mismatch(
+    document: &Document,
+    owner: &FieldRef,
+    expression: &Expression,
+) -> bool {
+    !formula_type_is_valid(document, owner, expression)
+        && !expression
+            .reference_uses(owner)
+            .into_iter()
+            .any(|(reference, numeric)| {
+                // Keep the target-specific error for legacy numeric reference positions.
+                numeric
+                    && super::structural_reference_failure(document, &reference, numeric)
+                        == Some(super::ReferenceFailure::NonNumeric)
+            })
+}
+
 fn reference_type(
     document: &Document,
     entity: &tachiko_semantic_core::EntityId,
