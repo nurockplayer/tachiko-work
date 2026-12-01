@@ -10,7 +10,6 @@ args	crates/semantic-core/src/validation.rs	validate_column_conditional	6
 args	crates/semantic-core/src/validation.rs	validate_formula_reference	6
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis	7
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis_pair	12
-args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::complete_validation_projection	7
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::propose_formula_inverse_restore	6
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::propose_formula_update	6
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_formula_reasoning	7
@@ -509,7 +508,7 @@ file	crates/storage/src/portable_package/v1.rs		1042
 file	crates/storage/src/roproj/v1.rs		1399
 file	crates/storage/src/roproj/v2.rs		1593
 file	crates/storage/src/roproj/v3.rs		2903
-file	crates/workspace-engine/src/formula_operations.rs		1094
+file	crates/workspace-engine/src/formula_operations.rs		1093
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758
 file	crates/workspace-engine/src/resident_session.rs		1767
