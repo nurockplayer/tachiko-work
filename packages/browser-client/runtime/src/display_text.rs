@@ -519,22 +519,25 @@ fn js_number_to_string(value: f64) -> String {
             "0".repeat(usize::try_from(-point).unwrap_or(0))
         )
     } else {
-        let mantissa = if length == 1 {
-            digits
-        } else {
-            format!("{}.{}", &digits[..1], &digits[1..])
-        };
-        let exponent = point - 1;
-        if exponent >= 0 {
-            format!("{mantissa}e+{exponent}")
-        } else {
-            format!("{mantissa}e{exponent}")
-        }
+        exponential_magnitude(digits, exponent)
     };
     if negative {
         format!("-{magnitude}")
     } else {
         magnitude
+    }
+}
+
+fn exponential_magnitude(digits: String, exponent: i32) -> String {
+    let mantissa = if digits.len() == 1 {
+        digits
+    } else {
+        format!("{}.{}", &digits[..1], &digits[1..])
+    };
+    if exponent >= 0 {
+        format!("{mantissa}e+{exponent}")
+    } else {
+        format!("{mantissa}e{exponent}")
     }
 }
 
