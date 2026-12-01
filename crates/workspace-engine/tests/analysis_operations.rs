@@ -740,6 +740,39 @@ fn formula_predicate_failure_and_metric_incompleteness_return_no_partial_payload
 }
 
 #[test]
+fn analysis_predicates_read_a_typed_formula_result() {
+    let mut stored = analysis_document();
+    let definition = AnalysisDefinition::new(
+        SchemaId::from("weapons"),
+        None,
+        vec![AnalysisPredicate::new(
+            FieldId::from("category"),
+            AnalysisPredicateOperator::Equal,
+            PredicateOperand::Text("ranged".to_owned()),
+        )],
+        None,
+        vec![AnalysisResultRequest::Membership],
+    );
+    let mut lifecycle = lifecycle();
+    grant_query(&mut lifecycle, "document-query", vec![document_scope()]);
+    let expected = run(&lifecycle, &stored, &definition).unwrap().outcome;
+    assert!(matches!(expected, AnalysisOutcome::Complete(_)));
+    for entity in stored.entities.values_mut() {
+        let Some(Value::Text(text)) = entity.fields.get("category") else {
+            continue;
+        };
+        let expression = Expression::TextLiteral(text.clone());
+        entity
+            .fields
+            .insert("category".into(), Value::Formula(expression));
+    }
+    assert_eq!(
+        run(&lifecycle, &stored, &definition).unwrap().outcome,
+        expected
+    );
+}
+
+#[test]
 fn formula_predicate_failure_is_not_masked_by_an_earlier_false_predicate() {
     let mut document = analysis_document();
     document

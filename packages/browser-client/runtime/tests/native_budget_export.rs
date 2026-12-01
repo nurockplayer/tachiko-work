@@ -204,6 +204,36 @@ fn native_budget_xlsx_omits_empty_cols_and_preserves_formulas_and_typed_dates() 
 }
 
 #[test]
+fn native_budget_csv_exports_typed_formula_results() {
+    let mut runtime = DesignerRuntime::budget(OCCURRENCE).unwrap();
+    for (revision, target, source) in [
+        ("resident/0", "rent.name", r#"IF(1=1,"Bulk","Retail")"#),
+        ("resident/1", "rent.due_date", "DATE(2026,11,1)"),
+    ] {
+        runtime
+            .handle(DesignerRequest::FormulaUpdate {
+                expected_revision: revision.into(),
+                target: target.into(),
+                source: source.into(),
+            })
+            .unwrap();
+    }
+    let mapped = presentation(
+        &mut runtime,
+        vec![NativeBudgetExportView {
+            id: "items".into(),
+            name: "Budget Items".into(),
+            collection_id: "budget_items".into(),
+        }],
+    );
+    let workbook = runtime
+        .export_native_budget_csv_workbook("resident/2", &mapped)
+        .unwrap();
+    let csv = String::from_utf8(export_csv(&workbook.sheets[0]).unwrap()).unwrap();
+    assert!(csv.contains("Bulk,2026-11-01"), "{csv}");
+}
+
+#[test]
 fn native_budget_csv_ignores_inactive_excel_invalid_view_name_but_xlsx_refuses() {
     let mut runtime = DesignerRuntime::budget(OCCURRENCE).unwrap();
     let mapped = presentation(

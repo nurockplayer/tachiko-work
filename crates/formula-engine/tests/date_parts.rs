@@ -166,6 +166,7 @@ fn typed_excel_functions_calculate_in_declared_columns() {
 fn if_branches_read_the_referenced_field_type() {
     for (source, expected) in [
         (r#"IF(4>=4,[.category],"Retail")"#, "Bulk"),
+        (r#"IF(1=1,[r.category],"Retail")"#, "Bulk"),
         (r#"IF(3>=4,[r.category],"Retail")"#, "Retail"),
     ] {
         assert_typed_value(

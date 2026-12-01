@@ -398,6 +398,52 @@ fn all_six_functions_aggregate_the_matching_rows() {
 }
 
 #[test]
+fn typed_formula_cells_match_stored_criteria() {
+    let mut fixture = document();
+    for (entity, field, formula) in [
+        ("rent", "category", r#""housing""#),
+        ("rent", "due", "DATE(2026,1,1)"),
+        ("summary", "criterion_text", r#""h*""#),
+        ("summary", "criterion_date", "DATE(2026,1,1)"),
+    ] {
+        let formula = bind_expression(
+            &fixture,
+            &owner(entity, field),
+            &parse_expression(formula).unwrap(),
+        )
+        .unwrap();
+        fixture
+            .entities
+            .get_mut(entity)
+            .unwrap()
+            .fields
+            .insert(FieldId::from(field), Value::Formula(formula));
+    }
+    for (source, expected) in [
+        (r#"COUNTIF([plan.category:column],"housing")"#, 2.0),
+        (r#"COUNTIF([plan.category:column],"h*")"#, 2.0),
+        (
+            "COUNTIF([plan.category:column],[summary.criterion_text])",
+            2.0,
+        ),
+        ("COUNTIF([plan.due:column],[summary.criterion_date])", 1.0),
+        (
+            "SUMIF([plan.category:column],[summary.criterion_text],[plan.reserve:column])",
+            12_000.0,
+        ),
+    ] {
+        let expression = bind_expression(
+            &fixture,
+            &owner("summary", "result"),
+            &parse_expression(source).unwrap(),
+        )
+        .unwrap();
+        set_result(&mut fixture, expression);
+        assert_eq!(result(&fixture), value(expected), "{source}");
+    }
+}
+
+#[test]
 fn an_empty_match_sums_zero_and_averages_to_empty() {
     let none = cell_criterion("category", "criterion_text");
     let document = with_result(
