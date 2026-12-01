@@ -55,7 +55,6 @@ pub(super) fn column_label(mut index: usize, occupied: &mut BTreeSet<String>) ->
 
 impl DesignerRuntime {
     /// Resolve a positional block once, then publish its structure and values together.
-    #[allow(clippy::too_many_lines)] // One atomic allocation and input publication.
     pub(super) fn paste_cells_at(
         &mut self,
         expected: &str,
@@ -124,67 +123,22 @@ impl DesignerRuntime {
                 )?;
             }
         }
-        let PasteCellPlan {
-            mut forward,
-            mut inverse,
-            mut added_values,
-            displays,
-            formulas,
-        } = plan;
-        let formula_commands =
-            positional_formula_commands(document, &schema_id, &added, &new_rows, formulas)?;
-        let mut column_forward = Vec::new();
-        let mut column_inverse = Vec::new();
-        if !added.is_empty() {
-            column_inverse.push(SemanticCommand::SetSchemaFieldOrder {
-                schema: schema_id.clone(),
-                order: schema.field_order.clone(),
-            });
-        }
-        for field in &added {
-            let values = added_values.remove(&field.id).unwrap_or_default();
-            let (append, remove) = column_commands(
-                &schema_id,
-                std::slice::from_ref(field),
-                Some((&field.id, &values)),
-            );
-            column_forward.extend(append);
-            column_inverse.extend(remove);
-        }
-        column_forward.append(&mut forward);
-        column_inverse.append(&mut inverse);
-        forward = column_forward;
-        inverse = column_inverse;
-        if !new_rows.is_empty() {
-            let (ranks, restore) = tachiko_workspace_engine::row_order::plan_insertion(
+        let commands = plan.into_commands(
+            PasteCommandContext {
                 document,
-                &schema_id,
-                &mut new_rows,
-                spec.entities.len(),
-                true,
-            );
-            forward.extend(ranks);
-            inverse.extend(restore);
-        }
-        for entity in new_rows {
-            inverse.push(SemanticCommand::RemoveEntity {
-                entity: entity.id.clone(),
-            });
-            forward.push(SemanticCommand::AppendEntity { entity });
-        }
-        for (target, command) in formula_commands {
-            if let Some(entity) = document.entities.get(&target.entity) {
-                if schema.fields.contains_key(&target.field) {
-                    inverse.push(auto_input::inverse_formula(
-                        &target,
-                        entity.fields.get(&target.field),
-                    ));
-                }
-            }
-            forward.push(command);
-        }
-        inverse.reverse();
-        let publication = self.record_input_edit(expected, forward, inverse, displays)?;
+                schema,
+                schema_id: &schema_id,
+            },
+            &added,
+            new_rows,
+            spec.entities.len(),
+        )?;
+        let publication = self.record_input_edit(
+            expected,
+            commands.forward,
+            commands.inverse,
+            commands.displays,
+        )?;
         self.row_serial = row_ids.serial();
         Ok(publication)
     }
@@ -288,6 +242,19 @@ struct PasteCellContext<'a> {
     entity_id: &'a crate::EntityId,
 }
 
+#[derive(Clone, Copy)]
+struct PasteCommandContext<'a> {
+    document: &'a crate::Document,
+    schema: &'a crate::Schema,
+    schema_id: &'a SchemaId,
+}
+
+struct PasteCommands {
+    forward: Vec<SemanticCommand>,
+    inverse: Vec<SemanticCommand>,
+    displays: Vec<auto_input::CellDisplay>,
+}
+
 #[derive(Default)]
 struct PasteCellPlan {
     forward: Vec<SemanticCommand>,
@@ -348,6 +315,75 @@ impl PasteCellPlan {
                 .or_default()
                 .insert(target.entity.clone(), value);
         }
+    }
+
+    fn into_commands(
+        mut self,
+        PasteCommandContext {
+            document,
+            schema,
+            schema_id,
+        }: PasteCommandContext<'_>,
+        added: &[FieldDefinition],
+        mut new_rows: Vec<crate::Entity>,
+        existing_row_count: usize,
+    ) -> Result<PasteCommands, DesignerError> {
+        let formula_commands =
+            positional_formula_commands(document, schema_id, added, &new_rows, self.formulas)?;
+        let mut forward = Vec::new();
+        let mut inverse = Vec::new();
+        if !added.is_empty() {
+            inverse.push(SemanticCommand::SetSchemaFieldOrder {
+                schema: schema_id.clone(),
+                order: schema.field_order.clone(),
+            });
+        }
+        for field in added {
+            let values = self.added_values.remove(&field.id).unwrap_or_default();
+            let (append, remove) = column_commands(
+                schema_id,
+                std::slice::from_ref(field),
+                Some((&field.id, &values)),
+            );
+            forward.extend(append);
+            inverse.extend(remove);
+        }
+        forward.append(&mut self.forward);
+        inverse.append(&mut self.inverse);
+        if !new_rows.is_empty() {
+            let (ranks, restore) = tachiko_workspace_engine::row_order::plan_insertion(
+                document,
+                schema_id,
+                &mut new_rows,
+                existing_row_count,
+                true,
+            );
+            forward.extend(ranks);
+            inverse.extend(restore);
+        }
+        for entity in new_rows {
+            inverse.push(SemanticCommand::RemoveEntity {
+                entity: entity.id.clone(),
+            });
+            forward.push(SemanticCommand::AppendEntity { entity });
+        }
+        for (target, command) in formula_commands {
+            if let Some(entity) = document.entities.get(&target.entity) {
+                if schema.fields.contains_key(&target.field) {
+                    inverse.push(auto_input::inverse_formula(
+                        &target,
+                        entity.fields.get(&target.field),
+                    ));
+                }
+            }
+            forward.push(command);
+        }
+        inverse.reverse();
+        Ok(PasteCommands {
+            forward,
+            inverse,
+            displays: self.displays,
+        })
     }
 }
 
