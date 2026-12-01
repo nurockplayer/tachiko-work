@@ -5,7 +5,7 @@ use crate::{Document, FieldRef, calculate_complete, validation_report};
 
 use super::{
     ScenarioEvaluation, ScenarioEvaluationContext, ScenarioImpact, ScenarioTargetProjection,
-    ScenarioTargetResult, scenario_impact,
+    ScenarioTargetResult, ValidationDisclosureInputs, scenario_impact,
 };
 
 impl PatchLifecycle {
@@ -27,19 +27,20 @@ impl PatchLifecycle {
         let candidate_report = validation_report(candidate);
         let impact = self.authorized_scenario_impact(context, now, candidate);
 
-        let baseline_validation = self.complete_validation_projection(
+        let disclosure_inputs = ValidationDisclosureInputs {
             document_scope,
-            document,
-            OperationFamily::NumberOverrideScenario,
+            source_document: document,
             principal,
+        };
+        let baseline_validation = self.complete_validation_projection(
+            disclosure_inputs,
+            OperationFamily::NumberOverrideScenario,
             now,
             baseline_report,
         );
         let candidate_validation = self.complete_validation_projection(
-            document_scope,
-            document,
+            disclosure_inputs,
             OperationFamily::NumberOverrideScenario,
-            principal,
             now,
             candidate_report,
         );

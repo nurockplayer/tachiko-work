@@ -130,9 +130,7 @@ fn multi_subject_duplicate_is_stable_across_human_key_rename() {
     assert_ne!(before.path, after.path);
 }
 
-#[test]
-#[allow(clippy::too_many_lines)]
-fn duplicate_keys_identify_distinct_store_entries_when_declared_ids_match() {
+fn duplicate_schema_and_field_entries() -> BTreeMap<SchemaId, Schema> {
     let duplicate_fields = BTreeMap::from([
         (
             FieldId::from("field-a"),
@@ -161,8 +159,7 @@ fn duplicate_keys_identify_distinct_store_entries_when_declared_ids_match() {
             },
         ),
     ]);
-    let mut document = Document::empty("document-id", "Diagnostics");
-    document.schemas = BTreeMap::from([
+    BTreeMap::from([
         (
             SchemaId::from("schema-a"),
             Schema {
@@ -185,8 +182,11 @@ fn duplicate_keys_identify_distinct_store_entries_when_declared_ids_match() {
                 fields: BTreeMap::new(),
             },
         ),
-    ]);
-    document.entities = BTreeMap::from([
+    ])
+}
+
+fn duplicate_entity_entries() -> BTreeMap<EntityId, Entity> {
+    BTreeMap::from([
         (
             EntityId::from("entity-a"),
             Entity {
@@ -207,7 +207,14 @@ fn duplicate_keys_identify_distinct_store_entries_when_declared_ids_match() {
                 fields: BTreeMap::new(),
             },
         ),
-    ]);
+    ])
+}
+
+#[test]
+fn duplicate_keys_identify_distinct_store_entries_when_declared_ids_match() {
+    let mut document = Document::empty("document-id", "Diagnostics");
+    document.schemas = duplicate_schema_and_field_entries();
+    document.entities = duplicate_entity_entries();
 
     let duplicates = validate_document_core(&document)
         .into_iter()

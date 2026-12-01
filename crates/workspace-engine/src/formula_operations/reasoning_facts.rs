@@ -1,14 +1,14 @@
 use std::collections::BTreeSet;
 
 use super::{
-    FormulaOperationError, FormulaReasoningFacts, FormulaReasoningSubject, calculation_affected_by,
-    calculation_dependencies_of, calculation_direct_dependents, calculation_evidence_subjects,
-    calculation_for,
+    FormulaOperationError, FormulaReasoningFacts, FormulaReasoningSubject,
+    ValidationDisclosureInputs, calculation_dependencies_of, calculation_direct_dependents,
+    calculation_evidence_subjects, calculation_for,
 };
 use crate::patch_lifecycle::{
     DisclosureRequirement, OperationFamily, PatchLifecycle, TrustedInstant,
 };
-use crate::{Expression, calculate_complete, validation_report};
+use crate::{CalculationOutcome, Expression, FieldRef, calculate_complete, validation_report};
 
 impl PatchLifecycle {
     pub(super) fn formula_reasoning_facts(
@@ -55,10 +55,12 @@ impl PatchLifecycle {
         self.require_query_projection(principal, &requirements, now)?;
         let report = validation_report(document);
         let complete_validation = self.complete_validation_projection(
-            document_scope,
-            document,
+            ValidationDisclosureInputs {
+                document_scope,
+                source_document: document,
+                principal,
+            },
             OperationFamily::FormulaReasoning,
-            principal,
             now,
             report,
         );
@@ -71,5 +73,12 @@ impl PatchLifecycle {
             calculation,
             validation_report: complete_validation,
         })
+    }
+}
+
+fn calculation_affected_by(outcome: &CalculationOutcome, target: &FieldRef) -> Vec<FieldRef> {
+    match outcome {
+        CalculationOutcome::Complete(calculation) => calculation.affected_by(target),
+        CalculationOutcome::Failed(failures) => failures.affected_by(target),
     }
 }

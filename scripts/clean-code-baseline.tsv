@@ -10,7 +10,6 @@ args	crates/semantic-core/src/validation.rs	validate_column_conditional	6
 args	crates/semantic-core/src/validation.rs	validate_formula_reference	6
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis	7
 args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis_pair	12
-args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::complete_validation_projection	7
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::propose_formula_inverse_restore	6
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::propose_formula_update	6
 args	crates/workspace-engine/src/formula_operations.rs	<PatchLifecycle>::query_formula_reasoning	7
@@ -508,16 +507,16 @@ file	crates/storage/src/portable_package/v1.rs		1042
 file	crates/storage/src/roproj/v1.rs		1399
 file	crates/storage/src/roproj/v2.rs		1593
 file	crates/storage/src/roproj/v3.rs		2903
-file	crates/workspace-engine/src/formula_operations.rs		1094
+file	crates/workspace-engine/src/formula_operations.rs		1093
 file	crates/workspace-engine/src/lib.rs		3985
 file	crates/workspace-engine/src/patch_lifecycle.rs		6758
 file	crates/workspace-engine/src/resident_session.rs		1767
-file	packages/browser-client/runtime/src/host_bridge.rs		1079
+file	packages/browser-client/runtime/src/host_bridge.rs		1076
 file	packages/browser-client/runtime/src/interop_adapter.rs		6466
 file	packages/browser-client/runtime/src/interop_document.rs		5522
 file	packages/browser-client/runtime/src/lib.rs		13098
 file	packages/browser-client/runtime/src/save_size.rs		922
-file	packages/browser-client/runtime/src/wasm.rs		1221
+file	packages/browser-client/runtime/src/wasm.rs		1218
 inline-test	crates/formula-engine/src/lib.rs	causal_visits[cfg(test)]	16
 inline-test	crates/formula-engine/src/lib.rs	column_walk_counter[cfg(test)]	17
 inline-test	crates/semantic-core/src/model.rs	tests[cfg(test)]	62
@@ -570,7 +569,6 @@ reason	crates/formula-engine/tests/conditional_aggregate.rs	incremental_calculat
 reason	crates/formula-engine/tests/conditional_aggregate.rs	value allow(clippy::unnecessary_wraps)	1
 reason	crates/semantic-core/src/instrumentation.rs	enabled[cfg(feature="capacity-instrumentation")] allow(clippy::missing_const_for_fn)	1
 reason	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value allow(clippy::too_many_arguments)	1
-reason	crates/semantic-core/tests/diagnostic_contract.rs	duplicate_keys_identify_distinct_store_entries_when_declared_ids_match allow(clippy::too_many_lines)	1
 reason	crates/storage/src/direct_ro/v2.rs	deserialize_round_digits allow(clippy::cast_possible_truncation,clippy::cast_sign_loss)	1
 reason	crates/storage/src/roproj/v1/issue_175_oracle_bridge.rs	issue_175_admit_a0_a1 allow(dead_code) cfg_attr(test)	1
 reason	crates/storage/src/roproj/v1/issue_175_research.rs	admit_one_pass_host allow(clippy::too_many_lines)	1
