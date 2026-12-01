@@ -247,7 +247,6 @@ body	packages/browser-client/runtime/src/wasm.rs	export_spreadsheet	77
 body	packages/browser-client/runtime/src/wasm.rs	spreadsheet_operation	77
 body	packages/browser-client/runtime/src/wasm.rs	tachiko_designer_spreadsheet_run	75
 branches	crates/cli/src/commands.rs	analysis_failure_output	14
-branches	crates/cli/src/main.rs	execute	13
 branches	crates/diff-engine/src/canonical_delta.rs	<CanonicalDirectFact>::ordering_key	27
 branches	crates/diff-engine/src/canonical_delta.rs	compare_entity	13
 branches	crates/diff-engine/src/canonical_delta.rs	compare_schema	31
