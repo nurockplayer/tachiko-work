@@ -1,6 +1,6 @@
 //! Private bounded file adapter. This module never evaluates formulas or executes source content.
 mod grid_visibility;
-pub use grid_visibility::SourceLayout;
+pub use grid_visibility::{SourceLayout, SourceTitle};
 use grid_visibility::{
     column_grid, data_row_visibility, hidden_attribute, inventory_grid_attributes,
     inventory_hidden, visibility_finding, write_grid_columns,
@@ -121,6 +121,7 @@ pub(crate) fn native_tables_caseless_key(name: &str) -> String {
 /// A private resource exception selected from complete source content.
 pub(crate) fn text_capacity_shape(workbook: &SourceWorkbook) -> bool {
     workbook.sheets.len() == 1
+        && workbook.sheets[0].layout.summary_row.is_none()
         && text_capacity_sheet_shape(&workbook.sheets[0])
         && !workbook.ledger.iter().any(|finding| {
             finding.code == "bounded_workbook"
@@ -3693,6 +3694,7 @@ pub(crate) fn import_xlsx_profile(
             return fail("Unknown sheetData construct");
         }
         let mut hidden_rows = BTreeSet::new();
+        let mut title = None;
         for row in data.kids("row") {
             inventory_grid_attributes(row, &name, &mut ledger);
             if row.attr("s").is_some_and(|style| style != "0") {
@@ -3717,6 +3719,8 @@ pub(crate) fn import_xlsx_profile(
                 hidden_rows.insert(row_index);
             }
             if row_index <= skipped {
+                title =
+                    title.or_else(|| explicit_title(row, (&styles, &shared, date1904), row_index));
                 continue;
             }
             let retained_index = row_index - skipped;
@@ -3881,20 +3885,14 @@ pub(crate) fn import_xlsx_profile(
         }
         let retained_above = above - skipped;
         if above > 0 {
-            // The skipped rows are not imported, so their cell findings cannot block.
-            let mut excluded = BTreeSet::new();
-            for row in skipped + 1..=above {
-                for column in 0..width {
-                    excluded.insert(format!("{name}!{}{}", column_name(column), row));
-                }
-            }
-            ledger.retain(|finding| !excluded.contains(&finding.location));
+            exclude_layout_findings(&mut ledger, &name, skipped + 1..above + 1, width);
+            title = title.or_else(|| first_title(&rows[..retained_above]));
             rows.drain(..retained_above);
             ledger.push(finding(
                 FidelityCategory::LossyOnExport,
                 "rows_above_header_skipped",
                 &format!("{name}!1:{above}"),
-                "Rows above the header (title or blank rows) are not imported; export writes the header in row 1",
+                "One recognized title can be kept. Other content above the header remains in the original XLSX.",
                 false,
             ));
         }
@@ -3902,24 +3900,23 @@ pub(crate) fn import_xlsx_profile(
         let mut layout = SourceLayout {
             rows_above_header: u32::try_from(above)
                 .map_err(|_| InteropError::Invalid("Header offset exceeds the row bound".into()))?,
+            title,
             ..SourceLayout::default()
         };
         if !options.keep_summary_rows {
             if let Some((kept, cells)) = summary_row(&rows, above + 1) {
                 let source_row = above + 1 + rows.len();
-                // The excluded rows' findings describe cells that do not become data.
-                let mut excluded = BTreeSet::new();
-                for i in kept..rows.len() {
-                    for column in 0..width {
-                        excluded.insert(format!("{name}!{}{}", column_name(column), above + 2 + i));
-                    }
-                }
-                ledger.retain(|f| !excluded.contains(&f.location));
+                exclude_layout_findings(
+                    &mut ledger,
+                    &name,
+                    above + 2 + kept..source_row + 1,
+                    width,
+                );
                 ledger.push(finding(
-                    FidelityCategory::LossyOnExport,
+                    FidelityCategory::Converted,
                     "summary_row_excluded",
                     &format!("{name}!{source_row}"),
-                    "This row totals the column above it (SUM, AVERAGE or COUNT), so it is not imported as a data row. Tachiko shows column totals; export does not write this row. Choose keep_summary_rows to import it as data.",
+                    "This row becomes a live footer. Choose keep_summary_rows to import it as data instead.",
                     false,
                 ));
                 rows.truncate(kept);
@@ -4242,6 +4239,50 @@ fn xlsx_layout_row(
     Ok(cells)
 }
 
+// Explicit header selection excludes form cells from typed admission.
+fn explicit_title(
+    row: &Xml,
+    (styles, shared, date1904): (&[CellStyle], &[Result<String>], bool),
+    index: usize,
+) -> Option<SourceTitle> {
+    let cells = xlsx_layout_row(row, styles, shared, date1904).ok()?;
+    title_text(&cells).map(|text| SourceTitle {
+        row: u32::try_from(index).expect("source worksheet row bound"),
+        text,
+    })
+}
+
+fn first_title(rows: &[Vec<SourceCell>]) -> Option<SourceTitle> {
+    rows.iter().enumerate().find_map(|(index, cells)| {
+        title_text(cells).map(|text| SourceTitle {
+            row: u32::try_from(index + 1).expect("detected worksheet row bound"),
+            text,
+        })
+    })
+}
+
+fn exclude_layout_findings(
+    ledger: &mut Vec<FidelityFinding>,
+    name: &str,
+    rows: std::ops::Range<usize>,
+    width: usize,
+) {
+    let excluded: BTreeSet<_> = rows
+        .flat_map(|row| {
+            (0..width).map(move |column| format!("{name}!{}{}", column_name(column), row))
+        })
+        .collect();
+    ledger.retain(|finding| !excluded.contains(&finding.location));
+}
+
+fn title_text(row: &[SourceCell]) -> Option<String> {
+    let SourceValue::Text { value } = &row.first()?.value else {
+        return None;
+    };
+    (title_or_blank(row) && tachiko_workspace_engine::display_name_failures(value).is_empty())
+        .then(|| value.clone())
+}
+
 fn present(cell: &SourceCell) -> bool {
     cell.formula.is_some() || !matches!(cell.value, SourceValue::Empty)
 }
@@ -4392,7 +4433,7 @@ fn summary_cells(
     Some(cells)
 }
 
-fn column_aggregate(
+pub(super) fn column_aggregate(
     formula: &str,
     column: usize,
     header_row: usize,
@@ -6321,57 +6362,8 @@ pub(crate) fn export_xlsx_for_profile<'a>(
         }
         let mut xml = format!("<worksheet xmlns=\"{MAIN}\">");
         write_grid_columns(s, &mut xml)?;
-        xml.push_str("<sheetData>");
-        let header = s
-            .columns
-            .iter()
-            .map(|c| SourceCell {
-                value: SourceValue::Text {
-                    value: c.name.clone(),
-                },
-                ..SourceCell::default()
-            })
-            .collect::<Vec<_>>();
-        let rows = if s.has_header {
-            std::iter::once(&header)
-                .chain(s.rows.iter())
-                .collect::<Vec<_>>()
-        } else {
-            s.rows.iter().collect::<Vec<_>>()
-        };
-        for (r, row) in rows.iter().enumerate() {
-            let hidden = r
-                .checked_sub(usize::from(s.has_header))
-                .is_some_and(|row| s.layout.hidden_rows.contains(&row));
-            xml.push_str(&format!(
-                "<row r=\"{}\"{}>",
-                r + 1,
-                grid_visibility::hidden_xml(hidden)
-            ));
-            for (col, c) in row.iter().enumerate() {
-                let address = format!("{}{}", column_name(col), r + 1);
-                let sid = if profile == OutputProfile::TextCapacity {
-                    0
-                } else {
-                    let key = serde_json::to_string(&output_style(
-                        c,
-                        s.columns
-                            .get(col)
-                            .and_then(|column| column.number_format.as_ref()),
-                    ))
-                    .map_err(|e| InteropError::Invalid(e.to_string()))?;
-                    style_keys.iter().position(|x| x == &key).unwrap_or(0)
-                };
-                let header = (profile == OutputProfile::TextCapacity && r == 0).then_some(col);
-                let error = errors.get(index).and_then(|sheet| sheet.get(&(r, col)));
-                let (kind, body) = xlsx_cells::content(c, profile, header, error.copied());
-                xml.push_str(&format!(
-                    "<c r=\"{address}\" s=\"{sid}\" t=\"{kind}\">{body}</c>"
-                ));
-            }
-            xml.push_str("</row>");
-        }
-        xml.push_str("</sheetData></worksheet>");
+        xlsx_cells::write_sheet_rows(&mut xml, s, profile, &style_keys, errors.get(index))?;
+        xml.push_str("</worksheet>");
         parts.insert(format!("xl/worksheets/sheet{n}.xml"), xml);
     }
     let calculation = if profile == OutputProfile::TextCapacity {

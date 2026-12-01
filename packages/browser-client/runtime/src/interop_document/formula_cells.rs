@@ -87,7 +87,7 @@ pub(super) fn prepare_import_formula_maps(
         }
     }
     // Guards wrap existing references. Column ranges still cover every row.
-    export_a1_maps(document, metadata, Some(&referenced))
+    export_a1_maps(document, metadata, Some(&referenced), |_| 0)
 }
 
 pub(super) type FormulaCell = (SourceValue, Option<String>, Option<CellFailureCode>);

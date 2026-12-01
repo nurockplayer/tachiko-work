@@ -3,6 +3,8 @@
 //! These Rust shapes are in-process implementation details. They preserve the
 //! Accepted logical behavior without defining a public wire or SDK contract.
 
+mod reasoning_facts;
+mod scenario_evaluation;
 mod scenario_formula_target;
 mod update_disclosure;
 
@@ -21,7 +23,7 @@ use crate::patch_lifecycle::{
 use crate::{
     CalculationFailure, CalculationOutcome, Document, DocumentId, Expression, FieldRef, Number,
     SemanticChange, ValidationReport, Value, WorkspaceError, bind_formula_update_unbound,
-    calculate_complete, formula_inverse_restore_candidate, validation_report,
+    formula_inverse_restore_candidate,
 };
 
 /// Current finite scenario envelope profile. The exact threshold is
@@ -258,6 +260,13 @@ pub struct ScenarioResult {
     pub outcome: ScenarioOutcome,
 }
 
+#[derive(Clone, Copy)]
+struct ScenarioEvaluationContext<'a> {
+    document_scope: &'a DocumentScopeId,
+    document: &'a Document,
+    principal: &'a PrincipalId,
+}
+
 struct ScenarioTargetProjection<'a> {
     document_scope: &'a DocumentScopeId,
     document: &'a Document,
@@ -333,6 +342,21 @@ impl FormulaInverseRestoreRequest {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FormulaReasoningSubject<'a> {
+    document_scope: &'a DocumentScopeId,
+    document: &'a Document,
+    target: &'a FieldRef,
+    principal: &'a PrincipalId,
+}
+
+#[derive(Clone, Copy)]
+struct ValidationDisclosureInputs<'a> {
+    document_scope: &'a DocumentScopeId,
+    source_document: &'a Document,
+    principal: &'a PrincipalId,
+}
+
 impl PatchLifecycle {
     /// Query one formula through existing formula, validation, and Grant authority.
     ///
@@ -368,7 +392,7 @@ impl PatchLifecycle {
             });
         };
 
-        let mut requirements = BTreeSet::from([self.field_or_document_requirement(
+        let requirements = BTreeSet::from([self.field_or_document_requirement(
             document_scope,
             document,
             OperationFamily::FormulaReasoning,
@@ -379,53 +403,17 @@ impl PatchLifecycle {
                 let Value::Formula(expression) = formula else {
                     unreachable!("formula reasoning applicability checked above")
                 };
-                let calculation = calculate_complete(document);
-                let direct_inputs = calculation_dependencies_of(&calculation, target)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                let direct_dependents = calculation_direct_dependents(&calculation, target);
-                let affected_subjects = calculation_affected_by(&calculation, target);
-                for field in direct_inputs
-                    .iter()
-                    .chain(&direct_dependents)
-                    .chain(&affected_subjects)
-                {
-                    requirements.insert(self.field_or_document_requirement(
+                FormulaReasoningOutcome::Formula(self.formula_reasoning_facts(
+                    FormulaReasoningSubject {
                         document_scope,
                         document,
-                        OperationFamily::FormulaReasoning,
-                        field,
-                    ));
-                }
-                let calculation = calculation_for(&calculation, target);
-                for field in calculation_evidence_subjects(&calculation) {
-                    requirements.insert(self.field_or_document_requirement(
-                        document_scope,
-                        document,
-                        OperationFamily::FormulaReasoning,
-                        &field,
-                    ));
-                }
-                self.require_query_projection(principal, &requirements, now)?;
-                let report = validation_report(document);
-                let complete_validation = self.complete_validation_projection(
-                    document_scope,
-                    document,
-                    OperationFamily::FormulaReasoning,
-                    principal,
+                        target,
+                        principal,
+                    },
+                    requirements,
+                    expression,
                     now,
-                    report,
-                );
-                FormulaReasoningOutcome::Formula(FormulaReasoningFacts {
-                    target: target.clone(),
-                    expression: expression.clone(),
-                    direct_inputs,
-                    direct_dependents,
-                    affected_subjects,
-                    calculation,
-                    validation_report: complete_validation,
-                })
+                )?)
             }
             other => {
                 self.require_query_projection(principal, &requirements, now)?;
@@ -464,22 +452,20 @@ impl PatchLifecycle {
         let (current_revision, validator_configuration) = trusted_source;
         let context =
             FormulaQueryContext::trusted(current_revision.clone(), validator_configuration);
-        self.require_scenario_source_query(
+        let evaluation_context = ScenarioEvaluationContext {
             document_scope,
             document,
+            principal,
+        };
+        self.require_scenario_source_query(
+            evaluation_context,
             &normalized_overrides,
             &requested_targets,
-            principal,
             now,
         )?;
 
-        let override_failures = self.authorize_and_classify_overrides(
-            document_scope,
-            document,
-            &normalized_overrides,
-            principal,
-            now,
-        )?;
+        let override_failures =
+            self.authorize_and_classify_overrides(evaluation_context, &normalized_overrides, now)?;
         if !override_failures.is_empty() {
             return Ok(ScenarioResult {
                 document: document.id.clone(),
@@ -492,72 +478,13 @@ impl PatchLifecycle {
         let candidate = scenario_candidate(document, &normalized_overrides)
             .map_err(|()| PatchLifecycleError::ScopeDerivationFailed)?;
 
-        let baseline_calculation = calculate_complete(document);
-        let candidate_calculation = calculate_complete(&candidate);
-        let baseline_report = validation_report(document);
-        let candidate_report = validation_report(&candidate);
-        let mut impact = scenario_impact(document, &candidate);
-        if let Some(projected) = &impact {
-            let requirements = projected
-                .changed_fields
-                .iter()
-                .chain(&projected.affected_fields)
-                .map(|field| {
-                    self.field_or_document_requirement(
-                        document_scope,
-                        document,
-                        OperationFamily::NumberOverrideScenario,
-                        field,
-                    )
-                })
-                .collect::<BTreeSet<_>>();
-            if self.authorize_query(principal, &requirements, now).is_err() {
-                impact = None;
-            }
-        }
-
-        let baseline_validation = self.complete_validation_projection(
-            document_scope,
-            document,
-            OperationFamily::NumberOverrideScenario,
-            principal,
-            now,
-            baseline_report,
-        );
-        let candidate_validation = self.complete_validation_projection(
-            document_scope,
-            document,
-            OperationFamily::NumberOverrideScenario,
-            principal,
-            now,
-            candidate_report,
-        );
-        let target_projection = ScenarioTargetProjection {
-            document_scope,
-            document,
-            principal,
-            now,
-            baseline: &baseline_calculation,
-            candidate: &candidate_calculation,
-        };
-        let targets = requested_targets
-            .into_iter()
-            .map(|target| ScenarioTargetResult {
-                outcome: self.scenario_target_outcome(&target_projection, &target),
-                target,
-            })
-            .collect::<Vec<_>>();
-
+        let evaluation =
+            self.evaluate_scenario(evaluation_context, now, &candidate, requested_targets);
         Ok(ScenarioResult {
             document: document.id.clone(),
             context,
             normalized_overrides,
-            outcome: ScenarioOutcome::Evaluated(ScenarioEvaluation {
-                baseline_validation,
-                candidate_validation,
-                impact,
-                targets,
-            }),
+            outcome: ScenarioOutcome::Evaluated(evaluation),
         })
     }
 
@@ -705,12 +632,15 @@ impl PatchLifecycle {
 
     fn authorize_and_classify_overrides(
         &self,
-        document_scope: &DocumentScopeId,
-        document: &Document,
+        context: ScenarioEvaluationContext<'_>,
         overrides: &[NormalizedNumberOverride],
-        principal: &PrincipalId,
         now: TrustedInstant,
     ) -> Result<Vec<ScenarioOverrideFailure>, FormulaOperationError> {
+        let ScenarioEvaluationContext {
+            document_scope,
+            document,
+            principal,
+        } = context;
         let requirements = overrides
             .iter()
             .map(|overrode| {
@@ -746,16 +676,19 @@ impl PatchLifecycle {
 
     fn require_scenario_source_query(
         &self,
-        document_scope: &DocumentScopeId,
-        document: &Document,
+        context: ScenarioEvaluationContext<'_>,
         overrides: &[NormalizedNumberOverride],
         requested_targets: &[FieldRef],
-        principal: &PrincipalId,
         now: TrustedInstant,
     ) -> Result<(), FormulaOperationError> {
         if !overrides.is_empty() {
             return Ok(());
         }
+        let ScenarioEvaluationContext {
+            document_scope,
+            document,
+            principal,
+        } = context;
         let requirements = if requested_targets.is_empty() {
             document_requirements(
                 document_scope,
@@ -933,15 +866,14 @@ impl PatchLifecycle {
 
     fn complete_validation_projection(
         &self,
-        document_scope: &DocumentScopeId,
-        document: &Document,
+        inputs: ValidationDisclosureInputs<'_>,
         family: OperationFamily,
-        principal: &PrincipalId,
         now: TrustedInstant,
         report: ValidationReport,
     ) -> Option<ValidationReport> {
-        let requirements = document_requirements(document_scope, document, family);
-        self.authorize_query(principal, &requirements, now)
+        let requirements =
+            document_requirements(inputs.document_scope, inputs.source_document, family);
+        self.authorize_query(inputs.principal, &requirements, now)
             .is_ok()
             .then_some(report)
     }
@@ -1062,13 +994,6 @@ fn calculation_direct_dependents(outcome: &CalculationOutcome, target: &FieldRef
         CalculationOutcome::Failed(failures) => failures.direct_dependents(target),
     };
     dependents.into_iter().collect()
-}
-
-fn calculation_affected_by(outcome: &CalculationOutcome, target: &FieldRef) -> Vec<FieldRef> {
-    match outcome {
-        CalculationOutcome::Complete(calculation) => calculation.affected_by(target),
-        CalculationOutcome::Failed(failures) => failures.affected_by(target),
-    }
 }
 
 /// The projected calculation outcome of one field.

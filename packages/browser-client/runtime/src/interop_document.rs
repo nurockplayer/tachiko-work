@@ -1360,6 +1360,7 @@ fn promote_import_presentation(
     for (sheet, source) in metadata.sheets.iter_mut().zip(&workbook.sheets) {
         let schema_id = SchemaId::from(sheet.schema_id.clone());
         let mut table = crate::table_visibility::import_visibility(source, sheet);
+        crate::xlsx_table_rows::import_xlsx_table(source, sheet, &mut table);
         for (column_index, column) in sheet.columns.iter_mut().enumerate() {
             let field_id = FieldId::from(column.field_id.clone());
             if let Some(width) = column.width.take() {
@@ -1409,7 +1410,10 @@ fn promote_import_presentation(
                 style.bold = false;
                 italics.push(style.italic);
                 style.italic = false;
-                let fill = style.fill.as_deref().and_then(normalize_import_fill);
+                let fill = style
+                    .fill
+                    .as_deref()
+                    .and_then(crate::xlsx_table_rows::normalize_import_fill);
                 if fill.is_some() {
                     style.fill = None;
                 }
@@ -1601,44 +1605,13 @@ fn promote_import_presentation(
             blocking: false,
         });
     }
-    // Palette and cell bounds are enforced before the store is admitted.
-    // A field date format changes the document, so only then is the import
-    // admitted again; otherwise the admitted runtime takes the store as is.
-    let mut runtime = if date_formats.is_empty() {
-        runtime
-    } else {
-        let mut document = runtime.session.export_snapshot().into_document();
-        drop(runtime);
-        for (schema, field, format) in date_formats {
-            document
-                .schemas
-                .get_mut(&schema)
-                .expect("import schema")
-                .fields
-                .get_mut(&field)
-                .expect("import field")
-                .date_format = Some(format);
-        }
-        match profile {
-            SessionProfile::WorkingSize => {
-                DesignerRuntime::from_document_working_size(document, occurrence_id)?
-            }
-            SessionProfile::Ordinary => DesignerRuntime::from_document(document, occurrence_id)?,
-            SessionProfile::TextCapacity => {
-                unreachable!("capacity presentation remains in metadata")
-            }
-        }
-    };
-    runtime.set_presentation(store)?;
-    Ok(runtime)
-}
-
-fn normalize_import_fill(fill: &str) -> Option<String> {
-    if !matches!(fill.len(), 6 | 8) || !fill.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let rgb = if fill.len() == 8 { &fill[2..] } else { fill };
-    Some(format!("#{}", rgb.to_ascii_uppercase()))
+    crate::xlsx_table_rows::install_import_presentation(
+        runtime,
+        store,
+        date_formats,
+        occurrence_id,
+        (metadata, workbook),
+    )
 }
 
 pub(crate) fn bound_import_presentation(
@@ -2094,6 +2067,7 @@ fn export_a1_maps(
     document: &Document,
     metadata: &InteropMetadata,
     referenced: Option<&BTreeMap<EntityId, BTreeSet<FieldId>>>,
+    offset: impl Fn(&InteropSheetMetadata) -> usize,
 ) -> ExportA1Maps {
     let mut addresses = BTreeMap::new();
     let mut columns = BTreeMap::new();
@@ -2116,8 +2090,8 @@ fn export_a1_maps(
                 )
             })
             .collect();
-        let first = 1 + usize::from(sheet.has_header);
-        let last = present.len() + usize::from(sheet.has_header);
+        let first = 1 + usize::from(sheet.has_header) + offset(sheet);
+        let last = present.len() + first - 1;
         let quoted = sheet.name.replace('\'', "''");
         for (definition, letters, field) in &definitions {
             let range = if present.is_empty() {
@@ -4078,7 +4052,7 @@ impl DesignerRuntime {
                 document,
                 &metadata,
                 profile,
-                matches!(output, ImportedOutput::Csv(_)),
+                output,
                 export_maps,
             )
             .map_err(|error| match error {
@@ -4329,7 +4303,7 @@ impl DesignerRuntime {
             document,
             metadata,
             profile,
-            false,
+            ImportedOutput::Projection,
             None,
         )?;
         finalize_export_workbook(document, workbook, profile)
@@ -4342,10 +4316,18 @@ impl DesignerRuntime {
         document: &Document,
         metadata: &InteropMetadata,
         profile: OutputProfile,
-        values_only: bool,
+        output: ImportedOutput<'_>,
         export_maps: Option<&ExportA1Maps>,
     ) -> Result<(SourceWorkbook, Vec<CachedErrors>), DesignerError> {
         self.check_revision(expected_revision)?;
+        let values_only = matches!(output, ImportedOutput::Csv(_));
+        let xlsx = matches!(
+            (output, profile),
+            (
+                ImportedOutput::Xlsx,
+                OutputProfile::Shared | OutputProfile::WorkingSize
+            )
+        );
         // The caller holds the exact immutable snapshot already used for
         // metadata admission. No second owned document is needed here.
         // Capacity admission excludes formulas, the sole consumers of A1
@@ -4357,7 +4339,13 @@ impl DesignerRuntime {
         } else if let Some(maps) = export_maps {
             maps
         } else {
-            built_maps = export_a1_maps(document, metadata, None);
+            built_maps = export_a1_maps(document, metadata, None, |sheet| {
+                if xlsx {
+                    self.imported_xlsx_offset(sheet)
+                } else {
+                    0
+                }
+            });
             &built_maps
         };
         let mut sheets = Vec::new();
@@ -4417,41 +4405,23 @@ impl DesignerRuntime {
                 }
                 rows.push(cells);
             }
-            cached_errors.push(errors);
-            sheets.push(SourceSheet {
+            let mut output = SourceSheet {
                 name: sheet.name.clone(),
                 has_header: sheet.has_header,
-                columns: sheet
-                    .columns
-                    .iter()
-                    .map(|column| SourceColumn {
-                        name: column.name.clone(),
-                        width: if values_only {
-                            None
-                        } else {
-                            crate::interop_date_format::column_width(
-                                &self.presentation,
-                                &SchemaId::from(sheet.schema_id.clone()),
-                                &FieldId::from(column.field_id.clone()),
-                                column.width,
-                            )
-                        },
-                        number_format: if values_only || profile == OutputProfile::TextCapacity {
-                            None
-                        } else {
-                            document
-                                .schemas
-                                .get(&SchemaId::from(sheet.schema_id.clone()))
-                                .and_then(|schema| {
-                                    schema.fields.get(&FieldId::from(column.field_id.clone()))
-                                })
-                                .and_then(|field| field.number_format.clone())
-                        },
-                    })
-                    .collect(),
+                columns: self.imported_output_columns(sheet, &fields, (values_only, profile)),
                 rows,
                 layout: self.export_imported_visibility(sheet, document, values_only),
-            });
+            };
+            if xlsx {
+                self.add_xlsx_table_rows(
+                    &sheet.schema_id,
+                    fields.iter().map(|field| &field.id),
+                    &mut output,
+                    &mut errors,
+                );
+            }
+            cached_errors.push(errors);
+            sheets.push(output);
         }
         let workbook = SourceWorkbook { sheets, ledger: vec![FidelityFinding {
             category: FidelityCategory::Converted, code: "bound_formula_absolute_a1".into(), location: "workbook".into(),
@@ -5802,7 +5772,7 @@ mod import_dependency_tests {
             ("a".into(), BTreeSet::from(["value".into(), "total".into()])),
             ("b".into(), BTreeSet::from(["value".into()])),
         ]);
-        let maps = export_a1_maps(&document, &metadata, Some(&referenced));
+        let maps = export_a1_maps(&document, &metadata, Some(&referenced), |_| 0);
         assert_eq!(maps.0.len(), 3);
         assert_eq!(maps.1.len(), 2);
         assert_eq!(
@@ -5847,7 +5817,7 @@ mod import_dependency_tests {
                 )
                 .unwrap()
             );
-            let rebuilt = export_a1_maps(&document, &metadata, None);
+            let rebuilt = export_a1_maps(&document, &metadata, None, |_| 0);
             for (reference, before) in &maps.0 {
                 let after = &rebuilt.0[reference];
                 assert_eq!(before.absolute(), after.absolute());

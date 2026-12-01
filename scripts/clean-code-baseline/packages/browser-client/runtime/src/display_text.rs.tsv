@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+branches	packages/browser-client/runtime/src/display_text.rs	natural_folded_cmp	13

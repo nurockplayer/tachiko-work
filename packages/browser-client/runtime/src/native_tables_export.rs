@@ -177,7 +177,7 @@ fn write_formulas(
     for ((spec, sheet), count) in specs.iter().zip(sheets.iter()).zip(&mut formula_counts) {
         let quoted = sheet.name.replace('\'', "''");
         let n = spec.entities.len();
-        let header_rows = usize::from(sheet.has_header);
+        let header_rows = usize::from(sheet.has_header) + sheet.layout.rows_above_header as usize;
         for (j, column) in spec.columns.iter().enumerate() {
             let letters = column_letters(j);
             let range = formula_column_range(&quoted, &letters, header_rows, n);
@@ -413,16 +413,35 @@ fn project_sheet(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    project_sheet_rows(runtime, document, spec, format, (name, columns))
+}
+
+fn project_sheet_rows(
+    runtime: &DesignerRuntime,
+    document: &Document,
+    spec: &CollectionSpec,
+    format: ProjectionFormat,
+    (name, columns): (String, Vec<SourceColumn>),
+) -> Result<(SourceSheet, ProjectedFormulas), DesignerError> {
     let has_header =
         format != ProjectionFormat::Xlsx || !document.schemas[spec.summary.id.as_str()].headerless;
-    let (rows, formulas) = project_rows(runtime, document, spec, format, has_header)?;
-    let sheet = SourceSheet {
+    let (rows, mut formulas) = project_rows(runtime, document, spec, format, has_header)?;
+    let mut sheet = SourceSheet {
         name,
         has_header,
         columns,
         rows,
         layout: runtime.export_native_visibility(spec, format == ProjectionFormat::Csv),
     };
+    if format == ProjectionFormat::Xlsx {
+        let schema = &spec.summary.id;
+        runtime.add_xlsx_table_rows(
+            schema,
+            spec.columns.iter().map(|column| &column.id),
+            &mut sheet,
+            &mut formulas.errors,
+        );
+    }
     Ok((sheet, formulas))
 }
 

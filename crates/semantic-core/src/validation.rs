@@ -1056,14 +1056,17 @@ fn value_type_name(value: &Value) -> &'static str {
 
 #[cfg(feature = "issue-175-research")]
 mod issue_175_research {
+    mod schema_fields;
+
     use std::collections::BTreeMap;
+
+    use schema_fields::validate_schema_fields;
 
     use super::{
         Diagnostic, DiagnosticCode, DiagnosticFact, Document, Expression, FieldRef, FieldType,
         Schema, SemanticSubject, Value, core_diagnostic, field_type_name, is_valid_identifier,
-        key_mismatch_diagnostic, validate_field_constraint, validate_field_order,
-        validate_formula_column, validate_formula_reference, validate_stored_value_constraint,
-        value_type_name,
+        key_mismatch_diagnostic, validate_field_order, validate_formula_column,
+        validate_formula_reference, validate_stored_value_constraint, value_type_name,
     };
 
     /// Run the accepted semantic validator with a research-only cancellation poll.
@@ -1131,6 +1134,14 @@ mod issue_175_research {
         }
     }
 
+    #[derive(Clone, Copy)]
+    struct SchemaFieldContext<'a> {
+        document: &'a Document,
+        schema: &'a Schema,
+        schema_id: &'a crate::SchemaId,
+        schema_path: &'a str,
+    }
+
     fn validate_schemas(
         document: &Document,
         diagnostics: &mut Vec<Diagnostic>,
@@ -1171,65 +1182,16 @@ mod issue_175_research {
             );
             validate_field_keys(schema_id, schema, &schema_path, diagnostics, cancelled)?;
 
-            for (field_id, definition) in &schema.fields {
-                poll_cancellation(cancelled)?;
-                let field_path = format!("{schema_path}.fields.{field_id}");
-                let field_subject = SemanticSubject::SchemaField {
-                    schema: schema_id.clone(),
-                    field: field_id.clone(),
-                };
-                if field_id != &definition.id {
-                    diagnostics.push(key_mismatch_diagnostic(
-                        format!("{field_path}.id"),
-                        format!(
-                            "field store key '{field_id}' does not match stable id '{}'",
-                            definition.id
-                        ),
-                        vec![
-                            field_subject.clone(),
-                            SemanticSubject::SchemaField {
-                                schema: schema_id.clone(),
-                                field: definition.id.clone(),
-                            },
-                        ],
-                        field_id.as_str(),
-                        definition.id.as_str(),
-                    ));
-                }
-                validate_stable_id(
-                    definition.id.as_str(),
-                    &format!("{field_path}.id"),
-                    "field",
-                    field_subject.clone(),
-                    diagnostics,
-                );
-                validate_human_key(
-                    definition.key.as_str(),
-                    &format!("{field_path}.key"),
-                    "field",
-                    field_subject.clone(),
-                    diagnostics,
-                );
-                validate_field_constraint(
-                    definition,
-                    &field_path,
-                    field_subject.clone(),
-                    diagnostics,
-                );
-                if let FieldType::Reference { schema: target } = &definition.field_type {
-                    if !document.schemas.contains_key(target) {
-                        diagnostics.push(
-                            core_diagnostic(
-                                format!("{field_path}.field_type.schema"),
-                                DiagnosticCode::MISSING_SCHEMA,
-                                format!("reference target schema '{target}' does not exist"),
-                                vec![field_subject],
-                            )
-                            .with_related_subjects(vec![SemanticSubject::Schema(target.clone())]),
-                        );
-                    }
-                }
-            }
+            validate_schema_fields(
+                SchemaFieldContext {
+                    document,
+                    schema,
+                    schema_id,
+                    schema_path: &schema_path,
+                },
+                diagnostics,
+                cancelled,
+            )?;
         }
         Ok(())
     }

@@ -169,7 +169,10 @@ impl SemanticPublicationAuthority for Host {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Keep the constrained formula scenario reviewable in one test.
+#[allow(
+    clippy::too_many_lines,
+    reason = "One constrained value edit ties query disclosures to the formula impacts preserved in the execution receipt."
+)]
 fn v2_value_edit_on_constrained_base_keeps_formula_impact_and_query_disclosure() {
     let mut document = game_balance_document("game", "Game");
     document
@@ -386,7 +389,10 @@ fn execute_without_query_returns_redacted_receipt_but_keeps_full_trusted_evidenc
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Pins both profile crossings against publication.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Both profile crossings verify the same invariant: preview and execution refuse without publication or receipts."
+)]
 fn wrong_profile_preview_and_execute_refuse_without_publication_or_fake_evidence() {
     let document = game_balance_document("game", "Game");
     let mut v2 = lifecycle(true);
@@ -933,7 +939,10 @@ fn global_formula_calculation_failure_blocks_constraint_tightening() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Exercise both supported command families through the same constrained state.
+#[allow(
+    clippy::too_many_lines,
+    reason = "One constrained lifecycle compares complete preview and receipt facts through successive entity and schema publications."
+)]
 fn v2_entity_and_schema_commands_publish_complete_facts_on_constrained_base() {
     let mut document = game_balance_document("game", "Game");
     document
@@ -1107,7 +1116,10 @@ fn v2_entity_and_schema_commands_publish_complete_facts_on_constrained_base() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One atomic candidate demonstrates stable complete per-instance evidence.
+#[allow(
+    clippy::too_many_lines,
+    reason = "One atomic candidate ties stable per-instance ordering to stored values and calculated results before and after the change."
+)]
 fn constraint_review_tracks_candidate_values_formula_results_and_stable_order() {
     let mut document = game_balance_document("game", "Game");
     document.entities.insert(
@@ -1259,7 +1271,10 @@ fn constraint_review_tracks_candidate_values_formula_results_and_stable_order() 
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Covers exact, transitive Query, and successful formula disclosure.
+#[allow(
+    clippy::too_many_lines,
+    reason = "One constraint review compares refusal with direct query grants to successful disclosure after granting transitive dependencies."
+)]
 fn constraint_review_requires_transitive_formula_dependency_query() {
     let mut document = game_balance_document("game", "Game");
     let mut fields = document.schemas["weapons"].fields.clone();
@@ -1406,7 +1421,10 @@ fn constraint_review_requires_transitive_formula_dependency_query() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "One text constraint preview checks entity order and the absence of calculated numbers across the before and after evidence."
+)]
 fn text_constraint_review_marks_nonnumeric_instances_without_calculation() {
     let mut document = Document::empty("game", "Text constraints");
     document.schemas.insert(
@@ -1514,7 +1532,10 @@ fn text_constraint_review_marks_nonnumeric_instances_without_calculation() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Exercises disclosure, review credit, and approval in one lifecycle.
+#[allow(
+    clippy::too_many_lines,
+    reason = "One lifecycle ties eligibility for review credit and approval to prior disclosure of the constraint evidence."
+)]
 fn constraint_review_requires_disclosure_before_review_credit() {
     let document = game_balance_document("game", "Game");
     let mut lifecycle = lifecycle(true);
