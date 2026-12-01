@@ -54,8 +54,11 @@ fn native_tables_wasm_host_parity_for_receipts_bytes_ledgers_and_refusals() {
     let entity = published["response"]["payload"]["entities"][0]
         .as_str()
         .unwrap();
-    let edit = serde_json::to_vec(&json!({"type":"edit_scalar", "expected_revision":"resident/1",
-        "target":{"entity":entity,"field":text_field},"input":{"kind":"text","value":"=literal"}})).unwrap();
+    let edit = serde_json::to_vec(
+        &json!({"type":"edit_scalar", "expected_revision":"resident/1",
+        "target":{"entity":entity,"field":text_field},"input":{"kind":"text","value":"=literal"}}),
+    )
+    .unwrap();
     for current in ["resident/1", "resident/2"] {
         if current == "resident/2" {
             assert_eq!(browser_request(&edit), host.request(&edit));
