@@ -149,7 +149,6 @@ body	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>:
 body	crates/workspace-engine/src/resident_session.rs	collect_entity_projection_changes	79
 body	crates/workspace-engine/src/resident_session.rs	collect_schema_projection_changes	95
 body	packages/browser-client/runtime/src/blank_workbook.rs	<DesignerRuntime>::paste_cells_at	125
-body	packages/browser-client/runtime/src/header_promotion.rs	<DesignerRuntime>::promote_first_row_to_headers	64
 body	packages/browser-client/runtime/src/host_bridge.rs	<DesignerHost>::spreadsheet	102
 body	packages/browser-client/runtime/src/host_bridge.rs	export_native_budget_spreadsheet	68
 body	packages/browser-client/runtime/src/host_bridge.rs	export_native_tracker_spreadsheet	61
