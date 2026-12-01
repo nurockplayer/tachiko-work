@@ -54,6 +54,11 @@ fn document() -> Document {
     );
     values.insert(FieldId::from("category"), Value::Text("Bulk".into()));
     fields.insert(
+        "quantity".into(),
+        definition("quantity", FieldType::Number, true),
+    );
+    values.insert("quantity".into(), Value::Number(Number::new(4.0).unwrap()));
+    fields.insert(
         FieldId::from("output"),
         definition("output", FieldType::Number, true),
     );
@@ -155,6 +160,25 @@ fn typed_excel_functions_calculate_in_declared_columns() {
             CalculatedValue::Date(Date::new(2026, 11, 1).unwrap()),
         );
     }
+}
+
+#[test]
+fn if_branches_read_the_referenced_field_type() {
+    for (source, expected) in [
+        (r#"IF(4>=4,[.category],"Retail")"#, "Bulk"),
+        (r#"IF(3>=4,[r.category],"Retail")"#, "Retail"),
+    ] {
+        assert_typed_value(
+            source,
+            FieldType::Text,
+            CalculatedValue::Text(expected.into()),
+        );
+    }
+    assert_typed_value(
+        "IF(4>=4,[.quantity],0)",
+        FieldType::Number,
+        CalculatedValue::Number(Number::new(4.0).unwrap()),
+    );
 }
 
 #[test]

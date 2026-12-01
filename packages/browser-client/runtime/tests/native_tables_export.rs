@@ -2081,6 +2081,58 @@ fn request_json(host: &mut DesignerHost, input: &Json) -> Json {
 }
 
 #[test]
+fn xlsx_import_recalculates_if_with_a_text_cell_reference() {
+    let mut source = import_csv(
+        b"Quantity,Category,Band\n4,Bulk,Stale\n3,Bulk,Stale\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    for (index, row) in source.sheets[0].rows.iter_mut().enumerate() {
+        row[0].value = SourceValue::Number {
+            value: [4.0, 3.0][index],
+        };
+        let row_number = index + 2;
+        row[2].formula = Some(format!(r#"IF(A{row_number}>=4,B{row_number},"Retail")"#));
+    }
+    let mut host = DesignerHost::new();
+    let imported = host.spreadsheet(
+        &serde_json::to_vec(&json!({
+            "type":"import", "format":"xlsx", "csv_options":{"delimiter":",", "header":true},
+            "selection":{"column_types":[["number","text","text"]], "extra_columns":[[]]},
+            "occurrence_id":NEXT, "install":true,
+        }))
+        .unwrap(),
+        &export_xlsx(&source).unwrap(),
+    );
+    let reply: Json = serde_json::from_slice(&imported.reply).unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let collection = reply["response"]["payload"]["opened"]["bootstrap"]["default_collection"]
+        .as_str()
+        .unwrap();
+    let (reply, bytes) = export(&mut host, "resident/0", collection, "xlsx");
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let exported = import_xlsx(&bytes.unwrap()).unwrap();
+    for (index, (row, expected)) in exported.sheets[0]
+        .rows
+        .iter()
+        .zip(["Bulk", "Retail"])
+        .enumerate()
+    {
+        let n = index + 2;
+        assert_eq!(
+            row[2].formula.as_deref(),
+            Some(format!(r#"IF((A{n}>=4),B{n},"Retail")"#).as_str())
+        );
+        assert_eq!(
+            row[2].value,
+            SourceValue::Text {
+                value: expected.into()
+            }
+        );
+    }
+}
+
+#[test]
 fn native_xlsx_writes_formulas_with_cached_errors_for_sheet_n16() {
     let mut document = Document::empty("formula-errors", "Formula errors");
     let number = |value| Expression::Number(Number::new(value).unwrap());
