@@ -99,25 +99,19 @@ pub(crate) fn natural_normalized_cmp(left: &str, right: &str) -> Ordering {
 fn natural_folded_cmp(left: &str, right: &str) -> Ordering {
     let mut left = left.chars().peekable();
     let mut right = right.chars().peekable();
-    loop {
-        match (left.peek().copied(), right.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(left_char), Some(right_char)) => {
-                let ordering = if left_char.is_ascii_digit() && right_char.is_ascii_digit() {
-                    compare_digit_runs(&take_digit_run(&mut left), &take_digit_run(&mut right))
-                } else {
-                    left.next();
-                    right.next();
-                    left_char.cmp(&right_char)
-                };
-                if ordering != Ordering::Equal {
-                    return ordering;
-                }
-            }
+    while let (Some(left_char), Some(right_char)) = (left.peek().copied(), right.peek().copied()) {
+        let ordering = if left_char.is_ascii_digit() && right_char.is_ascii_digit() {
+            compare_digit_runs(&take_digit_run(&mut left), &take_digit_run(&mut right))
+        } else {
+            left.next();
+            right.next();
+            left_char.cmp(&right_char)
+        };
+        if ordering != Ordering::Equal {
+            return ordering;
         }
     }
+    left.peek().is_some().cmp(&right.peek().is_some())
 }
 
 fn take_digit_run(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {

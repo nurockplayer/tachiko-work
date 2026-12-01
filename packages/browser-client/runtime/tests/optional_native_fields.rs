@@ -1,6 +1,12 @@
 //! ADR-0045 Rust/wire qualification; public TypeScript exposure is slice 2.
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use tachiko_designer_runtime::{DesignerRuntime, process_wire_request};
+use tachiko_workspace_engine::{
+    Document, Entity, Expression, FieldConstraint, FieldDefinition, FieldRef, FieldType, Number,
+    Schema, Value as SemanticValue,
+};
 
 const OCCURRENCE: &str = "00000000-0000-4000-8000-000000000551";
 
@@ -371,55 +377,72 @@ fn optional_rows_keep_the_128_row_gate() {
     }
 }
 
-#[test]
-#[allow(clippy::too_many_lines)] // One end-to-end clear, calculate and undo/redo scenario.
-fn runtime_clear_of_optional_formula_input_calculates_zero_and_round_trips_history() {
-    use std::collections::BTreeMap;
-    use tachiko_workspace_engine::{
-        Document, Entity, Expression, FieldConstraint, FieldDefinition, FieldRef, FieldType,
-        Number, Schema,
-    };
+struct FormulaField {
+    id: &'static str,
+    field_type: FieldType,
+    required: bool,
+}
+
+fn formula_schema(id: &str, fields: impl IntoIterator<Item = FormulaField>) -> Schema {
+    let fields = fields
+        .into_iter()
+        .map(|field| {
+            (
+                field.id.into(),
+                FieldDefinition {
+                    id: field.id.into(),
+                    key: field.id.into(),
+                    display_name: None,
+                    number_format: None,
+                    date_format: None,
+                    field_type: field.field_type,
+                    required: field.required,
+                    constraint: FieldConstraint::None,
+                },
+            )
+        })
+        .collect();
+    Schema {
+        headerless: false,
+        field_order: None,
+        id: id.into(),
+        key: id.into(),
+        display_name: None,
+        fields,
+    }
+}
+
+fn optional_formula_document() -> Document {
     let mut doc = Document::empty("doc", "Formula consumer");
-    for (schema, fields) in [
-        (
+    doc.schemas.insert(
+        "items".into(),
+        formula_schema(
             "items",
-            vec![
-                ("label", FieldType::Text, true),
-                ("amount", FieldType::Number, false),
+            [
+                FormulaField {
+                    id: "label",
+                    field_type: FieldType::Text,
+                    required: true,
+                },
+                FormulaField {
+                    id: "amount",
+                    field_type: FieldType::Number,
+                    required: false,
+                },
             ],
         ),
-        ("summary", vec![("total", FieldType::Number, true)]),
-    ] {
-        let fields = fields
-            .into_iter()
-            .map(|(id, field_type, required)| {
-                (
-                    id.into(),
-                    FieldDefinition {
-                        id: id.into(),
-                        key: id.into(),
-                        display_name: None,
-                        number_format: None,
-                        date_format: None,
-                        field_type,
-                        required,
-                        constraint: FieldConstraint::None,
-                    },
-                )
-            })
-            .collect();
-        doc.schemas.insert(
-            schema.into(),
-            Schema {
-                headerless: false,
-                field_order: None,
-                id: schema.into(),
-                key: schema.into(),
-                display_name: None,
-                fields,
-            },
-        );
-    }
+    );
+    doc.schemas.insert(
+        "summary".into(),
+        formula_schema(
+            "summary",
+            [FormulaField {
+                id: "total",
+                field_type: FieldType::Number,
+                required: true,
+            }],
+        ),
+    );
     doc.entities.insert(
         "a".into(),
         Entity {
@@ -428,13 +451,10 @@ fn runtime_clear_of_optional_formula_input_calculates_zero_and_round_trips_histo
             key: "a".into(),
             schema: "items".into(),
             fields: BTreeMap::from([
-                (
-                    "label".into(),
-                    tachiko_workspace_engine::Value::Text("before".into()),
-                ),
+                ("label".into(), SemanticValue::Text("before".into())),
                 (
                     "amount".into(),
-                    tachiko_workspace_engine::Value::Number(Number::new(3.0).unwrap()),
+                    SemanticValue::Number(Number::new(3.0).unwrap()),
                 ),
             ]),
         },
@@ -448,12 +468,16 @@ fn runtime_clear_of_optional_formula_input_calculates_zero_and_round_trips_histo
             schema: "summary".into(),
             fields: BTreeMap::from([(
                 "total".into(),
-                tachiko_workspace_engine::Value::Formula(Expression::Reference(FieldRef::new(
-                    "a", "amount",
-                ))),
+                SemanticValue::Formula(Expression::Reference(FieldRef::new("a", "amount"))),
             )]),
         },
     );
+    doc
+}
+
+#[test]
+fn runtime_clear_of_optional_formula_input_calculates_zero_and_round_trips_history() {
+    let doc = optional_formula_document();
     let mut j = Journey {
         runtime: Some(DesignerRuntime::from_document(doc, OCCURRENCE).unwrap()),
         ..Journey::default()

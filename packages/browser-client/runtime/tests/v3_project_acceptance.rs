@@ -717,7 +717,6 @@ fn imported_base(date: bool, occurrence: &str) -> (DesignerRuntime, Document, St
     (runtime, expected, ROW_IDS[0].to_owned())
 }
 
-#[allow(clippy::too_many_lines)] // One ordered import/edit/publication/currentness acceptance setup.
 fn prepared(date: bool, definition: bool) -> (DesignerRuntime, Document, String, String) {
     let (mut runtime, mut expected, entity) = imported_base(date, ORIGINAL);
     let date_field = FIELD_IDS[4];
@@ -761,10 +760,23 @@ fn prepared(date: bool, definition: bool) -> (DesignerRuntime, Document, String,
         product_category_field: FIELD_IDS[1].to_owned(),
         product_price_field: FIELD_IDS[3].to_owned(),
     };
-    let before = facts(&mut runtime);
+    assert_stale_definition_creation(&mut runtime, &old_revision, &input);
+    if definition {
+        publish_fixture_definition(&mut runtime, &mut expected, &field_ids, input);
+    }
+    assert_stale_exports(&mut runtime, &old_revision);
+    (runtime, expected, entity, FIELD_IDS[2].to_owned())
+}
+
+fn assert_stale_definition_creation(
+    runtime: &mut DesignerRuntime,
+    old_revision: &str,
+    input: &KeyedGroupedSumDefinitionInput,
+) {
+    let before = facts(runtime);
     let stale = runtime
         .handle(DesignerRequest::CreateKeyedGroupedSum {
-            expected_revision: old_revision.clone(),
+            expected_revision: old_revision.to_owned(),
             definition: input.clone(),
         })
         .expect_err("stale definition creation must refuse before publication");
@@ -774,34 +786,43 @@ fn prepared(date: bool, definition: bool) -> (DesignerRuntime, Document, String,
             .code,
         "stale_revision"
     );
-    assert_eq!(facts(&mut runtime), before);
-    if definition {
-        let base = runtime.observe_occurrence().revision;
-        let response = runtime
-            .handle(DesignerRequest::CreateKeyedGroupedSum {
-                expected_revision: base.clone(),
-                definition: input,
-            })
-            .expect("same-schema definition must publish through real lifecycle");
-        let DesignerResponse::KeyedGroupedSumPublished(published) = response else {
-            panic!("expected definition publication")
-        };
-        assert_eq!(published.publication.base_revision, base);
-        assert_eq!(
-            published.publication.resulting_revision,
-            runtime.observe_occurrence().revision
-        );
-        summary(&mut runtime, 800.0);
-        let definition = fixture_definition(SCHEMA_ID, &field_ids);
-        expected
-            .keyed_grouped_sum_definitions
-            .insert(definition.id.clone(), definition);
-    }
-    let before = facts(&mut runtime);
+    assert_eq!(facts(runtime), before);
+}
+
+fn publish_fixture_definition(
+    runtime: &mut DesignerRuntime,
+    expected: &mut Document,
+    field_ids: &[String],
+    input: KeyedGroupedSumDefinitionInput,
+) {
+    let base = runtime.observe_occurrence().revision;
+    let response = runtime
+        .handle(DesignerRequest::CreateKeyedGroupedSum {
+            expected_revision: base.clone(),
+            definition: input,
+        })
+        .expect("same-schema definition must publish through real lifecycle");
+    let DesignerResponse::KeyedGroupedSumPublished(published) = response else {
+        panic!("expected definition publication")
+    };
+    assert_eq!(published.publication.base_revision, base);
+    assert_eq!(
+        published.publication.resulting_revision,
+        runtime.observe_occurrence().revision
+    );
+    summary(runtime, 800.0);
+    let definition = fixture_definition(SCHEMA_ID, field_ids);
+    expected
+        .keyed_grouped_sum_definitions
+        .insert(definition.id.clone(), definition);
+}
+
+fn assert_stale_exports(runtime: &mut DesignerRuntime, old_revision: &str) {
+    let before = facts(runtime);
     for error in [
-        runtime.export_project(&old_revision).unwrap_err(),
-        runtime.export_canonical_tree(&old_revision).unwrap_err(),
-        runtime.export_portable_ro(&old_revision).unwrap_err(),
+        runtime.export_project(old_revision).unwrap_err(),
+        runtime.export_canonical_tree(old_revision).unwrap_err(),
+        runtime.export_portable_ro(old_revision).unwrap_err(),
     ] {
         assert_eq!(
             error
@@ -810,8 +831,7 @@ fn prepared(date: bool, definition: bool) -> (DesignerRuntime, Document, String,
             "stale_revision"
         );
     }
-    assert_eq!(facts(&mut runtime), before);
-    (runtime, expected, entity, FIELD_IDS[2].to_owned())
+    assert_eq!(facts(runtime), before);
 }
 
 #[allow(clippy::too_many_lines)] // One finite legacy and v3 origin/history/reopen trace.
