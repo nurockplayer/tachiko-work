@@ -105,6 +105,24 @@ pub(super) fn prepare_import_formula_maps(
 
 pub(super) type FormulaCell = (SourceValue, Option<String>, Option<CellFailureCode>);
 
+pub(crate) fn export_calculated_scalar(outcome: &FormulaCalculationOutcome) -> Option<SourceValue> {
+    Some(match outcome {
+        FormulaCalculationOutcome::Value(number) => SourceValue::Number {
+            value: number.get(),
+        },
+        FormulaCalculationOutcome::Text(value) => SourceValue::Text {
+            value: value.clone(),
+        },
+        FormulaCalculationOutcome::Boolean(value) => SourceValue::Boolean { value: *value },
+        FormulaCalculationOutcome::Date(date) => SourceValue::Date {
+            value: date.to_string(),
+        },
+        FormulaCalculationOutcome::CellFailure(_)
+        | FormulaCalculationOutcome::Failure(_)
+        | FormulaCalculationOutcome::Unavailable => return None,
+    })
+}
+
 pub(super) fn export_formula_cell(
     runtime: &DesignerRuntime,
     expression: &Expression,
@@ -113,35 +131,18 @@ pub(super) fn export_formula_cell(
     (profile, values_only): (OutputProfile, bool),
 ) -> Result<FormulaCell, DesignerError> {
     let result = runtime.session.query_fields(std::slice::from_ref(target))?;
-    let (value, error) = match &result.value()[0].calculated_value {
-        Some(FormulaCalculationOutcome::Value(number)) => (
-            SourceValue::Number {
-                value: number.get(),
-            },
-            None,
-        ),
-        Some(FormulaCalculationOutcome::Text(value)) => (
-            SourceValue::Text {
-                value: value.clone(),
-            },
-            None,
-        ),
-        Some(FormulaCalculationOutcome::Date(date)) => (
-            SourceValue::Date {
-                value: date.to_string(),
-            },
-            None,
-        ),
+    let (value, error) = match result.value()[0].calculated_value.as_ref() {
         Some(FormulaCalculationOutcome::CellFailure(failure))
             if !values_only && failure.code == CellFailureCode::Reference =>
         {
             (SourceValue::Empty, Some(failure.code))
         }
-        _ => {
-            return Err(tracker_error(
-                "formula export requires a complete authoritative scalar result",
-            ));
-        }
+        outcome => (
+            outcome.and_then(export_calculated_scalar).ok_or_else(|| {
+                tracker_error("formula export requires a complete authoritative scalar result")
+            })?,
+            None,
+        ),
     };
     if values_only {
         return Ok((value, None, error));

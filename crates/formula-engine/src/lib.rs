@@ -2713,13 +2713,13 @@ fn remaining_counts(
 
 trait ValueStore {
     fn number_value(&self, field: &FieldRef) -> Option<&Number>;
-    fn calculated_value(&self, field: &FieldRef) -> Option<CalculatedValue>;
+    fn calculated_value(&self, field: &FieldRef) -> Option<&CalculatedValue>;
     fn put(&mut self, field: FieldRef, value: CalculatedValue);
 }
 
 impl ValueStore for BTreeMap<FieldRef, CalculatedValue> {
-    fn calculated_value(&self, field: &FieldRef) -> Option<CalculatedValue> {
-        self.get(field).cloned()
+    fn calculated_value(&self, field: &FieldRef) -> Option<&CalculatedValue> {
+        self.get(field)
     }
     fn number_value(&self, field: &FieldRef) -> Option<&Number> {
         self.get(field).and_then(CalculatedValue::number)
@@ -2730,8 +2730,8 @@ impl ValueStore for BTreeMap<FieldRef, CalculatedValue> {
 }
 
 impl ValueStore for PartitionedMap<FieldRef, CalculatedValue> {
-    fn calculated_value(&self, field: &FieldRef) -> Option<CalculatedValue> {
-        self.get(field).cloned()
+    fn calculated_value(&self, field: &FieldRef) -> Option<&CalculatedValue> {
+        self.get(field)
     }
     fn number_value(&self, field: &FieldRef) -> Option<&Number> {
         self.get(field).and_then(CalculatedValue::number)

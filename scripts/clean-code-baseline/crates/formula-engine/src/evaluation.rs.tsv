@@ -3,6 +3,6 @@ body	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expressi
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::calculated	14
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::failed_required_references	20
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	40
-file	crates/formula-engine/src/evaluation.rs		1174
+file	crates/formula-engine/src/evaluation.rs		1146
 reason	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression allow(clippy::too_many_lines)	1
 reason	crates/formula-engine/src/evaluation.rs	shift_date allow(clippy::cast_possible_truncation)	1

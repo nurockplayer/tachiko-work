@@ -29,7 +29,7 @@ mod projection;
 mod result;
 mod selection;
 
-use authorized_evaluation::{build_bucket, effective_formula_number, evaluate_authorized};
+use authorized_evaluation::{build_bucket, effective_formula_scalar, evaluate_authorized};
 use evaluate::AnalysisDocument;
 pub use result::{
     AnalysisBucket, AnalysisDerivation, AnalysisGroup, AnalysisGroupKey, AnalysisLineage,

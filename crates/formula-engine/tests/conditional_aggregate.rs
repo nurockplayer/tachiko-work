@@ -400,28 +400,27 @@ fn all_six_functions_aggregate_the_matching_rows() {
 #[test]
 fn typed_formula_cells_match_stored_criteria() {
     let mut fixture = document();
-    for (entity, field, formula) in [
-        ("rent", "category", r#""housing""#),
-        ("rent", "due", "DATE(2026,1,1)"),
-        ("summary", "criterion_text", r#""h*""#),
-        ("summary", "criterion_date", "DATE(2026,1,1)"),
-    ] {
-        let formula = bind_expression(
-            &fixture,
-            &owner(entity, field),
-            &parse_expression(formula).unwrap(),
-        )
-        .unwrap();
+    fixture.entities.get_mut("rent").unwrap().fields.insert(
+        "category".into(),
+        Value::Formula(Expression::TextLiteral("housing".into())),
+    );
+    assert_eq!(result(&fixture), value(2.0));
+
+    let date_expression = parse_expression("DATE(2026,1,1)").unwrap();
+    for (entity, field) in [("rent", "due"), ("summary", "criterion_date")] {
+        let formula = bind_expression(&fixture, &owner(entity, field), &date_expression).unwrap();
         fixture
             .entities
             .get_mut(entity)
             .unwrap()
             .fields
-            .insert(FieldId::from(field), Value::Formula(formula));
+            .insert(field.into(), Value::Formula(formula));
     }
+    fixture.entities.get_mut("summary").unwrap().fields.insert(
+        "criterion_text".into(),
+        Value::Formula(Expression::TextLiteral("h*".into())),
+    );
     for (source, expected) in [
-        (r#"COUNTIF([plan.category:column],"housing")"#, 2.0),
-        (r#"COUNTIF([plan.category:column],"h*")"#, 2.0),
         (
             "COUNTIF([plan.category:column],[summary.criterion_text])",
             2.0,

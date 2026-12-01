@@ -230,7 +230,7 @@ fn native_budget_csv_exports_typed_formula_results() {
         .export_native_budget_csv_workbook("resident/2", &mapped)
         .unwrap();
     let csv = String::from_utf8(export_csv(&workbook.sheets[0]).unwrap()).unwrap();
-    assert!(csv.contains("Bulk,2026-11-01"), "{csv}");
+    assert!(csv.contains(",2026-11-01,Bulk,"), "{csv}");
 }
 
 #[test]

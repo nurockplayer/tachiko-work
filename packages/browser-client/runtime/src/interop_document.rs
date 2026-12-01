@@ -10,8 +10,8 @@ use crate::interop_adapter::xlsx_cells::CachedErrors;
 
 mod formula_cells;
 mod working_import;
-pub(crate) use formula_cells::formula_string_length;
 use formula_cells::{copy_non_reference_token, export_formula_cell, prepare_import_formula_maps};
+pub(crate) use formula_cells::{export_calculated_scalar, formula_string_length};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use tachiko_formula_engine::{
@@ -4196,8 +4196,7 @@ impl DesignerRuntime {
             ));
         }
         let row_styles = native_budget_active_csv_styles(collection, spec, self.profile)?;
-        let rows =
-            native_budget_active_csv_rows(self, expected_revision, document, spec, &row_styles)?;
+        let rows = native_budget_active_csv_rows(self, document, spec, &row_styles)?;
 
         let workbook = SourceWorkbook {
             sheets: vec![SourceSheet {
@@ -4582,7 +4581,6 @@ fn native_budget_active_csv_styles(
 
 fn native_budget_active_csv_rows(
     runtime: &DesignerRuntime,
-    expected_revision: &str,
     document: &Document,
     spec: &CollectionSpec,
     row_styles: &BTreeMap<String, Vec<CellStyle>>,
@@ -4598,23 +4596,18 @@ fn native_budget_active_csv_rows(
             .ok_or_else(|| tracker_error("native Budget active row styles are unavailable"))?;
         let mut cells = Vec::with_capacity(spec.columns.len());
         for (column, style) in spec.columns.iter().zip(styles) {
-            let field = FieldRef::new(entity.id.clone(), column.id.clone());
             let stored = entity.fields.get(&column.id);
             let value = if matches!(stored, Some(Value::Formula(_))) {
-                let projection =
-                    runtime.query_fields(expected_revision, &[field_target(&field)])?;
-                let calculated = projection.fields.first().and_then(|field| {
-                    field
-                        .calculated
-                        .as_ref()
-                        .and_then(super::CalculationProjection::number)
-                });
-                let value = calculated.ok_or_else(|| {
-                    tracker_error(
-                        "native Budget active CSV requires a complete authoritative Number result",
-                    )
-                })?;
-                SourceValue::Number { value }
+                let field = FieldRef::new(entity.id.clone(), column.id.clone());
+                runtime.session.query_fields(&[field])?.value()[0]
+                    .calculated_value
+                    .as_ref()
+                    .and_then(export_calculated_scalar)
+                    .ok_or_else(|| {
+                        tracker_error(
+                            "native Budget active CSV requires a complete authoritative scalar result",
+                        )
+                    })?
             } else {
                 export_scalar(stored)?
             };
