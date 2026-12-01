@@ -71,7 +71,7 @@ depth	packages/browser-client/runtime/src/interop_document.rs	promote_import_pre
 depth	packages/browser-client/runtime/src/interop_document.rs	translate_a1_inner	8
 depth	packages/browser-client/runtime/src/interop_document.rs	validate_exact_import_metadata	5
 depth	packages/browser-client/runtime/src/interop_document.rs	validate_tracker_rows	4
-file	packages/browser-client/runtime/src/interop_document.rs		5492
+file	packages/browser-client/runtime/src/interop_document.rs		5490
 inline-test	packages/browser-client/runtime/src/interop_document.rs	extremum_tests[cfg(test)]	92
 inline-test	packages/browser-client/runtime/src/interop_document.rs	import_dependency_tests[cfg(test)]	315
 inline-test	packages/browser-client/runtime/src/interop_document.rs	import_id_tests[cfg(test)]	31

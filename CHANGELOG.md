@@ -9,6 +9,9 @@ All notable changes to Tachiko Work are documented in this file.
 - Type text-returning `IF`, `TEXT`, and `DATE` formulas. Save them in
   `.roproj/v4` or a portable package with a v4 payload and keep live
   Excel-equivalent formulas and their cached results on XLSX export.
+- Pack, unpack, and compare typed-formula `.roproj/v4` projects through the
+  CLI. Spreadsheet import reports a formula type mismatch when the selected
+  column type cannot hold a formula's cached result (#1177).
 - Keep exact-match lookup formulas in XLSX when Excel can reproduce the
   cached result, including Sheet N16's missing-key `#N/A`.
 

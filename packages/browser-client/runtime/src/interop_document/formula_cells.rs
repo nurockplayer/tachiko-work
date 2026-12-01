@@ -1,4 +1,5 @@
-use tachiko_formula_engine::CellFailureCode;
+use tachiko_formula_engine::{CellFailureCode, FormulaBindError};
+use tachiko_workspace_engine::WorkspaceError;
 
 use super::{
     A1Geometry, BTreeMap, BTreeSet, DesignerError, DesignerRuntime, Document, EntityId,
@@ -104,6 +105,16 @@ pub(super) fn prepare_import_formula_maps(
 }
 
 pub(super) type FormulaCell = (SourceValue, Option<String>, Option<CellFailureCode>);
+
+pub(super) fn cached_type_mismatch(target: &FieldRef) -> DesignerError {
+    WorkspaceError::FormulaBinding {
+        field: target.clone(),
+        source: Box::new(FormulaBindError::TypeMismatch {
+            message: "formula cached value must match the selected column type".into(),
+        }),
+    }
+    .into()
+}
 
 pub(crate) fn export_calculated_scalar(outcome: &FormulaCalculationOutcome) -> Option<SourceValue> {
     Some(match outcome {
