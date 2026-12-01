@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	packages/browser-client/runtime/tests/interop_document.rs	date_functions_round_trip_through_xlsx allow(clippy::too_many_lines)	1

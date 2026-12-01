@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	crates/workspace-engine/tests/resident_session.rs	an_edit_publishes_the_same_result_through_the_borrowed_publication_seam allow(clippy::too_many_lines)	1

@@ -320,13 +320,18 @@ fn fact(delta: &tachiko_workspace_engine::CanonicalSemanticDelta) {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One current-base set, inverse, and redo journey.
 fn valid_set_clear_and_inverse_publish_one_complete_fact_each() {
     let original = document(7.0);
     let mut host = Host::new(original.clone());
     let mut lifecycle = setup(true, true, true);
+    set_constraint(&mut lifecycle, &mut host, &original);
+    clear_constraint(&mut lifecycle, &mut host, &original);
+    redo_constraint(&mut lifecycle, &mut host);
+}
+
+fn set_constraint(lifecycle: &mut PatchLifecycle, host: &mut Host, original: &Document) {
     let id = propose(
-        &mut lifecycle,
+        lifecycle,
         &host.document,
         "r1",
         "set",
@@ -349,13 +354,7 @@ fn valid_set_clear_and_inverse_publish_one_complete_fact_each() {
         [MutationClass::Schema].into()
     );
     let receipt = lifecycle
-        .execute_v2(
-            &id,
-            None,
-            &"editor".into(),
-            &mut host,
-            TrustedInstant::new(10),
-        )
+        .execute_v2(&id, None, &"editor".into(), host, TrustedInstant::new(10))
         .unwrap();
     assert!(receipt.verified);
     assert_eq!(receipt.delta().unwrap(), &preview.delta);
@@ -369,9 +368,11 @@ fn valid_set_clear_and_inverse_publish_one_complete_fact_each() {
         host.document.schemas["schema"].fields["field"].constraint,
         range(0.0, 10.0)
     );
+}
 
+fn clear_constraint(lifecycle: &mut PatchLifecycle, host: &mut Host, original: &Document) {
     let clear = propose(
-        &mut lifecycle,
+        lifecycle,
         &host.document,
         "r2",
         "clear",
@@ -397,15 +398,17 @@ fn valid_set_clear_and_inverse_publish_one_complete_fact_each() {
             &clear,
             None,
             &"editor".into(),
-            &mut host,
+            host,
             TrustedInstant::new(10),
         )
         .unwrap();
-    assert_eq!(host.document, original);
+    assert_eq!(&host.document, original);
     assert_eq!(host.revision, rev("r3"));
+}
 
+fn redo_constraint(lifecycle: &mut PatchLifecycle, host: &mut Host) {
     let redo = propose(
-        &mut lifecycle,
+        lifecycle,
         &host.document,
         "r3",
         "redo",
@@ -424,13 +427,7 @@ fn valid_set_clear_and_inverse_publish_one_complete_fact_each() {
         .unwrap();
     fact(&redo_preview.delta);
     lifecycle
-        .execute_v2(
-            &redo,
-            None,
-            &"editor".into(),
-            &mut host,
-            TrustedInstant::new(10),
-        )
+        .execute_v2(&redo, None, &"editor".into(), host, TrustedInstant::new(10))
         .unwrap();
     assert_eq!(host.revision, rev("r4"));
     assert_eq!(
