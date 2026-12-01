@@ -1,5 +1,6 @@
 //! Semantic three-way merge for Tachiko Work documents.
 
+mod conflict_facts;
 mod conflict_v2;
 mod entity_field_selection;
 mod entity_merge;
@@ -7,6 +8,9 @@ mod schema_field_merge;
 mod schema_merge;
 mod v1_support;
 
+pub use conflict_facts::{
+    ConflictFact, EntitySubject, MergeValue, SchemaFieldSubject, SchemaSubject,
+};
 pub use conflict_v2::{
     ConflictFacetV2, ConflictFactV2, EntitySubjectV2, MergeConflictV2, MergeOutcomeV2,
     MergeValueV2, SEMANTIC_CONFLICT_V2, SchemaFieldSubjectV2, SchemaSubjectV2,
@@ -18,10 +22,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use tachiko_semantic_core::{
-    Document, DocumentId, Entity, EntityId, EntityKey, FieldDefinition, FieldId, FieldKey,
-    FieldType, Schema, SchemaId, SchemaKey, Value,
-};
+use tachiko_semantic_core::{Document, DocumentId, Entity, EntityId, FieldId, SchemaId, Value};
 
 use entity_field_selection::EntityFieldSelection;
 use entity_merge::merge_entities;
@@ -420,86 +421,6 @@ impl std::fmt::Display for UnsupportedConflictKind {
 }
 
 impl std::error::Error for UnsupportedConflictKind {}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum ConflictFact {
-    Absent,
-    Present(MergeValue),
-}
-
-impl From<Option<MergeValue>> for ConflictFact {
-    fn from(value: Option<MergeValue>) -> Self {
-        value.map_or(Self::Absent, Self::Present)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum MergeValue {
-    DocumentTitle(String),
-    SchemaSubject(SchemaSubject),
-    SchemaFieldSubject(SchemaFieldSubject),
-    EntitySubject(EntitySubject),
-    SchemaId(SchemaId),
-    SchemaKey(SchemaKey),
-    EntityKey(EntityKey),
-    FieldKey(FieldKey),
-    FieldType(FieldType),
-    Required(bool),
-    FieldValue(Value),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SchemaSubject {
-    pub key: SchemaKey,
-    pub fields: BTreeMap<FieldId, SchemaFieldSubject>,
-}
-
-impl From<&Schema> for SchemaSubject {
-    fn from(schema: &Schema) -> Self {
-        Self {
-            key: schema.key.clone(),
-            fields: schema
-                .fields
-                .iter()
-                .map(|(field, definition)| (field.clone(), SchemaFieldSubject::from(definition)))
-                .collect(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SchemaFieldSubject {
-    pub key: FieldKey,
-    pub field_type: FieldType,
-    pub required: bool,
-}
-
-impl From<&FieldDefinition> for SchemaFieldSubject {
-    fn from(field: &FieldDefinition) -> Self {
-        Self {
-            key: field.key.clone(),
-            field_type: field.field_type.clone(),
-            required: field.required,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct EntitySubject {
-    pub key: EntityKey,
-    pub schema: SchemaId,
-    pub fields: BTreeMap<FieldId, Value>,
-}
-
-impl From<&Entity> for EntitySubject {
-    fn from(entity: &Entity) -> Self {
-        Self {
-            key: entity.key.clone(),
-            schema: entity.schema.clone(),
-            fields: entity.fields.clone(),
-        }
-    }
-}
 
 /// Merge semantic changes from `ours` and `theirs` against their common `base`.
 ///

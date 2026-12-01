@@ -12,100 +12,79 @@ use tachiko_workspace_engine::{
     patch_lifecycle::*,
     resident_session::{ResidentWorkspaceSession, TrustedPublicationTimeSource},
 };
-#[allow(clippy::too_many_lines)] // One literal two-schema fixture.
+fn fixture_field(id: &str, key: &str, field_type: FieldType) -> FieldDefinition {
+    FieldDefinition {
+        id: FieldId::from(id),
+        key: FieldKey::from(key),
+        display_name: None,
+        number_format: None,
+        date_format: None,
+        field_type,
+        required: true,
+        constraint: FieldConstraint::None,
+    }
+}
+
+fn orders_schema() -> Schema {
+    Schema {
+        headerless: false,
+        field_order: None,
+        id: SchemaId::from("orders"),
+        key: SchemaKey::from("orders"),
+        display_name: None,
+        fields: BTreeMap::from(
+            [
+                fixture_field("order-key", "product_key", FieldType::Text),
+                fixture_field("quantity", "quantity", FieldType::Number),
+            ]
+            .map(|field| (field.id.clone(), field)),
+        ),
+    }
+}
+
+fn products_schema() -> Schema {
+    Schema {
+        headerless: false,
+        field_order: None,
+        id: SchemaId::from("products"),
+        key: SchemaKey::from("products"),
+        display_name: None,
+        fields: BTreeMap::from(
+            [
+                fixture_field("product-key", "product_key", FieldType::Text),
+                fixture_field("category", "category", FieldType::Text),
+                fixture_field("price", "price", FieldType::Number),
+            ]
+            .map(|field| (field.id.clone(), field)),
+        ),
+    }
+}
+
+fn grouped_sum_definition(orders: SchemaId, products: SchemaId) -> KeyedGroupedSumDefinition {
+    KeyedGroupedSumDefinition {
+        id: KeyedGroupedSumDefinitionId::from("summary"),
+        orders: KeyedGroupedSumOrdersBinding {
+            schema: orders,
+            lookup_key_field: FieldId::from("order-key"),
+            quantity_field: FieldId::from("quantity"),
+        },
+        products: KeyedGroupedSumProductsBinding {
+            schema: products,
+            key_field: FieldId::from("product-key"),
+            category_field: FieldId::from("category"),
+            price_field: FieldId::from("price"),
+        },
+    }
+}
+
 fn keyed_grouped_sum_document() -> Document {
     let mut document = Document::empty("document", "Grouped summary");
-    let orders = SchemaId::from("orders");
-    let products = SchemaId::from("products");
-    document.schemas.insert(
-        orders.clone(),
-        Schema {
-            headerless: false,
-            field_order: None,
-            id: orders.clone(),
-            key: SchemaKey::from("orders"),
-            display_name: None,
-            fields: BTreeMap::from([
-                (
-                    FieldId::from("order-key"),
-                    FieldDefinition {
-                        id: FieldId::from("order-key"),
-                        key: FieldKey::from("product_key"),
-                        display_name: None,
-                        number_format: None,
-                        date_format: None,
-                        field_type: FieldType::Text,
-                        required: true,
-                        constraint: tachiko_semantic_core::FieldConstraint::None,
-                    },
-                ),
-                (
-                    FieldId::from("quantity"),
-                    FieldDefinition {
-                        id: FieldId::from("quantity"),
-                        key: FieldKey::from("quantity"),
-                        display_name: None,
-                        number_format: None,
-                        date_format: None,
-                        field_type: FieldType::Number,
-                        required: true,
-                        constraint: tachiko_semantic_core::FieldConstraint::None,
-                    },
-                ),
-            ]),
-        },
-    );
-    document.schemas.insert(
-        products.clone(),
-        Schema {
-            headerless: false,
-            field_order: None,
-            id: products.clone(),
-            key: SchemaKey::from("products"),
-            display_name: None,
-            fields: BTreeMap::from([
-                (
-                    FieldId::from("product-key"),
-                    FieldDefinition {
-                        id: FieldId::from("product-key"),
-                        key: FieldKey::from("product_key"),
-                        display_name: None,
-                        number_format: None,
-                        date_format: None,
-                        field_type: FieldType::Text,
-                        required: true,
-                        constraint: tachiko_semantic_core::FieldConstraint::None,
-                    },
-                ),
-                (
-                    FieldId::from("category"),
-                    FieldDefinition {
-                        id: FieldId::from("category"),
-                        key: FieldKey::from("category"),
-                        display_name: None,
-                        number_format: None,
-                        date_format: None,
-                        field_type: FieldType::Text,
-                        required: true,
-                        constraint: tachiko_semantic_core::FieldConstraint::None,
-                    },
-                ),
-                (
-                    FieldId::from("price"),
-                    FieldDefinition {
-                        id: FieldId::from("price"),
-                        key: FieldKey::from("price"),
-                        display_name: None,
-                        number_format: None,
-                        date_format: None,
-                        field_type: FieldType::Number,
-                        required: true,
-                        constraint: tachiko_semantic_core::FieldConstraint::None,
-                    },
-                ),
-            ]),
-        },
-    );
+    let order_schema = orders_schema();
+    let product_schema = products_schema();
+    let orders = order_schema.id.clone();
+    let products = product_schema.id.clone();
+    document.schemas.insert(orders.clone(), order_schema);
+    document.schemas.insert(products.clone(), product_schema);
     document.entities.insert(
         EntityId::from("order"),
         Entity {
@@ -145,24 +124,10 @@ fn keyed_grouped_sum_document() -> Document {
             ]),
         },
     );
-    let definition = KeyedGroupedSumDefinitionId::from("summary");
-    document.keyed_grouped_sum_definitions.insert(
-        definition.clone(),
-        KeyedGroupedSumDefinition {
-            id: definition,
-            orders: KeyedGroupedSumOrdersBinding {
-                schema: orders,
-                lookup_key_field: FieldId::from("order-key"),
-                quantity_field: FieldId::from("quantity"),
-            },
-            products: KeyedGroupedSumProductsBinding {
-                schema: products,
-                key_field: FieldId::from("product-key"),
-                category_field: FieldId::from("category"),
-                price_field: FieldId::from("price"),
-            },
-        },
-    );
+    let definition = grouped_sum_definition(orders, products);
+    document
+        .keyed_grouped_sum_definitions
+        .insert(definition.id.clone(), definition);
     document
 }
 
