@@ -1463,7 +1463,7 @@ mod issue_175_research {
             | (FieldType::Boolean, Value::Boolean(_))
             | (FieldType::Date, Value::Date(_)) => {}
             (expected, Value::Formula(expression))
-                if super::stored_value::allows_formula(expected) =>
+                if super::stored_value::allows_formula(expected, expression) =>
             {
                 if include_formula_references {
                     validate_expression(document, field, expression, path, diagnostics, cancelled)?;

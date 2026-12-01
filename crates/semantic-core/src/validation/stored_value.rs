@@ -1,6 +1,6 @@
 use crate::{
-    Diagnostic, DiagnosticCode, DiagnosticFact, FieldDefinition, FieldId, FieldRef, FieldType,
-    SemanticSubject, Value,
+    Diagnostic, DiagnosticCode, DiagnosticFact, Expression, FieldDefinition, FieldId, FieldRef,
+    FieldType, FormulaExpressionType, SemanticSubject, Value,
 };
 
 use super::{
@@ -41,7 +41,7 @@ pub(super) fn validate_value(
         | (FieldType::Text, Value::Text(_))
         | (FieldType::Boolean, Value::Boolean(_))
         | (FieldType::Date, Value::Date(_)) => {}
-        (expected, Value::Formula(expression)) if allows_formula(expected) => {
+        (expected, Value::Formula(expression)) if allows_formula(expected, expression) => {
             if include_formula_references {
                 validate_expression(document, &field(), expression, &path(), diagnostics);
             }
@@ -93,9 +93,18 @@ fn type_mismatch(path: String, field: FieldRef, expected: &FieldType, value: &Va
     .with_fact(DiagnosticFact::new("actual_kind", actual_kind))
 }
 
-pub(super) fn allows_formula(field: &FieldType) -> bool {
-    matches!(
-        field,
-        FieldType::Auto | FieldType::Number | FieldType::Date | FieldType::Text
-    )
+pub(super) fn allows_formula(field: &FieldType, expression: &Expression) -> bool {
+    use FormulaExpressionType::{Boolean, Condition, Date, Number, Text};
+    match field {
+        FieldType::Auto | FieldType::Number => true,
+        FieldType::Text => !matches!(
+            expression.expression_type(),
+            Some(Number | Date | Boolean | Condition)
+        ),
+        FieldType::Date => !matches!(
+            expression.expression_type(),
+            Some(Number | Text | Boolean | Condition)
+        ),
+        FieldType::Boolean | FieldType::Reference { .. } => false,
+    }
 }

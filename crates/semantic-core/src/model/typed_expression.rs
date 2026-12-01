@@ -1,4 +1,4 @@
-use super::{ComparisonOperator, Expression, FormulaExpressionType};
+use super::{ComparisonOperator, Expression, FormulaExpressionType, MAX_EXPRESSION_DEPTH};
 use FormulaExpressionType::{Any, Boolean, Condition, Date, Number, Text};
 
 fn comparison_type(
@@ -45,7 +45,17 @@ impl Expression {
         auto: bool,
         reference_type: &impl Fn(&Self) -> FormulaExpressionType,
     ) -> Option<FormulaExpressionType> {
-        let infer = |operand: &Self| operand.expression_type_with_references(auto, reference_type);
+        self.infer_type(auto, reference_type, MAX_EXPRESSION_DEPTH)
+    }
+
+    fn infer_type(
+        &self,
+        auto: bool,
+        reference_type: &impl Fn(&Self) -> FormulaExpressionType,
+        depth: usize,
+    ) -> Option<FormulaExpressionType> {
+        let remaining = depth.checked_sub(1)?;
+        let infer = |operand: &Self| operand.infer_type(auto, reference_type, remaining);
         let valid_condition = |operand: &Self| {
             infer(operand).is_some_and(|kind| auto || matches!(kind, Condition | Boolean | Any))
         };
@@ -104,7 +114,7 @@ impl Expression {
             | Self::Minimum { left, right }
             | Self::Maximum { left, right } => (numeric(left) && numeric(right)).then_some(Number),
             Self::IfError { value, fallback } => {
-                (numeric(value) && numeric(fallback)).then_some(Number)
+                fallback_type(infer(value)?, infer(fallback)?, auto)
             }
             Self::Abs(value) => numeric(value).then_some(Number),
             Self::Round { value, digits }
@@ -153,6 +163,19 @@ fn numeric_operand(
     // Reference validation still checks the legacy numeric target contract.
     operand.is_reference_operand()
         || infer(operand).is_some_and(|kind| auto || matches!(kind, Number | Any))
+}
+
+fn fallback_type(
+    value: FormulaExpressionType,
+    fallback: FormulaExpressionType,
+    auto: bool,
+) -> Option<FormulaExpressionType> {
+    match (value, fallback) {
+        _ if auto => Some(Any),
+        (Condition, _) | (_, Condition) => None,
+        (left, right) if left == right => Some(left),
+        _ => Some(Any),
+    }
 }
 
 fn offset_type(
