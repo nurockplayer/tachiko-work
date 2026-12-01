@@ -1152,38 +1152,9 @@ fn date_projection_and_edit_use_the_rust_semantic_authority() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One end-to-end publication/rejection/reopen lifecycle.
 fn budget_open_and_formula_updates_use_the_authoritative_cross_collection_lifecycle() {
     let mut runtime = moonfall();
-    let DesignerResponse::Opened(opened) = runtime
-        .handle(DesignerRequest::NewBudget {
-            occurrence_id: OCCURRENCE_ONE.to_owned(),
-            profile: None,
-        })
-        .expect("new budget should replace the active occurrence")
-    else {
-        panic!("expected opened response");
-    };
-    assert_eq!(opened.bootstrap.title, "Monthly Budget");
-    assert_eq!(opened.bootstrap.collections.len(), 2);
-    assert_eq!(opened.table.collection.key, "budget_items");
-
-    let DesignerResponse::Fields(before) = runtime
-        .handle(DesignerRequest::QueryFields {
-            expected_revision: "resident/0".to_owned(),
-            fields: vec!["monthly_summary.remaining".into()],
-        })
-        .expect("cross-collection budget formula should calculate")
-    else {
-        panic!("expected fields response");
-    };
-    assert_eq!(
-        before.fields[0]
-            .calculated
-            .as_ref()
-            .and_then(CalculationProjection::number),
-        Some(20.0)
-    );
+    open_budget_and_assert_initial_formula(&mut runtime);
 
     let DesignerResponse::Published(publication) = runtime
         .handle(DesignerRequest::FormulaUpdate {
@@ -1221,6 +1192,42 @@ fn budget_open_and_formula_updates_use_the_authoritative_cross_collection_lifecy
         Some("([rent.actual] - [utilities.actual])")
     );
 
+    assert_budget_formula_rejection_and_reopen(&mut runtime);
+}
+
+fn open_budget_and_assert_initial_formula(runtime: &mut DesignerRuntime) {
+    let DesignerResponse::Opened(opened) = runtime
+        .handle(DesignerRequest::NewBudget {
+            occurrence_id: OCCURRENCE_ONE.to_owned(),
+            profile: None,
+        })
+        .expect("new budget should replace the active occurrence")
+    else {
+        panic!("expected opened response");
+    };
+    assert_eq!(opened.bootstrap.title, "Monthly Budget");
+    assert_eq!(opened.bootstrap.collections.len(), 2);
+    assert_eq!(opened.table.collection.key, "budget_items");
+
+    let DesignerResponse::Fields(before) = runtime
+        .handle(DesignerRequest::QueryFields {
+            expected_revision: "resident/0".to_owned(),
+            fields: vec!["monthly_summary.remaining".into()],
+        })
+        .expect("cross-collection budget formula should calculate")
+    else {
+        panic!("expected fields response");
+    };
+    assert_eq!(
+        before.fields[0]
+            .calculated
+            .as_ref()
+            .and_then(CalculationProjection::number),
+        Some(20.0)
+    );
+}
+
+fn assert_budget_formula_rejection_and_reopen(runtime: &mut DesignerRuntime) {
     let rejected = runtime
         .handle(DesignerRequest::FormulaUpdate {
             expected_revision: "resident/1".to_owned(),

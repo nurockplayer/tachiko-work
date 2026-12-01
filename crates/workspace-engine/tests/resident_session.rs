@@ -18,7 +18,8 @@ use tachiko_workspace_engine::{
     },
     rename_entity, rename_field,
     resident_session::{
-        ResidentProjectionInvalidation, ResidentWorkspaceSession, TrustedPublicationTimeSource,
+        ResidentProjectionInvalidation, ResidentSnapshot, ResidentWorkspaceSession,
+        TrustedPublicationTimeSource,
     },
     validation_report,
 };
@@ -1422,7 +1423,6 @@ fn assert_calculations_agree(session: &ResidentWorkspaceSession, fields: &[Field
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One seam, five occurrence shapes kept reviewable together.
 fn an_edit_publishes_the_same_result_through_the_borrowed_publication_seam() {
     let damage = FieldRef::new("iron_sword", "damage");
     let dps = FieldRef::new("iron_sword", "dps");
@@ -1477,8 +1477,23 @@ fn an_edit_publishes_the_same_result_through_the_borrowed_publication_seam() {
     );
     assert_calculations_agree(&session, &[damage.clone(), dps.clone()]);
 
-    // A refused edit keeps the installed base document and its revision
-    // exactly as they were.
+    assert_stale_edit_refused(&mut session, &mut lifecycle, &initial, &after_formula);
+    assert_inverse_publications_restore_document(
+        &mut session,
+        &mut lifecycle,
+        initial.document(),
+        &damage,
+        &dps,
+    );
+    assert_v2_publication(original, initial.revision(), &[damage, dps]);
+}
+
+fn assert_stale_edit_refused(
+    session: &mut ResidentWorkspaceSession,
+    lifecycle: &mut PatchLifecycle,
+    initial: &ResidentSnapshot,
+    after_formula: &ResidentSnapshot,
+) {
     let refused = ProposalId::from("refused-edit");
     lifecycle
         .propose(
@@ -1513,9 +1528,16 @@ fn an_edit_publishes_the_same_result_through_the_borrowed_publication_seam() {
     };
     assert!(matches!(error, PatchLifecycleError::Stale), "{error:?}");
     let refused_state = session.export_snapshot();
-    assert_eq!(refused_state, after_formula);
+    assert_eq!(&refused_state, after_formula);
+}
 
-    // Undoing the edits restores exactly the original document content.
+fn assert_inverse_publications_restore_document(
+    session: &mut ResidentWorkspaceSession,
+    lifecycle: &mut PatchLifecycle,
+    original: &Document,
+    damage: &FieldRef,
+    dps: &FieldRef,
+) {
     let original_dps = Expression::Divide {
         left: Box::new(Expression::Reference(damage.clone())),
         right: Box::new(Expression::Reference(FieldRef::new(
@@ -1524,8 +1546,8 @@ fn an_edit_publishes_the_same_result_through_the_borrowed_publication_seam() {
         ))),
     };
     let undo_formula = run_edit(
-        &mut session,
-        &mut lifecycle,
+        session,
+        lifecycle,
         "undo-formula",
         SemanticPatchBody::command(SemanticCommand::set_field_value(
             dps.clone(),
@@ -1534,19 +1556,23 @@ fn an_edit_publishes_the_same_result_through_the_borrowed_publication_seam() {
     )
     .unwrap();
     assert!(undo_formula.verified);
-    let undo_value = run_edit(&mut session, &mut lifecycle, "undo-value", body(36.0)).unwrap();
+    let undo_value = run_edit(session, lifecycle, "undo-value", body(36.0)).unwrap();
     assert!(undo_value.verified);
     let after_undo = session.export_snapshot();
-    assert_eq!(after_undo.document(), initial.document());
-    assert_calculations_agree(&session, &[damage.clone(), dps.clone()]);
+    assert_eq!(after_undo.document(), original);
+    assert_calculations_agree(session, &[damage.clone(), dps.clone()]);
+}
 
-    // A v2-evidence occurrence publishes through the same seam and reports
-    // verified v2 evidence.
+fn assert_v2_publication(
+    original: Document,
+    initial_revision: &SemanticRevision,
+    fields: &[FieldRef],
+) {
     let mut v2_session = ResidentWorkspaceSession::new(document_scope_id(), original);
     let mut v2 = v2_lifecycle();
     let v2_receipt = run_edit_v2(&mut v2_session, &mut v2, "value-edit-v2", body(45.0)).unwrap();
     assert!(v2_receipt.verified);
-    assert_eq!(v2_receipt.base_revision, *initial.revision());
+    assert_eq!(v2_receipt.base_revision, *initial_revision);
     let v2_after = v2_session.export_snapshot();
     assert_eq!(v2_after.revision(), &v2_receipt.resulting_revision);
     assert_eq!(
@@ -1554,5 +1580,5 @@ fn an_edit_publishes_the_same_result_through_the_borrowed_publication_seam() {
             [&FieldId::from("damage")],
         value(45.0)
     );
-    assert_calculations_agree(&v2_session, &[damage, dps]);
+    assert_calculations_agree(&v2_session, fields);
 }
