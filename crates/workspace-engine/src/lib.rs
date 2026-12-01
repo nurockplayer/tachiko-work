@@ -1326,18 +1326,24 @@ pub fn validate_field_value_suggestion(
             return Err(error);
         }
     };
-    if let Err(error) = require_validated_calculation_for(&candidate, ValidationRole::Candidate) {
-        if let WorkspaceError::InvalidDocument { report, .. } = &error {
-            let subject = SemanticSubject::EntityField(field.clone());
-            if report.diagnostics().iter().any(|diagnostic| {
-                diagnostic.code == diagnostic_codes::FORMULA_TYPE_MISMATCH
-                    && diagnostic.subjects.contains(&subject)
-            }) {
-                return Err(WorkspaceError::TypeMismatch { field });
+    require_validated_calculation_for(&candidate, ValidationRole::Candidate).map_err(|error| {
+        let subject = SemanticSubject::EntityField(field.clone());
+        match &error {
+            WorkspaceError::InvalidDocument { report, .. }
+                if report.diagnostics().iter().any(|d| {
+                    matches!(
+                        d.code,
+                        DiagnosticCode::TYPE_MISMATCH | diagnostic_codes::FORMULA_TYPE_MISMATCH
+                    ) && d.subjects.contains(&subject)
+                }) =>
+            {
+                WorkspaceError::TypeMismatch {
+                    field: field.clone(),
+                }
             }
+            _ => error,
         }
-        return Err(error);
-    }
+    })?;
     Ok(ValidatedFieldValue { field, value })
 }
 
