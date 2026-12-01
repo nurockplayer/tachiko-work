@@ -1,2 +1,0 @@
-rule	path	item	ceiling
-reason	packages/browser-client/runtime/tests/group_totals.rs	allow(clippy::too_many_lines)	1
