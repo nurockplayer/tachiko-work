@@ -618,7 +618,6 @@ reason	crates/workspace-engine/tests/issue_523_definition_batch_acceptance.rs	Ou
 reason	crates/workspace-engine/tests/issue_523_definition_batch_acceptance.rs	named_definition_case allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/tests/issue_523_definition_batch_acceptance.rs	v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/tests/resident_session.rs	an_edit_publishes_the_same_result_through_the_borrowed_publication_seam allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/tests/retained_state_oracle.rs	apply_specific_check allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/src/blank_workbook.rs	<DesignerRuntime>::paste_cells_at allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/src/capacity_809_bench.rs	capacity_809_formula_table allow(clippy::assertions_on_constants,clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/src/capacity_bench.rs	capacity_formula_count_sweep allow(clippy::too_many_lines)	1
