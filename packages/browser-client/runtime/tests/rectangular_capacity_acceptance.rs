@@ -313,26 +313,30 @@ fn project_bytes(runtime: &DesignerRuntime, carrier: &str) -> Vec<u8> {
     }
 }
 
-#[allow(clippy::too_many_arguments)] // Each argument is an explicit member of the retained-source snapshot.
+#[derive(Clone, Copy)]
+struct RetainedSnapshot<'a> {
+    occurrence: &'a OccurrenceProjection,
+    table: &'a TableProjection,
+    exports: &'a [Vec<u8>; 2],
+    project: &'a [u8],
+}
+
 fn assert_resident_unchanged(
     resident: &mut Option<DesignerRuntime>,
     collection: &str,
     expected: &Expected,
-    occurrence: &OccurrenceProjection,
-    table_before: &TableProjection,
-    exports_before: &[Vec<u8>; 2],
+    snapshot: RetainedSnapshot<'_>,
     carrier: &str,
-    project_before: &[u8],
 ) {
     let runtime = resident.as_mut().unwrap();
-    assert_eq!(runtime.observe_occurrence(), occurrence.clone());
-    assert_eq!(table(runtime, collection), table_before.clone());
+    assert_eq!(runtime.observe_occurrence(), snapshot.occurrence.clone());
+    assert_eq!(table(runtime, collection), snapshot.table.clone());
     verify(&table(runtime, collection), expected);
     assert_eq!(
         exports(runtime, &expected.metadata).as_slice(),
-        exports_before.as_slice()
+        snapshot.exports.as_slice()
     );
-    assert_eq!(project_bytes(runtime, carrier), project_before);
+    assert_eq!(project_bytes(runtime, carrier), snapshot.project);
 }
 
 fn publish(runtime: &mut DesignerRuntime, request: DesignerRequest) {
@@ -722,6 +726,12 @@ fn native_rectangular_capacity_complete_lifecycle() {
                 let table_before = table(runtime, &collection);
                 let exports_before = exports(runtime, &expected.metadata);
                 let project_before = project_bytes(runtime, "opaque");
+                let snapshot = RetainedSnapshot {
+                    occurrence: &occurrence_before,
+                    table: &table_before,
+                    exports: &exports_before,
+                    project: &project_before,
+                };
 
                 // A bounded typed candidate is prospective only; it does not
                 // replace the actual resident occurrence.
@@ -734,11 +744,8 @@ fn native_rectangular_capacity_complete_lifecycle() {
                     &mut resident,
                     &collection,
                     &expected,
-                    &occurrence_before,
-                    &table_before,
-                    &exports_before,
+                    snapshot,
                     "opaque",
-                    &project_before,
                 );
 
                 let mut text_selection = selection.clone();
@@ -757,11 +764,8 @@ fn native_rectangular_capacity_complete_lifecycle() {
                     &mut resident,
                     &collection,
                     &expected,
-                    &occurrence_before,
-                    &table_before,
-                    &exports_before,
+                    snapshot,
                     "opaque",
-                    &project_before,
                 );
 
                 assert!(
@@ -772,11 +776,8 @@ fn native_rectangular_capacity_complete_lifecycle() {
                     &mut resident,
                     &collection,
                     &expected,
-                    &occurrence_before,
-                    &table_before,
-                    &exports_before,
+                    snapshot,
                     "opaque",
-                    &project_before,
                 );
 
                 let mut malformed = project_before.clone();
@@ -789,11 +790,8 @@ fn native_rectangular_capacity_complete_lifecycle() {
                     &mut resident,
                     &collection,
                     &expected,
-                    &occurrence_before,
-                    &table_before,
-                    &exports_before,
+                    snapshot,
                     "opaque",
-                    &project_before,
                 );
             }
             for carrier in ["opaque", "canonical"] {
