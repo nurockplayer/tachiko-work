@@ -47,6 +47,7 @@ use tachiko_workspace_engine::{
 use thiserror::Error;
 use uuid::Uuid;
 
+mod analysis_failure_kind;
 mod analysis_predicate;
 mod analysis_query_input;
 mod metric_incomplete;
@@ -1217,31 +1218,27 @@ fn analysis_failure_output(failure: &AnalysisFailure) -> serde_json::Value {
         AnalysisFailure::IncoherentCandidateIdentity { key, entity } => {
             json!({ "kind": "incoherent_candidate_identity", "key": key, "entity": entity })
         }
-        AnalysisFailure::InvalidPredicateType { field, declared } => {
-            json!({ "kind": "invalid_predicate_type", "field": field, "declared": declared })
-        }
-        AnalysisFailure::InvalidMetricType { field, declared } => {
-            json!({ "kind": "invalid_metric_type", "field": field, "declared": declared })
+        AnalysisFailure::InvalidPredicateType { field, declared }
+        | AnalysisFailure::InvalidMetricType { field, declared } => {
+            json!({ "kind": analysis_failure_kind::invalid_kind(failure), "field": field, "declared": declared })
         }
         AnalysisFailure::InvalidPredicateValue {
             entity,
             field,
             actual,
+        }
+        | AnalysisFailure::InvalidGroupValue {
+            entity,
+            field,
+            actual,
         } => {
-            json!({ "kind": "invalid_predicate_value", "entity": entity, "field": field, "actual": analysis_value_kind_name(*actual) })
+            json!({ "kind": analysis_failure_kind::invalid_kind(failure), "entity": entity, "field": field, "actual": analysis_value_kind_name(*actual) })
         }
         AnalysisFailure::MissingGroupValue { entity, field } => {
             json!({ "kind": "missing_group_value", "entity": entity, "field": field })
         }
         AnalysisFailure::FormulaGroupingUnsupported { field } => {
             json!({ "kind": "formula_grouping_unsupported", "field": field })
-        }
-        AnalysisFailure::InvalidGroupValue {
-            entity,
-            field,
-            actual,
-        } => {
-            json!({ "kind": "invalid_group_value", "entity": entity, "field": field, "actual": analysis_value_kind_name(*actual) })
         }
         AnalysisFailure::CalculationFailed { field, failure } => {
             json!({ "kind": "calculation_failed", "field": field, "failure": failure.as_ref().map(calculation_failure_output) })
