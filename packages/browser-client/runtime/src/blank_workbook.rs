@@ -199,7 +199,7 @@ impl DesignerRuntime {
     ) -> Result<PublicationProjection, DesignerError> {
         self.check_revision(expected)?;
         let spec = self.collection_spec(collection)?.clone();
-        check_position(self.profile, &spec, collection, row, column, input)?;
+        self.check_position(&spec, collection, CellPosition { row, column }, input)?;
         let document = self.session.document();
         let schema_id = SchemaId::from(spec.summary.id.clone());
         let schema = &document.schemas[&schema_id];
@@ -256,6 +256,27 @@ impl DesignerRuntime {
         let publication = self.record_input_edit(expected, plan.forward, plan.inverse, displays)?;
         self.row_serial = row_ids.serial();
         Ok(publication)
+    }
+
+    fn check_position(
+        &self,
+        spec: &crate::CollectionSpec,
+        collection: &str,
+        CellPosition { row, column }: CellPosition,
+        input: &ScalarEditInput,
+    ) -> Result<(), DesignerError> {
+        if row == 0 || column == 0 {
+            return Err(table_error("write_cell_at positions are 1-based"));
+        }
+        if !spec.native_table_rows {
+            return Err(table_error("write_cell_at requires a native scalar table"));
+        }
+        if matches!(input, ScalarEditInput::Clear)
+            && (row > spec.entities.len() || column > spec.columns.len())
+        {
+            return Err(crate::PatchLifecycleError::NoChange.into());
+        }
+        check_dimensions(self.profile, collection, row, column)
     }
 }
 
@@ -515,26 +536,10 @@ pub(super) fn added_columns(
     Ok(added)
 }
 
-fn check_position(
-    profile: crate::SessionProfile,
-    spec: &crate::CollectionSpec,
-    collection: &str,
+#[derive(Clone, Copy)]
+struct CellPosition {
     row: usize,
     column: usize,
-    input: &ScalarEditInput,
-) -> Result<(), DesignerError> {
-    if row == 0 || column == 0 {
-        return Err(table_error("write_cell_at positions are 1-based"));
-    }
-    if !spec.native_table_rows {
-        return Err(table_error("write_cell_at requires a native scalar table"));
-    }
-    if matches!(input, ScalarEditInput::Clear)
-        && (row > spec.entities.len() || column > spec.columns.len())
-    {
-        return Err(crate::PatchLifecycleError::NoChange.into());
-    }
-    check_dimensions(profile, collection, row, column)
 }
 
 pub(super) fn check_dimensions(
