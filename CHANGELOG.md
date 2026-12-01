@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Replace Text and Date formulas with plain values and restore them with Undo
+  (#1189).
 - Preserve the opened XLSX when saving edits to blank cells, appended rows,
   and cleared values in place (#978).
 - Type text-returning `IF`, `TEXT`, and `DATE` formulas. Save them in

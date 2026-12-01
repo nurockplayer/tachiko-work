@@ -9163,7 +9163,7 @@ fn cell_edit_value(
         return Ok(None);
     }
     if let Some(old) = old {
-        parse_scalar(old, input, field).map(Some)
+        parse_scalar(old, &column.field_type, input, field).map(Some)
     } else if !column.required
         && matches!(
             column.field_type,
@@ -13243,13 +13243,13 @@ fn authored_date(input: &str) -> Option<Date> {
 
 fn parse_scalar(
     old: &Value,
+    field_type: &FieldType,
     input: &ScalarEditInput,
     field: &FieldRef,
 ) -> Result<Value, DesignerError> {
     match (old, input) {
-        // A scalar edit replaces a formula with the typed scalar, which is how
-        // a Sheet user overwrites a calculated cell.
-        (Value::Number(_) | Value::Formula(_), ScalarEditInput::Number { input }) => {
+        (Value::Formula(_), _) => parse_column_initializer(field_type, input),
+        (Value::Number(_), ScalarEditInput::Number { input }) => {
             authored_number(input).map(Value::Number).ok_or_else(|| {
                 DesignerError::InvalidNumberInput {
                     input: input.clone(),
