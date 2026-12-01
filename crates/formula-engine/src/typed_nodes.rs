@@ -38,11 +38,17 @@ pub(super) fn formula_type_is_valid(
             };
             reference_type(document, entity, field)
         });
-    match field {
-        Some(FieldType::Auto) => inferred.is_some(),
-        Some(FieldType::Text) => matches!(inferred, Some(Text | Any)),
-        Some(FieldType::Date) => matches!(inferred, Some(Date | Any)),
-        _ => matches!(inferred, Some(Number | Any)),
+    match (field, inferred) {
+        (Some(FieldType::Auto), inferred) => inferred.is_some(),
+        (Some(FieldType::Text), inferred) => matches!(inferred, Some(Text | Any)),
+        (Some(FieldType::Date), inferred) => matches!(inferred, Some(Date | Any)),
+        // Date offsets already bound in Number columns. The calculated result
+        // still has to satisfy the column when the formula is evaluated.
+        (_, Some(Date)) => matches!(
+            expression,
+            Expression::Add { .. } | Expression::Subtract { .. }
+        ),
+        (_, inferred) => matches!(inferred, Some(Number | Any)),
     }
 }
 
