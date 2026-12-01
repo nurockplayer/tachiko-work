@@ -4433,7 +4433,7 @@ fn summary_cells(
     Some(cells)
 }
 
-fn column_aggregate(
+pub(super) fn column_aggregate(
     formula: &str,
     column: usize,
     header_row: usize,

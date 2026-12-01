@@ -1,0 +1,4 @@
+rule	path	item	ceiling
+reason	crates/workspace-engine/tests/issue_523_definition_batch_acceptance.rs	Outcome allow(clippy::large_enum_variant)	1
+reason	crates/workspace-engine/tests/issue_523_definition_batch_acceptance.rs	named_definition_case allow(clippy::too_many_lines)	1
+reason	crates/workspace-engine/tests/issue_523_definition_batch_acceptance.rs	v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic allow(clippy::too_many_lines)	1

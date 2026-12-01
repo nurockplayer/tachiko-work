@@ -11,8 +11,9 @@ import re
 import subprocess
 import sys
 import unittest
-from contextlib import chdir
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
@@ -21,7 +22,10 @@ import tree_sitter_rust
 
 CAPS = {"file": 800, "body": 60, "branches": 12, "depth": 3,
         "args": 5, "reason": 0, "inline-test": 0, "pub": 40}
-BASELINE = Path("scripts/clean-code-baseline.tsv")
+BASELINE = Path("scripts/clean-code-baseline")
+LEGACY_BASELINE = BASELINE.with_suffix(".tsv")
+FORMAT = "format"
+FORMAT_BYTES = b"per-source-v1\n"
 BOOTSTRAP_BASE = "04b57d012e7fe50da78ff94738d5c0ac6fb6c21b"
 HEADER = "rule\tpath\titem\tceiling\n"
 ATTR = {"attribute_item", "inner_attribute_item"}
@@ -373,6 +377,91 @@ def read_ceilings(snapshot):
     return ceilings
 
 
+def baseline_source(name):
+    source = name.removesuffix(".tsv")
+    if source == name or not SRC.fullmatch(source):
+        raise ValueError(f"{BASELINE / name}: expected a source path with a .tsv suffix")
+    return source
+
+
+def base_ceilings(base):
+    prefix = f"{BASELINE}/"
+    legacy = LEGACY_BASELINE.as_posix()
+    entries = git("ls-tree", "-rz", base, "--", BASELINE.as_posix(), legacy)
+    blobs = {}
+    for entry in entries.decode().split("\0")[:-1]:
+        metadata, path = entry.split("\t", 1)
+        mode, kind, oid = metadata.split()
+        if kind != "blob" or mode not in ("100644", "100755"):
+            raise ValueError(f"{base}:{path}: expected a regular Git blob")
+        blobs[path] = oid
+
+    if legacy in blobs:
+        if len(blobs) != 1:
+            raise ValueError(f"{base}: mixed legacy and per-source baselines")
+        return read_ceilings(git("cat-file", "blob", blobs[legacy]))
+    if not blobs and base == BOOTSTRAP_BASE:
+        return ceilings_for(measure(source_files(base)))
+
+    marker = prefix + FORMAT
+    if marker not in blobs:
+        raise ValueError(f"{base}: missing {marker}")
+    if git("cat-file", "blob", blobs.pop(marker)) != FORMAT_BYTES:
+        raise ValueError(f"{base}:{marker}: expected per-source-v1")
+    ceilings = {}
+    for path, oid in sorted(blobs.items()):
+        source = baseline_source(path.removeprefix(prefix))
+        rows = read_ceilings(git("cat-file", "blob", oid))
+        if not rows or any(key[1] != source for key in rows):
+            raise ValueError(f"{base}:{path}: expected nonempty TSV for {source}")
+        ceilings.update(rows)
+    return ceilings
+
+
+def render_baseline(ceilings):
+    by_source = collections.defaultdict(dict)
+    for key, value in ceilings.items():
+        by_source[key[1]][key] = value
+    return {FORMAT: FORMAT_BYTES} | {
+        f"{source}.tsv": render(rows) for source, rows in by_source.items()
+    }
+
+
+def update_baseline(expected, write):
+    if BASELINE.is_symlink() or (BASELINE.exists() and not BASELINE.is_dir()):
+        raise ValueError(f"{BASELINE}: expected a baseline directory")
+    actual = {}
+    for folder, dirs, files in BASELINE.walk(on_error=raise_unless_missing):
+        dirs.sort()
+        for name in sorted(files):
+            path = folder / name
+            relative = path.relative_to(BASELINE).as_posix()
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f"{path}: expected a regular baseline file")
+            if relative != FORMAT:
+                baseline_source(relative)
+            actual[relative] = path.read_bytes()
+
+    if not write and (LEGACY_BASELINE.exists() or LEGACY_BASELINE.is_symlink()):
+        raise ValueError(f"{LEGACY_BASELINE}: remove the legacy candidate baseline")
+    for name in sorted(actual.keys() | expected.keys()):
+        if actual.get(name) == expected.get(name):
+            continue
+        path = BASELINE / name
+        if not write:
+            raise ValueError(f"{path} is stale; use --write-baseline with the same --base")
+        if name not in expected:
+            path.unlink()
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(expected[name])
+
+
+def raise_unless_missing(error):
+    if not isinstance(error, FileNotFoundError) or Path(error.filename) != BASELINE:
+        raise error
+
+
 def ceilings_for(findings):
     return {key: finding.value for key, finding in findings.items()}
 
@@ -390,22 +479,12 @@ def regressions(ceilings, candidate):
 
 def check(base, write):
     base = git("rev-parse", "--verify", f"{base}^{{commit}}").decode().strip()
-    baseline_path = BASELINE.as_posix()
-    if git("ls-tree", "-z", base, "--", baseline_path):
-        ceilings = read_ceilings(git("show", f"{base}:{baseline_path}"))
-    elif base == BOOTSTRAP_BASE:
-        ceilings = ceilings_for(measure(source_files(base)))
-    else:
-        raise ValueError(f"{base}: missing {baseline_path}")
+    ceilings = base_ceilings(base)
     candidate = measure(source_files(None))
     if failures := regressions(ceilings, candidate):
         print("\n".join(failures), file=sys.stderr)
         return 1
-    expected = render(ceilings_for(candidate))
-    if write:
-        BASELINE.write_bytes(expected)
-    elif BASELINE.read_bytes() != expected:
-        raise ValueError(f"{baseline_path} is stale; use --write-baseline with the same --base")
+    update_baseline(render_baseline(ceilings_for(candidate)), write)
     print(f"Clean Code ratchet passed ({len(candidate)} baseline rows).")
     return 0
 
@@ -438,21 +517,121 @@ class CheckerTests(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertIn("replacement: 65 exceeds ceiling 60", failures[0])
 
-    def test_rejects_stale_row(self):
-        with TemporaryDirectory() as folder, chdir(folder):
-            git("init", "-q")
-            BASELINE.parent.mkdir()
-            source = Path(self.path)
-            source.parent.mkdir(parents=True)
-            source.write_bytes(self.oversized())
-            BASELINE.write_bytes(render(ceilings_for(self.findings(source.read_bytes()))))
-            git("add", "--", BASELINE.as_posix(), self.path)
-            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
-                "commit", "-qm", "fixture baseline")
+    def init_fixture(self):
+        git("init", "-q", "-b", "fixture")
+        for key, value in {
+            "user.name": "Fixture",
+            "user.email": "fixture@example.invalid",
+            "commit.gpgsign": "false",
+            "core.hooksPath": "/dev/null",
+        }.items():
+            git("config", "--local", key, value)
+        source = Path(self.path)
+        source.parent.mkdir(parents=True)
+        source.write_bytes(self.oversized())
+        return source
+
+    def commit_fixture(self, message):
+        git("add", "-A")
+        git("commit", "-qm", message)
+        return git("rev-parse", "HEAD").decode().strip()
+
+    def test_legacy_migration_and_disjoint_updates_merge(self):
+        with TemporaryDirectory() as folder, chdir(folder), redirect_stdout(StringIO()):
+            source = self.init_fixture()
+            other = source.with_name("other.rs")
+            other.write_bytes(self.oversized())
+            LEGACY_BASELINE.parent.mkdir()
+            LEGACY_BASELINE.write_bytes(render({
+                ("body", path.as_posix(), "legacy"): 65 for path in (source, other)
+            }))
+            legacy = self.commit_fixture("legacy baseline")
+            self.assertEqual(check(legacy, True), 0)
+            LEGACY_BASELINE.unlink()
+            self.assertEqual(check(legacy, False), 0)
+            for path in (source, other):
+                self.assertEqual(
+                    (BASELINE / f"{path}.tsv").read_bytes(),
+                    f"{HEADER}body\t{path}\tlegacy\t65\n".encode(),
+                )
+            split = self.commit_fixture("split baseline")
+
+            git("switch", "-qc", "resolve")
             source.write_bytes(b"fn clean() {}\n")
+            self.assertEqual(check(split, True), 0)
+            resolved = self.commit_fixture("resolve the first file")
+
+            git("switch", "-qc", "lower", split)
+            other.write_bytes(self.oversized(statements=62))
+            self.assertEqual(check(split, True), 0)
+            lowered = self.commit_fixture("lower the second file")
+            for tip, path in ((resolved, source), (lowered, other)):
+                self.assertEqual(
+                    git("diff", "--name-only", split, tip, "--", BASELINE.as_posix()),
+                    f"{BASELINE}/{path}.tsv\n".encode(),
+                )
+
+            git("merge", "-q", "--no-edit", resolved)
+            self.assertEqual(check(split, False), 0)
+            self.assertFalse((BASELINE / f"{source}.tsv").exists())
+            self.assertEqual(
+                (BASELINE / f"{other}.tsv").read_bytes(),
+                f"{HEADER}body\t{other}\tlegacy\t64\n".encode(),
+            )
+
+    def test_split_baseline_exactness_and_regressions(self):
+        with TemporaryDirectory() as folder, chdir(folder), redirect_stdout(StringIO()):
+            source = self.init_fixture()
+            rows = render_baseline({("body", self.path, "legacy"): 65})
+            update_baseline(rows, True)
+            split = self.commit_fixture("split baseline")
+            tsv = BASELINE / f"{source}.tsv"
+            original = tsv.read_bytes()
+            tsv.unlink()
             with self.assertRaisesRegex(ValueError, "is stale"):
-                check("HEAD", False)
+                check(split, False)
+            wrong = tsv.with_name("wrong.rs.tsv")
+            wrong.write_bytes(original)
+            with self.assertRaisesRegex(ValueError, "is stale"):
+                check(split, False)
+            misplaced = self.commit_fixture("misplaced row")
+            with self.assertRaisesRegex(ValueError, "expected nonempty TSV for"):
+                check(misplaced, False)
+            wrong.unlink()
+            tsv.write_bytes(original)
+
+            for content, message in (
+                (self.oversized(statements=64), "66 exceeds ceiling 65"),
+                (self.oversized(name="replacement"), "replacement: 65 exceeds ceiling 60"),
+            ):
+                source.write_bytes(content)
+                with redirect_stderr(StringIO()) as errors:
+                    self.assertEqual(check(split, True), 1)
+                self.assertIn(message, errors.getvalue())
+                self.assertEqual(tsv.read_bytes(), original)
+
+            source.write_bytes(self.oversized())
+            renamed = source.with_name("renamed.rs")
+            git("mv", source.as_posix(), renamed.as_posix())
+            with redirect_stderr(StringIO()) as errors:
+                self.assertEqual(check(split, True), 1)
+            self.assertIn(f"{renamed}:1: body legacy: 65 exceeds ceiling 60", errors.getvalue())
+            self.assertEqual(tsv.read_bytes(), original)
+            self.assertFalse((BASELINE / f"{renamed}.tsv").exists())
+
+            renamed.write_bytes(b"fn clean() {}\n")
+            with self.assertRaisesRegex(ValueError, "is stale"):
+                check(split, False)
+            self.assertEqual(check(split, True), 0)
+            self.assertFalse(tsv.exists())
+            empty = self.commit_fixture("marker-only baseline")
+            self.assertEqual(check(empty, False), 0)
+            (BASELINE / FORMAT).unlink()
+            with self.assertRaisesRegex(ValueError, "format is stale"):
+                check(empty, False)
+            missing = self.commit_fixture("missing marker")
+            with self.assertRaisesRegex(ValueError, "missing .*format"):
+                check(missing, False)
 
     def test_rejects_reasonless_inactive_cfg_attr(self):
         source = b'#[cfg_attr(any(), allow(dead_code))]\nfn small() {}\n'
