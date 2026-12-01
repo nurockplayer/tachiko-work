@@ -608,7 +608,6 @@ reason	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::propose_
 reason	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::propose_inner allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/src/patch_lifecycle.rs	tests[cfg(test)]::keyed_grouped_sum_document allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/src/patch_lifecycle.rs	tests[cfg(test)]::nested_storage_grows_the_weight allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/tests/capability_discovery.rs	document allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/tests/common/mod.rs	allow(dead_code)	1
 reason	crates/workspace-engine/tests/constraint_publication_v2_acceptance.rs	constraint_review_requires_query_for_transitive_formula_dependencies allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/tests/constraint_publication_v2_acceptance.rs	formula_impact_requires_query_for_unchanged_calculation_operand allow(clippy::too_many_lines)	1
