@@ -696,6 +696,22 @@ fn v1_manifest_metadata_variations_fail_closed() {
 }
 
 #[test]
+fn future_payload_version_refuses_before_integrity_checks() {
+    let golden = decode_hex(GOLDEN_PACKAGE_HEX);
+    let manifest = format!(
+        "{{\n  \"format\": \"tachiko.portable-package\",\n  \"format_version\": 1,\n  \"payload_format\": \"tachiko.roproj\",\n  \"payload_format_version\": 5,\n  \"payload_root_sha256\": \"{}\"\n}}\n",
+        "0".repeat(64),
+    );
+    let package = replace_entry_body(&golden, "package.json", manifest.as_bytes());
+    assert!(matches!(
+        decode_portable_package_v1(&package),
+        Err(FormatError::PortablePackage(
+            PortablePackageError::UnsupportedPayloadRepresentation { version, .. }
+        )) if version == "5"
+    ));
+}
+
+#[test]
 fn entry_set_variations_fail_closed() {
     let golden = decode_hex(GOLDEN_PACKAGE_HEX);
 

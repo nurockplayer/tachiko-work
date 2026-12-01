@@ -12,6 +12,8 @@
 //! written formula references. Saturating `u64` arithmetic keeps that bound
 //! an over-estimate instead of wrapping below the save limit.
 
+mod typed_expression;
+
 use tachiko_storage::encode_presentation;
 use tachiko_workspace_engine::{
     ColumnRef, ComparisonOperator, ConditionalAggregate, Document, Entity, Expression,
@@ -886,46 +888,12 @@ fn expression_bytes(expression: &Expression) -> u64 {
         Expression::RoundDown { value, digits } => {
             round_expression_bytes("round_down", value, *digits)
         }
-        Expression::DatePart { part, operand } => total([
-            1,
-            compact_string("op", "date_part", true),
-            compact_prefix("args"),
-            1,
-            compact_string("part", part.as_str(), true),
-            compact_prefix("operand"),
-            expression_bytes(operand),
-            2,
-        ]),
-        Expression::Weekday {
-            operand,
-            return_type,
-        } => total([
-            1,
-            compact_string("op", "weekday", true),
-            compact_prefix("args"),
-            1,
-            compact_prefix("operand"),
-            expression_bytes(operand),
-            1,
-            compact_literal(
-                "return_type",
-                number_text_bytes(f64::from(*return_type)),
-                false,
-            ),
-            2,
-        ]),
-        Expression::Days { end, start } => total([
-            1,
-            compact_string("op", "days", true),
-            compact_prefix("args"),
-            1,
-            compact_prefix("end"),
-            expression_bytes(end),
-            1,
-            compact_prefix("start"),
-            expression_bytes(start),
-            2,
-        ]),
+        Expression::DatePart { .. }
+        | Expression::Weekday { .. }
+        | Expression::Days { .. }
+        | Expression::TextLiteral(_)
+        | Expression::TextFormat { .. }
+        | Expression::DateConstructor(_) => typed_expression::bytes(expression),
         Expression::IsBlank(value) => total([
             1,
             compact_string("op", "is_blank", true),
@@ -933,6 +901,18 @@ fn expression_bytes(expression: &Expression) -> u64 {
             expression_bytes(value),
             1,
         ]),
+    }
+}
+
+pub(super) fn ensure_current_document_profile(
+    document: &super::Document,
+    profile: super::DecodeProfile,
+) -> Result<(), super::DesignerError> {
+    match profile {
+        super::DecodeProfile::Admitted => super::ensure_v3_document_profile(document),
+        super::DecodeProfile::WorkingSize => {
+            super::ensure_document_profile(document, super::SessionProfile::WorkingSize)
+        }
     }
 }
 

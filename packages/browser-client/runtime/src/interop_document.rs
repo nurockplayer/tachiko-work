@@ -11,11 +11,12 @@ use crate::interop_adapter::xlsx_cells::CachedErrors;
 mod formula_cells;
 mod working_import;
 use formula_cells::{copy_non_reference_token, export_formula_cell, prepare_import_formula_maps};
+pub(crate) use formula_cells::{export_calculated_scalar, formula_string_length};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use tachiko_formula_engine::{
     CanonicalAuthoringProjectionError, ExpressionComplexityError, FormulaBindError,
-    bind_expression_with_index, parse_expression, project_expression_with_index,
+    UnboundExpression, bind_expression_with_index, parse_expression, project_expression_with_index,
     validate_expression_structure,
 };
 pub(crate) use working_import::import_admitted_workbook_working_size;
@@ -1129,10 +1130,8 @@ fn import_workbook_document(
             &mut ledger,
         )?;
     }
-    // Formula slots are private temporary Numbers only. No candidate is
-    // exposed until all source formulas bind and calculate through Rust.
-    // The first occurrence admits the Number-slot document; its detached
-    // snapshot then owns the only copy every formula binds into.
+    // Formula slots temporarily hold values of the selected type. The
+    // admitted snapshot stays private until source formulas bind and calculate.
     let runtime = admit(document, PREFLIGHT_OCCURRENCE)?;
     let mut document = runtime.session.export_snapshot().into_document();
     drop(runtime);
@@ -1861,13 +1860,8 @@ fn build_import_sheet<'src>(
         for (column, cell) in cells.iter().enumerate() {
             let kind = selection.column_types[index][column].field_type();
             let value = if let Some(formula) = &cell.formula {
-                if kind != FieldType::Number {
-                    return Err(tracker_error(
-                        "source formulas require explicit Number column selection",
-                    ));
-                }
                 formulas.push((index, row_index, column, formula.as_str()));
-                Some(Value::Number(Number::new(0.0).expect("zero is finite")))
+                Some(import_formula_placeholder(&kind)?)
             } else {
                 let value = source_value(&cell.value)?;
                 let converted = value
@@ -1965,6 +1959,19 @@ fn normalize_import_date_styles(
                 }
             }
         }
+    }
+}
+
+fn import_formula_placeholder(kind: &FieldType) -> Result<Value, DesignerError> {
+    match kind {
+        FieldType::Number => Ok(Value::Number(Number::default())),
+        FieldType::Text => Ok(Value::Text(String::new())),
+        FieldType::Date => Ok(Value::Date(
+            Date::new(1900, 1, 1).expect("valid placeholder date"),
+        )),
+        _ => Err(tracker_error(
+            "source formulas require Number, Text or Date column selection",
+        )),
     }
 }
 
@@ -2282,7 +2289,7 @@ fn bind_import_formula(
             FormulaBindError::TypeMismatch { .. }
             | FormulaBindError::NonNumericTarget { .. }
             | FormulaBindError::NonNumericColumn { .. },
-        ) => {
+        ) if !matches!(unbound, UnboundExpression::TextLiteral(_)) => {
             return keep_import_cache(document, target, cell, location, ledger, IMPORT_TYPE_REASON);
         }
         Err(error) => {
@@ -2302,15 +2309,13 @@ fn bind_import_formula(
     let projected = match excel_extremum(expression, target, document) {
         Ok(expression) => match project_expression_with_index(document, index, target, &expression)
         {
-            Ok(source) => match parse_expression(&source) {
-                Ok(projected_unbound)
-                    if !export_expression(&expression, target, &export_maps.0, &export_maps.1)
-                        .is_ok_and(|text| text.len() > MAX_PROFILE_STRING_BYTES) =>
-                {
-                    Some((expression, projected_unbound))
-                }
-                Ok(_) | Err(_) => None,
-            },
+            Ok(source) => parse_expression(&source)
+                .ok()
+                .filter(|_| {
+                    !export_expression(&expression, target, &export_maps.0, &export_maps.1)
+                        .is_ok_and(|text| text.len() > MAX_PROFILE_STRING_BYTES)
+                })
+                .map(|projected_unbound| (expression, projected_unbound)),
             Err(CanonicalAuthoringProjectionError::Complexity(_)) => None,
             Err(error) => return Err(tracker_error(&error.to_string())),
         },
@@ -2355,8 +2360,7 @@ const LOOKUP_IMPORT_REASON: &str =
 const IMPORT_TYPE_REASON: &str =
     "formula operands are incompatible with the selected import field types";
 
-/// An imported formula outside the translated profile keeps Excel's cached
-/// Number in its temporary formula slot.
+/// An imported formula outside the translated profile keeps its compatible cached value.
 fn keep_import_cache(
     document: &mut Document,
     target: &FieldRef,
@@ -2382,19 +2386,25 @@ fn keep_import_cache(
             finding: finding.clone(),
         });
     }
-    let SourceValue::Number { value } = value else {
-        return Err(tracker_error("formula requires a numeric cached value"));
-    };
-    let number = Number::new(value).map_err(|_| DesignerError::InvalidNumberInput {
-        input: value.to_string(),
-    })?;
     let entity = document
         .entities
         .get_mut(&target.entity)
-        .ok_or_else(|| tracker_error("formula requires a numeric cached value"))?;
-    entity
-        .fields
-        .insert(target.field.clone(), Value::Number(number));
+        .ok_or_else(|| tracker_error("formula target is unavailable"))?;
+    let stored = source_value(&value)?;
+    if !matches!(
+        (entity.fields.get(&target.field), &stored),
+        (Some(Value::Number(_)), Some(Value::Number(_)))
+            | (Some(Value::Text(_)), Some(Value::Text(_)))
+            | (Some(Value::Date(_)), Some(Value::Date(_)))
+    ) {
+        return Err(tracker_error(
+            "formula cached value must match the selected column type",
+        ));
+    }
+    entity.fields.insert(
+        target.field.clone(),
+        stored.expect("compatible cached value is present"),
+    );
     Ok(())
 }
 
@@ -2937,26 +2947,7 @@ fn translate_a1_inner(
                             return Ok(());
                         }
                     }
-                    if matches!(
-                        name.as_str(),
-                        "MIN"
-                            | "MAX"
-                            | "IF"
-                            | "AND"
-                            | "OR"
-                            | "NOT"
-                            | "ROUND"
-                            | "IFERROR"
-                            | "YEAR"
-                            | "MONTH"
-                            | "DAY"
-                            | "WEEKDAY"
-                            | "DAYS"
-                            | "ABS"
-                            | "ROUNDUP"
-                            | "ROUNDDOWN"
-                            | "ISBLANK"
-                    ) {
+                    if formula_cells::translatable_function(&name) {
                         output.push_str(&name.to_ascii_lowercase());
                         return Ok(());
                     }
@@ -4025,9 +4016,8 @@ impl DesignerRuntime {
         self.export_imported_workbook_with_maps(expected_revision, metadata, output, None)
     }
 
-    // Import binding changes only Number slots to Number results/formulas;
-    // schema types, presence and worksheet coordinates stay identical. Reuse
-    // those maps for the representation proof after all metadata checks.
+    // Import binding preserves selected types, cell presence and worksheet
+    // coordinates. Reuse the maps for the representation proof.
     fn export_imported_workbook_with_maps(
         &self,
         expected_revision: &str,
@@ -4204,8 +4194,7 @@ impl DesignerRuntime {
             ));
         }
         let row_styles = native_budget_active_csv_styles(collection, spec, self.profile)?;
-        let rows =
-            native_budget_active_csv_rows(self, expected_revision, document, spec, &row_styles)?;
+        let rows = native_budget_active_csv_rows(self, document, spec, &row_styles)?;
 
         let workbook = SourceWorkbook {
             sheets: vec![SourceSheet {
@@ -4590,7 +4579,6 @@ fn native_budget_active_csv_styles(
 
 fn native_budget_active_csv_rows(
     runtime: &DesignerRuntime,
-    expected_revision: &str,
     document: &Document,
     spec: &CollectionSpec,
     row_styles: &BTreeMap<String, Vec<CellStyle>>,
@@ -4606,23 +4594,18 @@ fn native_budget_active_csv_rows(
             .ok_or_else(|| tracker_error("native Budget active row styles are unavailable"))?;
         let mut cells = Vec::with_capacity(spec.columns.len());
         for (column, style) in spec.columns.iter().zip(styles) {
-            let field = FieldRef::new(entity.id.clone(), column.id.clone());
             let stored = entity.fields.get(&column.id);
             let value = if matches!(stored, Some(Value::Formula(_))) {
-                let projection =
-                    runtime.query_fields(expected_revision, &[field_target(&field)])?;
-                let calculated = projection.fields.first().and_then(|field| {
-                    field
-                        .calculated
-                        .as_ref()
-                        .and_then(super::CalculationProjection::number)
-                });
-                let value = calculated.ok_or_else(|| {
-                    tracker_error(
-                        "native Budget active CSV requires a complete authoritative Number result",
-                    )
-                })?;
-                SourceValue::Number { value }
+                let field = FieldRef::new(entity.id.clone(), column.id.clone());
+                runtime.session.query_fields(&[field])?.value()[0]
+                    .calculated_value
+                    .as_ref()
+                    .and_then(export_calculated_scalar)
+                    .ok_or_else(|| {
+                        tracker_error(
+                            "native Budget active CSV requires a complete authoritative scalar result",
+                        )
+                    })?
             } else {
                 export_scalar(stored)?
             };
@@ -5384,27 +5367,14 @@ fn export_in(
             "ROUNDDOWN({},{digits})",
             export_in(value, owner, addresses, columns, present)?
         )),
-        Expression::DatePart { part, operand } => Ok(format!(
-            "{}({})",
-            part.as_str().to_ascii_uppercase(),
-            export_date_argument(operand, owner, addresses, columns, present)?
-        )),
-        Expression::Weekday {
-            operand,
-            return_type,
-        } => {
-            let operand = export_date_argument(operand, owner, addresses, columns, present)?;
-            if *return_type == 1 {
-                Ok(format!("WEEKDAY({operand})"))
-            } else {
-                Ok(format!("WEEKDAY({operand},{return_type})"))
-            }
+        Expression::DatePart { .. }
+        | Expression::Weekday { .. }
+        | Expression::Days { .. }
+        | Expression::TextLiteral(_)
+        | Expression::TextFormat { .. }
+        | Expression::DateConstructor(_) => {
+            formula_cells::export_typed(expression, owner, addresses, columns, present)
         }
-        Expression::Days { end, start } => Ok(format!(
-            "DAYS({},{})",
-            export_date_argument(end, owner, addresses, columns, present)?,
-            export_date_argument(start, owner, addresses, columns, present)?
-        )),
         Expression::IsBlank(reference) => Ok(format!(
             "ISBLANK({})",
             export_in(reference, owner, addresses, columns, present)?

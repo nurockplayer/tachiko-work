@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use tachiko_semantic_core::{Diagnostic, DiagnosticCode, DiagnosticProvider, DiagnosticSeverity};
 
 use central_directory::read_central_directory;
@@ -19,14 +18,15 @@ use crate::{
 mod central_directory;
 mod local_header;
 mod local_record_layout;
+mod payload_hash;
 mod record_validation;
 mod version_token;
+pub use payload_hash::payload_root;
+use payload_hash::{payload_root_from_files, tree_version};
 
 const PACKAGE_FORMAT: &str = "tachiko.portable-package";
 const PACKAGE_FORMAT_VERSION: u32 = 1;
 const PAYLOAD_FORMAT: &str = "tachiko.roproj";
-const PAYLOAD_FORMAT_VERSION: u32 = 3;
-const PAYLOAD_DOMAIN: &[u8] = b"tachiko.portable-package/v1\0tachiko.roproj/v3\0";
 
 const ZIP_LOCAL_SIGNATURE: u32 = 0x0403_4b50;
 const ZIP_CENTRAL_SIGNATURE: u32 = 0x0201_4b50;
@@ -171,25 +171,6 @@ struct CentralOffsetIndex {
     next_offset: Option<usize>,
 }
 
-/// Calculate the Accepted exact-payload root for a canonical `.roproj/v3` tree.
-#[must_use]
-pub fn payload_root(tree: &CanonicalRoProjectV3) -> [u8; 32] {
-    calculate_payload_root(tree.files().iter().map(|file| (file.path(), file.bytes())))
-}
-
-fn calculate_payload_root<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> [u8; 32] {
-    let mut root = Sha256::new();
-    root.update(PAYLOAD_DOMAIN);
-    for (path, body) in files {
-        let mut leaf = Sha256::new();
-        leaf.update(path.as_bytes());
-        leaf.update([0]);
-        leaf.update(body);
-        root.update(leaf.finalize());
-    }
-    root.finalize().into()
-}
-
 /// Encode an exact canonical `.roproj/v3` tree as canonical package-v1 bytes.
 ///
 /// # Errors
@@ -197,7 +178,7 @@ fn calculate_payload_root<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8]
 /// Returns a package capacity or declared resource-limit error before allocation.
 pub fn encode(tree: &CanonicalRoProjectV3) -> Result<Vec<u8>, FormatError> {
     let root = payload_root(tree);
-    let manifest = render_manifest(&root);
+    let manifest = render_manifest(&root, tree_version(tree));
     let mut entries = Vec::with_capacity(tree.files().len() + 1);
     entries.push(Entry {
         name: PACKAGE_PATHS[0],
@@ -242,14 +223,14 @@ pub fn decode(source: &[u8]) -> Result<VerifiedPortablePackageV1, FormatError> {
             (path.to_owned(), record.data.to_vec())
         })
         .collect::<Vec<_>>();
-    let found_root = payload_root_from_files(&files);
+    let found_root = payload_root_from_files(&files, manifest.payload_version);
     if found_root != manifest.payload_root {
         return Err(PortablePackageError::IntegrityMismatch.into());
     }
 
     let version = crate::roproj::v3::manifest_version(&files[0].1)
         .map_err(|_| PortablePackageError::PayloadManifestMismatch)?;
-    if version != PAYLOAD_FORMAT_VERSION {
+    if version != manifest.payload_version {
         return Err(PortablePackageError::PayloadManifestMismatch.into());
     }
 
@@ -273,9 +254,9 @@ pub fn decode(source: &[u8]) -> Result<VerifiedPortablePackageV1, FormatError> {
     })
 }
 
-fn render_manifest(root: &[u8; 32]) -> String {
+fn render_manifest(root: &[u8; 32], payload_version: u32) -> String {
     format!(
-        "{{\n  \"format\": \"{PACKAGE_FORMAT}\",\n  \"format_version\": {PACKAGE_FORMAT_VERSION},\n  \"payload_format\": \"{PAYLOAD_FORMAT}\",\n  \"payload_format_version\": {PAYLOAD_FORMAT_VERSION},\n  \"payload_root_sha256\": \"{}\"\n}}\n",
+        "{{\n  \"format\": \"{PACKAGE_FORMAT}\",\n  \"format_version\": {PACKAGE_FORMAT_VERSION},\n  \"payload_format\": \"{PAYLOAD_FORMAT}\",\n  \"payload_format_version\": {payload_version},\n  \"payload_root_sha256\": \"{}\"\n}}\n",
         encode_hex(root)
     )
 }
@@ -707,6 +688,7 @@ fn package_manifest_record<'a>(
 
 struct ParsedManifest {
     payload_root: [u8; 32],
+    payload_version: u32,
 }
 
 fn parse_manifest(source: &[u8]) -> Result<ParsedManifest, PortablePackageError> {
@@ -739,19 +721,21 @@ fn parse_manifest(source: &[u8]) -> Result<ParsedManifest, PortablePackageError>
     if manifest.format != PACKAGE_FORMAT || manifest.format_version != PACKAGE_FORMAT_VERSION {
         return invalid_manifest("package.json format claim is malformed");
     }
-    if manifest.payload_format != PAYLOAD_FORMAT
-        || payload_version != PAYLOAD_FORMAT_VERSION.to_string()
-    {
+    if manifest.payload_format != PAYLOAD_FORMAT || !matches!(payload_version, "3" | "4") {
         return Err(PortablePackageError::UnsupportedPayloadRepresentation {
             format: manifest.payload_format,
             version: payload_version.to_owned(),
         });
     }
+    let payload_version = if payload_version == "3" { 3 } else { 4 };
     let payload_root = decode_root(&manifest.payload_root_sha256)?;
-    if source != render_manifest(&payload_root).as_bytes() {
+    if source != render_manifest(&payload_root, payload_version).as_bytes() {
         return noncanonical_container("package.json bytes are not canonical v1");
     }
-    Ok(ParsedManifest { payload_root })
+    Ok(ParsedManifest {
+        payload_root,
+        payload_version,
+    })
 }
 
 fn validate_canonical_profile(container: &Container<'_>) -> Result<(), PortablePackageError> {
@@ -845,14 +829,6 @@ fn canonical_entry_order(names: &[&str]) -> bool {
     names.len() == required + 1
         && &names[..required] == PACKAGE_PATHS.as_slice()
         && names[required] == PACKAGE_PRESENTATION_PATH
-}
-
-fn payload_root_from_files(files: &[(String, Vec<u8>)]) -> [u8; 32] {
-    calculate_payload_root(
-        files
-            .iter()
-            .map(|(path, body)| (path.as_str(), body.as_slice())),
-    )
 }
 
 fn decode_root(source: &str) -> Result<[u8; 32], PortablePackageError> {

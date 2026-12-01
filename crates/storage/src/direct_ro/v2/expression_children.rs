@@ -55,9 +55,6 @@ pub(super) fn push_children<'a>(
         Expression::DatePart { .. } | Expression::Weekday { .. } | Expression::Days { .. } => {
             return invalid("date functions are not representable in direct .ro/v2".to_owned());
         }
-        Expression::Lookup { .. }
-        | Expression::ColumnConditional { .. }
-        | Expression::DeletedReference {} => return invalid(UNSUPPORTED_FORMULA.to_owned()),
         Expression::Number(_)
         | Expression::Reference(_)
         | Expression::SameRowReference(_)
@@ -65,6 +62,7 @@ pub(super) fn push_children<'a>(
         | Expression::AnchoredSameRowReference(_)
         | Expression::ColumnTotal(_)
         | Expression::ColumnAggregate { .. } => {}
+        _ => return invalid(UNSUPPORTED_FORMULA.to_owned()),
     }
     Ok(())
 }

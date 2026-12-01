@@ -5,13 +5,13 @@ use tachiko_semantic_core::{
     ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate, Date, Document, Entity,
     Expression, FieldConstraint, FieldDefinition, FieldType, KeyedGroupedSumDefinition,
     KeyedGroupedSumOrdersBinding, KeyedGroupedSumProductsBinding, MAX_EXPRESSION_DEPTH, Number,
-    Schema, Value, validate_document,
+    PresentationStore, Schema, Value, validate_document,
 };
 use tachiko_storage::{
-    CanonicalRoProjectV3, FormatError, decode_roproj_v2, decode_roproj_v3,
-    decode_roproj_v3_with_presentation, encode_roproj_v1, encode_roproj_v2, encode_roproj_v3,
-    encode_roproj_v3_with_presentation, migrate_roproj_v1_to_v2, migrate_roproj_v1_to_v3,
-    migrate_roproj_v2_to_v3, read_canonical_roproj_v3,
+    CanonicalRoProjectV3, FormatError, decode_roproj_current, decode_roproj_v2, decode_roproj_v3,
+    decode_roproj_v3_with_presentation, encode_roproj_current, encode_roproj_v1, encode_roproj_v2,
+    encode_roproj_v3, encode_roproj_v3_with_presentation, migrate_roproj_v1_to_v2,
+    migrate_roproj_v1_to_v3, migrate_roproj_v2_to_v3, read_canonical_roproj_v3,
 };
 
 const FREEZE_TREE: &str = concat!(
@@ -554,6 +554,70 @@ fn wrong_version_dispatch_precedes_schema_interpretation() {
             .1 = b"not JSON".to_vec();
         assert!(matches!(CanonicalRoProjectV3::try_from_files(candidate),
             Err(FormatError::UnsupportedRoProjectVersion { found, supported: 3 }) if found == version));
+    }
+}
+
+#[test]
+fn v4_formula_dtos_are_canonical_and_keep_v3_strict() {
+    let mut document = fixture();
+    let presentation = PresentationStore::default();
+    let v3 = encode_roproj_v3(&document).unwrap();
+    assert_eq!(encode_roproj_current(&document, &presentation).unwrap(), v3);
+    assert_eq!(decode_roproj_current(&v3).unwrap(), document);
+    let numbers = [2026.0, 11.0, 1.0].map(|value| Expression::Number(number(value)));
+    let fields = &mut document.entities.get_mut("entity-a").unwrap().fields;
+    fields.insert(
+        "date".into(),
+        Value::Formula(Expression::DateConstructor(Box::new(numbers))),
+    );
+    fields.insert(
+        "text".into(),
+        Value::Formula(Expression::If {
+            condition: Box::new(Expression::IsBlank(Box::new(Expression::SameRowReference(
+                "date".into(),
+            )))),
+            then_value: Box::new(Expression::TextLiteral("say \"hi\"".into())),
+            else_value: Box::new(Expression::TextFormat {
+                value: Box::new(Expression::SameRowReference("date".into())),
+                format: "mmm yyyy".into(),
+            }),
+        }),
+    );
+    let v4 = encode_roproj_current(&document, &presentation).unwrap();
+    let (read, reopened) =
+        CanonicalRoProjectV3::try_from_current_files_with_profile(files(&v4), |_| Ok::<(), ()>(()))
+            .unwrap();
+    assert_eq!(read, v4);
+    assert_eq!(reopened, document);
+    assert!(matches!(
+        CanonicalRoProjectV3::try_from_files(files(&v4)),
+        Err(FormatError::UnsupportedRoProjectVersion {
+            found: 4,
+            supported: 3
+        })
+    ));
+    let forged = replace(
+        &v4,
+        "manifest.json",
+        "\"format_version\": 4",
+        "\"format_version\": 3",
+    );
+    assert!(matches!(
+        CanonicalRoProjectV3::try_from_files(forged),
+        Err(FormatError::InvalidRoProjectRepresentation { .. })
+    ));
+    let entity = v4
+        .files()
+        .iter()
+        .find(|file| file.path().starts_with("entities/") && !file.bytes().is_empty())
+        .unwrap();
+    let entity = std::str::from_utf8(entity.bytes()).unwrap();
+    for wire in [
+        r#"{"op":"date_constructor","args":[{"op":"number","args":2026},{"op":"number","args":11},{"op":"number","args":1}]}"#,
+        r#"{"op":"text_literal","args":"say \"hi\""}"#,
+        r#"{"op":"text_format","args":{"value":{"op":"same_row_reference","args":"date"},"format":"mmm yyyy"}}"#,
+    ] {
+        assert!(entity.contains(wire), "{entity}");
     }
 }
 

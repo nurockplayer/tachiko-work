@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use tachiko_formula_engine::{CalculationOutcome, calculate_complete};
+use tachiko_formula_engine::{CalculatedValue, CalculationOutcome, calculate_complete};
 
 use super::{
     AnalysisBucket, AnalysisCollectionKind, AnalysisFailure, AnalysisFieldRole, AnalysisGroupKey,
@@ -149,14 +149,11 @@ fn validate_formula_predicates(
     calculation: Option<&CalculationOutcome>,
     requested_failure: Option<&(FieldRef, CalculationFailure)>,
 ) -> Result<(), AnalysisFailure> {
-    let schema = &document.schemas[&definition.schema];
     for entity_id in candidates {
         let entity = &document.entities[entity_id];
         for predicate in &definition.predicates {
-            if schema.fields[&predicate.field].field_type == FieldType::Number
-                && matches!(entity.fields.get(&predicate.field), Some(Value::Formula(_)))
-            {
-                effective_formula_number(
+            if matches!(entity.fields.get(&predicate.field), Some(Value::Formula(_))) {
+                effective_formula_scalar(
                     &FieldRef::new(entity_id.clone(), predicate.field.clone()),
                     calculation,
                     requested_failure,
@@ -245,20 +242,35 @@ fn collect_metrics(
     Ok(metrics)
 }
 
-pub(super) fn effective_formula_number(
+fn effective_formula_number(
     field: &FieldRef,
     calculation: Option<&CalculationOutcome>,
     requested_failure: Option<&(FieldRef, CalculationFailure)>,
 ) -> Result<Number, AnalysisFailure> {
+    if let CalculatedValue::Number(number) =
+        effective_formula_scalar(field, calculation, requested_failure)?
+    {
+        Ok(number)
+    } else {
+        Err(AnalysisFailure::CalculationFailed {
+            field: field.clone(),
+            failure: None,
+        })
+    }
+}
+
+pub(super) fn effective_formula_scalar(
+    field: &FieldRef,
+    calculation: Option<&CalculationOutcome>,
+    requested_failure: Option<&(FieldRef, CalculationFailure)>,
+) -> Result<CalculatedValue, AnalysisFailure> {
     match calculation {
-        Some(CalculationOutcome::Complete(calculation)) => {
-            calculation
-                .value(field)
-                .ok_or_else(|| AnalysisFailure::CalculationFailed {
-                    field: field.clone(),
-                    failure: None,
-                })
-        }
+        Some(CalculationOutcome::Complete(calculation)) => calculation
+            .calculated_value(field)
+            .ok_or_else(|| AnalysisFailure::CalculationFailed {
+                field: field.clone(),
+                failure: None,
+            }),
         Some(CalculationOutcome::Failed(failures)) => {
             let exact = failures
                 .failures()

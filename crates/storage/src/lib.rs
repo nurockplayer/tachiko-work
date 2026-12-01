@@ -46,9 +46,10 @@ pub use roproj::{
 };
 pub use roproj::{
     CanonicalRoProjectFileV3, CanonicalRoProjectV3, ROPROJ_V3_FORMAT_VERSION, ROPROJ_V3_PATHS,
-    ROPROJ_V3_PRESENTATION_PATH, decode_roproj_v3, decode_roproj_v3_with_presentation,
-    encode_roproj_v3, encode_roproj_v3_with_presentation, migrate_roproj_v1_to_v3,
-    migrate_roproj_v2_to_v3,
+    ROPROJ_V3_PRESENTATION_PATH, ROPROJ_V4_FORMAT_VERSION, decode_roproj_current, decode_roproj_v3,
+    decode_roproj_v3_with_presentation, encode_roproj_current, encode_roproj_v3,
+    encode_roproj_v3_with_presentation, migrate_roproj_v1_to_v3, migrate_roproj_v2_to_v3,
+    roproj_version_for,
 };
 
 pub const LEGACY_FORMAT_VERSION: u32 = 1;
@@ -209,7 +210,7 @@ pub fn from_str(source: &str) -> Result<Document, FormatError> {
 pub fn from_bytes(source: &[u8]) -> Result<Document, FormatError> {
     if source.starts_with(&[0x50, 0x4b, 0x03, 0x04]) {
         let package = decode_portable_package_v1(source)?;
-        return decode_roproj_v3(package.tree());
+        return decode_roproj_current(package.tree());
     }
     let (source_text, version) = inspect_envelope(source)?;
     let document = match version {

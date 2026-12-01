@@ -350,7 +350,9 @@ Notes are unique and returned in deterministic order.
 
 Arithmetic, comparisons, parentheses, numeric/percent literals and `IF`, `AND`,
 `OR`, `NOT`, `ROUND`, `ISBLANK`, scalar `MIN`/`MAX` use the engine's grammar and
-import semantics. Partial ranges, range `MIN`/`MAX`, text concatenation and
+import semantics. Text literals, text-returning `IF`, `TEXT` with a literal
+format string, and `DATE` use the [v4 expression vocabulary](roproj-format-v4.md).
+Partial ranges, range `MIN`/`MAX`, text concatenation and
 other functions are outside this call's profile.
 
 Typed refusals are `unknown_sheet`, `out_of_bounds`, `header_reference`,
