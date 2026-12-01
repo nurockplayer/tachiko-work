@@ -1,0 +1,4 @@
+rule	path	item	ceiling
+reason	crates/workspace-engine/tests/constraint_publication_v2_acceptance.rs	constraint_review_requires_query_for_transitive_formula_dependencies allow(clippy::too_many_lines)	1
+reason	crates/workspace-engine/tests/constraint_publication_v2_acceptance.rs	formula_impact_requires_query_for_unchanged_calculation_operand allow(clippy::too_many_lines)	1
+reason	crates/workspace-engine/tests/constraint_publication_v2_acceptance.rs	valid_set_clear_and_inverse_publish_one_complete_fact_each allow(clippy::too_many_lines)	1

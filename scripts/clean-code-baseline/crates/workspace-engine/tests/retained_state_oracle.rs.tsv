@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	crates/workspace-engine/tests/retained_state_oracle.rs	apply_specific_check allow(clippy::too_many_lines)	1

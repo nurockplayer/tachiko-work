@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	packages/browser-client/runtime/tests/native_tracker_export.rs	native_tracker_exports_all_128_rows_without_import_provenance_or_mutation allow(clippy::too_many_lines)	1

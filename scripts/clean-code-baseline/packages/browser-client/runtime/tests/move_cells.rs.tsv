@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	packages/browser-client/runtime/tests/move_cells.rs	fixture allow(clippy::unnecessary_wraps)	1
