@@ -617,13 +617,6 @@ reason	crates/workspace-engine/tests/issue_175_residency.rs	require_release_prof
 reason	crates/workspace-engine/tests/issue_523_definition_batch_acceptance.rs	Outcome allow(clippy::large_enum_variant)	1
 reason	crates/workspace-engine/tests/issue_523_definition_batch_acceptance.rs	named_definition_case allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/tests/issue_523_definition_batch_acceptance.rs	v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/tests/lifecycle_v2.rs	constraint_review_requires_disclosure_before_review_credit allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/tests/lifecycle_v2.rs	constraint_review_requires_transitive_formula_dependency_query allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/tests/lifecycle_v2.rs	constraint_review_tracks_candidate_values_formula_results_and_stable_order allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/tests/lifecycle_v2.rs	text_constraint_review_marks_nonnumeric_instances_without_calculation allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/tests/lifecycle_v2.rs	v2_entity_and_schema_commands_publish_complete_facts_on_constrained_base allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/tests/lifecycle_v2.rs	v2_value_edit_on_constrained_base_keeps_formula_impact_and_query_disclosure allow(clippy::too_many_lines)	1
-reason	crates/workspace-engine/tests/lifecycle_v2.rs	wrong_profile_preview_and_execute_refuse_without_publication_or_fake_evidence allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/tests/resident_session.rs	an_edit_publishes_the_same_result_through_the_borrowed_publication_seam allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/tests/retained_state_oracle.rs	apply_specific_check allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/src/blank_workbook.rs	<DesignerRuntime>::paste_cells_at allow(clippy::too_many_lines)	1
