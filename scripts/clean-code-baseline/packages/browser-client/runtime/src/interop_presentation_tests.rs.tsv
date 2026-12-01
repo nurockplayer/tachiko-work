@@ -1,0 +1,4 @@
+rule	path	item	ceiling
+reason	packages/browser-client/runtime/src/interop_presentation_tests.rs	imported_store_overrides_metadata_and_csv_ignores_presentation allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_presentation_tests.rs	native_presentation_is_projected_and_survives_xlsx allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_presentation_tests.rs	stage5_promotion_export_reopen_and_working_size allow(clippy::too_many_lines)	1

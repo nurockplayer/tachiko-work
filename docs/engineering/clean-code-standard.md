@@ -23,47 +23,56 @@ Keep the existing Clippy gates. The workspace uses `[workspace.lints.clippy]` an
 
 ## Ratchet
 
-The [tracked TSV](../../scripts/clean-code-baseline.tsv) records the current
-violations as ceilings. File rows are keyed by rule and repository-relative
-path. Function and test placement rows also include their qualified item,
+The [tracked baseline](../../scripts/clean-code-baseline/) records the current
+violations as ceilings in one TSV per source path, such as
+`scripts/clean-code-baseline/crates/storage/src/lib.rs.tsv`. The `format`
+file contains `per-source-v1` and remains tracked even when no violations
+remain. File rows are keyed by rule and repository-relative path.
+Function and test placement rows also include their qualified item,
 including the enclosing module, type or trait implementation and relevant
 written `cfg` predicates. Suppressions with the same owner, condition, kind and
 lint set share a row whose value is their occurrence count. Line numbers are
 diagnostic locations and may move freely.
 
 The checker measures the candidate's tracked source and compares it with the
-TSV from the base commit. Each candidate key must exist in the base and its
+baseline from the base commit. Each candidate key must exist in the base and its
 value may only stay the same or decrease. A new violation fails even when
 another violation was removed. An over-limit item must reach its cap before
 its violation can move to a different path or qualified name. The candidate
-TSV must match the measured violations exactly. Dedicated refactor PRs remove
-at least one row.
+baseline must match the measured violations byte for byte across exactly the
+expected files. Dedicated refactor PRs remove at least one row.
 
 An existing 97-line function may shrink to 80 and record 80. A later change to
-81 fails. Reaching 60 deletes the row. An increase to 61 would then be a new
-violation.
+81 fails. Reaching 60 deletes the row and removes its TSV if it was the last
+row for that source path. An increase to 61 would then be a new violation.
 
 The existing CI `quality` job runs the check and its self-tests in one step.
 Pull requests compare the checked-out merge result with its first parent.
-Pushes to `main` use the event's previous commit. For the initial adoption,
-the checker measures the explicitly pinned bootstrap base because it predates
-the TSV.
+Pushes to `main` use the event's previous commit. During the cutover the
+checker accepts the legacy single TSV in the base commit. For the initial
+adoption, the checker measures the explicitly pinned bootstrap base because
+it predates the baseline.
 
 ## Run locally
 
 Run from the repository root with uv-managed CPython 3.14 and the checked-in
-script lock. Stage new or renamed Rust files before measuring them. The checker
-reads the working contents of tracked files.
+script lock. Stage Rust file additions, removals and renames before measuring
+them. The checker reads the working contents of tracked files.
 
 ```sh
 git fetch origin main
 nice -n 15 uv run --locked --no-build --managed-python --script scripts/clean-code-check.py --self-test --base origin/main
 ```
 
-After reducing or removing violations, use the same base to regenerate the TSV.
+After reducing or removing violations, use the same base to regenerate the baseline.
 The write command first checks that every candidate violation fits its base ceiling.
-Re-run the check and include the generated TSV change in the PR.
+Stage the generated changes, including TSV deletions, and re-run the check.
 
 ```sh
 nice -n 15 uv run --locked --no-build --managed-python --script scripts/clean-code-check.py --base origin/main --write-baseline
+git add -A -- scripts/clean-code-baseline/
 ```
+
+If an open PR edits the legacy TSV, resolve the legacy-file conflict during
+rebase by keeping the split layout. Regenerate and stage the baseline against
+the new main using the branch's Rust changes.

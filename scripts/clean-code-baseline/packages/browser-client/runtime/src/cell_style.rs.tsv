@@ -1,0 +1,3 @@
+rule	path	item	ceiling
+args	packages/browser-client/runtime/src/cell_style.rs	<DesignerRuntime>::set_cell_style	6
+args	packages/browser-client/runtime/src/cell_style.rs	<DesignerRuntime>::set_cell_style_range	7

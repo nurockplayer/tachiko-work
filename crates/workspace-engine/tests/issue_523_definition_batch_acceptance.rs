@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use tachiko_semantic_core::*;
 use tachiko_workspace_engine::{
     patch_lifecycle::*,
-    resident_session::{ResidentWorkspaceSession, TrustedPublicationTimeSource},
+    resident_session::{ResidentSnapshot, ResidentWorkspaceSession, TrustedPublicationTimeSource},
 };
 fn fixture_field(id: &str, key: &str, field_type: FieldType) -> FieldDefinition {
     FieldDefinition {
@@ -551,37 +551,135 @@ fn ac5_v2_admits_complete_definition_changes() {
     }
 }
 
+struct NamedDefinitionFixture {
+    base: Document,
+    named: Document,
+    command: SemanticCommand,
+}
+
+fn named_definition_fixture(operation: &str, schema_name: bool) -> NamedDefinitionFixture {
+    let mut base = fixture();
+    let command = match operation {
+        "create" => {
+            let command = upsert(&base, false);
+            base.keyed_grouped_sum_definitions.clear();
+            command
+        }
+        "change" => upsert(&base, true),
+        "delete" => SemanticCommand::RemoveKeyedGroupedSumDefinition {
+            definition: "summary".into(),
+        },
+        _ => unreachable!(),
+    };
+    let mut named = base.clone();
+    if schema_name {
+        named.schemas.get_mut("products").unwrap().display_name = Some("Products Name".into());
+    } else {
+        named
+            .schemas
+            .get_mut("products")
+            .unwrap()
+            .fields
+            .get_mut("price")
+            .unwrap()
+            .display_name = Some("Price Name".into());
+    }
+    NamedDefinitionFixture {
+        base,
+        named,
+        command,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct NamedDefinitionPhase<'a> {
+    phase: &'a str,
+    v2: bool,
+    snapshot: &'a ResidentSnapshot,
+    named: &'a Document,
+    proposal: &'a ProposalId,
+    editor: &'a PrincipalId,
+}
+
+fn run_named_definition_phase(
+    lifecycle: &mut PatchLifecycle,
+    session: &mut ResidentWorkspaceSession,
+    admitted: Result<SemanticPatch, PatchLifecycleError>,
+    inputs: NamedDefinitionPhase<'_>,
+) -> Result<(), PatchLifecycleError> {
+    let NamedDefinitionPhase {
+        phase,
+        v2,
+        snapshot,
+        named,
+        proposal,
+        editor,
+    } = inputs;
+    match (phase, v2) {
+        ("proposal", _) => admitted.map(|_| ()),
+        ("preview", true) => {
+            admitted.unwrap();
+            lifecycle
+                .preview_v2(
+                    snapshot.document_scope(),
+                    named,
+                    snapshot.revision(),
+                    proposal,
+                    editor,
+                    TrustedInstant::new(2),
+                )
+                .map(|_| ())
+        }
+        ("preview", false) => {
+            admitted.unwrap();
+            lifecycle
+                .preview(
+                    snapshot.document_scope(),
+                    named,
+                    snapshot.revision(),
+                    proposal,
+                    editor,
+                    TrustedInstant::new(2),
+                )
+                .map(|_| ())
+        }
+        ("execution", true) => {
+            admitted.unwrap();
+            lifecycle
+                .execute_v2(
+                    proposal,
+                    None,
+                    editor,
+                    &mut session.publication_authority(&mut Clock),
+                    TrustedInstant::new(3),
+                )
+                .map(|_| ())
+        }
+        ("execution", false) => {
+            admitted.unwrap();
+            lifecycle
+                .execute(
+                    proposal,
+                    None,
+                    editor,
+                    &mut session.publication_authority(&mut Clock),
+                    TrustedInstant::new(3),
+                )
+                .map(|_| ())
+        }
+        _ => unreachable!(),
+    }
+}
+
 // ADR-0044: the #530 named-state refusal scenarios now succeed under v2.
 // Frozen-v1 name admission is checked separately below.
-#[allow(clippy::too_many_lines)] // Exercise both evidence profiles at each lifecycle phase.
 fn named_definition_case(phase: &str, operation: &str, v2: bool) {
     for schema_name in [false, true] {
-        let mut base = fixture();
-        let command = match operation {
-            "create" => {
-                let command = upsert(&base, false);
-                base.keyed_grouped_sum_definitions.clear();
-                command
-            }
-            "change" => upsert(&base, true),
-            "delete" => SemanticCommand::RemoveKeyedGroupedSumDefinition {
-                definition: "summary".into(),
-            },
-            _ => unreachable!(),
-        };
-        let mut named = base.clone();
-        if schema_name {
-            named.schemas.get_mut("products").unwrap().display_name = Some("Products Name".into());
-        } else {
-            named
-                .schemas
-                .get_mut("products")
-                .unwrap()
-                .fields
-                .get_mut("price")
-                .unwrap()
-                .display_name = Some("Price Name".into());
-        }
+        let NamedDefinitionFixture {
+            base,
+            named,
+            command,
+        } = named_definition_fixture(operation, schema_name);
         let mut lifecycle = setup(v2, false);
         let mut session =
             ResidentWorkspaceSession::new("document-occurrence".into(), named.clone());
@@ -604,60 +702,19 @@ fn named_definition_case(phase: &str, operation: &str, v2: bool) {
             ),
             TrustedInstant::new(1),
         );
-        let result = match (phase, v2) {
-            ("proposal", _) => admitted.map(|_| ()),
-            ("preview", true) => {
-                admitted.unwrap();
-                lifecycle
-                    .preview_v2(
-                        snapshot.document_scope(),
-                        &named,
-                        snapshot.revision(),
-                        &proposal,
-                        &editor,
-                        TrustedInstant::new(2),
-                    )
-                    .map(|_| ())
-            }
-            ("preview", false) => {
-                admitted.unwrap();
-                lifecycle
-                    .preview(
-                        snapshot.document_scope(),
-                        &named,
-                        snapshot.revision(),
-                        &proposal,
-                        &editor,
-                        TrustedInstant::new(2),
-                    )
-                    .map(|_| ())
-            }
-            ("execution", true) => {
-                admitted.unwrap();
-                lifecycle
-                    .execute_v2(
-                        &proposal,
-                        None,
-                        &editor,
-                        &mut session.publication_authority(&mut Clock),
-                        TrustedInstant::new(3),
-                    )
-                    .map(|_| ())
-            }
-            ("execution", false) => {
-                admitted.unwrap();
-                lifecycle
-                    .execute(
-                        &proposal,
-                        None,
-                        &editor,
-                        &mut session.publication_authority(&mut Clock),
-                        TrustedInstant::new(3),
-                    )
-                    .map(|_| ())
-            }
-            _ => unreachable!(),
-        };
+        let result = run_named_definition_phase(
+            &mut lifecycle,
+            &mut session,
+            admitted,
+            NamedDefinitionPhase {
+                phase,
+                v2,
+                snapshot: &snapshot,
+                named: &named,
+                proposal: &proposal,
+                editor: &editor,
+            },
+        );
         assert!(
             if v2 {
                 result.is_ok()
