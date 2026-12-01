@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use tachiko_formula_engine::{
     CanonicalAuthoringProjectionError, ExpressionComplexityError, FormulaBindError,
-    bind_expression_with_index, parse_expression, project_expression_with_index,
+    UnboundExpression, bind_expression_with_index, parse_expression, project_expression_with_index,
     validate_expression_structure,
 };
 pub(crate) use working_import::import_admitted_workbook_working_size;
@@ -2289,7 +2289,7 @@ fn bind_import_formula(
             FormulaBindError::TypeMismatch { .. }
             | FormulaBindError::NonNumericTarget { .. }
             | FormulaBindError::NonNumericColumn { .. },
-        ) => {
+        ) if !matches!(unbound, UnboundExpression::TextLiteral(_)) => {
             return keep_import_cache(document, target, cell, location, ledger, IMPORT_TYPE_REASON);
         }
         Err(error) => {
@@ -2309,15 +2309,13 @@ fn bind_import_formula(
     let projected = match excel_extremum(expression, target, document) {
         Ok(expression) => match project_expression_with_index(document, index, target, &expression)
         {
-            Ok(source) => match parse_expression(&source) {
-                Ok(projected_unbound)
-                    if !export_expression(&expression, target, &export_maps.0, &export_maps.1)
-                        .is_ok_and(|text| text.len() > MAX_PROFILE_STRING_BYTES) =>
-                {
-                    Some((expression, projected_unbound))
-                }
-                Ok(_) | Err(_) => None,
-            },
+            Ok(source) => parse_expression(&source)
+                .ok()
+                .filter(|_| {
+                    !export_expression(&expression, target, &export_maps.0, &export_maps.1)
+                        .is_ok_and(|text| text.len() > MAX_PROFILE_STRING_BYTES)
+                })
+                .map(|projected_unbound| (expression, projected_unbound)),
             Err(CanonicalAuthoringProjectionError::Complexity(_)) => None,
             Err(error) => return Err(tracker_error(&error.to_string())),
         },
