@@ -81,9 +81,9 @@ use serde::{Deserialize, Serialize};
 use tachiko_storage::{
     CanonicalRoProjectAdmissionError, CanonicalRoProjectV1, CanonicalRoProjectV2,
     CanonicalRoProjectV3, FormatError, ROPROJ_V1_PATHS, ROPROJ_V2_PATHS, ROPROJ_V3_PATHS,
-    ROPROJ_V3_PRESENTATION_PATH, decode_portable_package_v1, decode_roproj_v2, decode_roproj_v3,
-    encode_portable_package_v1, encode_roproj_v1, encode_roproj_v2,
-    encode_roproj_v3_with_presentation, from_bytes, to_canonical_string,
+    ROPROJ_V3_PRESENTATION_PATH, ROPROJ_V4_FORMAT_VERSION, decode_portable_package_v1,
+    decode_roproj_current, decode_roproj_v2, encode_portable_package_v1, encode_roproj_current,
+    encode_roproj_v1, encode_roproj_v2, from_bytes, roproj_version_for, to_canonical_string,
 };
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use tachiko_workspace_engine::validate;
@@ -1177,6 +1177,7 @@ fn document_requires_v2_evidence(document: &Document) -> bool {
         || document.has_row_ranks()
         || document.has_auto_fields()
         || document.has_headerless_schemas()
+        || roproj_version_for(document) == ROPROJ_V4_FORMAT_VERSION
 }
 
 /// Turn a constrained-value validation failure into the private typed refusal
@@ -4885,7 +4886,7 @@ impl DesignerRuntime {
                 .map(|collection| SchemaId::from(collection.id.clone()))
                 .collect();
         }
-        Ok(encode_roproj_v3_with_presentation(document, &presentation)?)
+        Ok(encode_roproj_current(document, &presentation)?)
     }
 
     /// Project the trusted identity of the live resident occurrence.
@@ -9753,7 +9754,7 @@ fn admit_portable_ro(
     enforce_project_transfer_limit(input.len())?;
     let verified = decode_portable_package_v1(input)?;
     let tree = verified.tree();
-    let document = decode_roproj_v3(tree)?;
+    let document = decode_roproj_current(tree)?;
     let (mut candidate, mut opened) = admit_v3_document(document, occurrence_id)?;
     candidate.opened_from_v3 = true;
     candidate.set_presentation(presentation_from_tree(tree)?)?;
@@ -9791,7 +9792,7 @@ fn admit_portable_ro_working_size(
     enforce_project_transfer_limit(input.len())?;
     let verified = decode_portable_package_v1(input)?;
     let tree = verified.tree();
-    let document = decode_roproj_v3(tree)?;
+    let document = decode_roproj_current(tree)?;
     let presentation = presentation_from_tree(tree)?;
     let mut candidate =
         DesignerRuntime::from_saved_working_size(document, occurrence_id, presentation)?;
@@ -10453,7 +10454,7 @@ fn decode_imported_project(
         let verified = decode_portable_package_v1(input)?;
         let tree = verified.tree();
         return Ok(DecodedProject {
-            document: decode_roproj_v3(tree)?,
+            document: decode_roproj_current(tree)?,
             opened_from_v3: true,
             presentation: presentation_from_tree(tree)?,
         });
@@ -10523,8 +10524,7 @@ fn decode_project_bundle_for(
     let expected_paths: &[&str] = match version {
         Some(1) => &ROPROJ_V1_PATHS,
         Some(2) => &ROPROJ_V2_PATHS,
-        Some(3) => &ROPROJ_V3_PATHS,
-        Some(found) if found > 3 => &ROPROJ_V3_PATHS,
+        Some(3..) => &ROPROJ_V3_PATHS,
         _ => {
             return Err(DesignerError::InvalidProjectTransfer {
                 message: "project manifest has no supported format version".to_owned(),
@@ -10596,25 +10596,20 @@ fn decode_project_files(
                 presentation: PresentationStore::default(),
             })
         }
-        Some(3) => {
+        Some(3 | 4) => {
             // The storage callback is resource-only. Its private error type is
             // intentionally not part of the consumer API; retain profile errors
             // separately and project storage failures through invalid_project.
             let mut profile_error = None;
-            let admitted = CanonicalRoProjectV3::try_from_files_with_profile(files, |document| {
-                let gate = match profile {
-                    DecodeProfile::Admitted => ensure_v3_document_profile(document),
-                    DecodeProfile::WorkingSize => {
-                        ensure_document_profile(document, SessionProfile::WorkingSize)
-                    }
-                };
-                gate.map_err(|error| {
-                    profile_error = Some(error);
-                })
-            });
+            let admitted =
+                CanonicalRoProjectV3::try_from_current_files_with_profile(files, |document| {
+                    save_size::ensure_current_document_profile(document, profile).map_err(|error| {
+                        profile_error = Some(error);
+                    })
+                });
             let (tree, document) = admitted.map_err(|error| {
                 profile_error.unwrap_or_else(|| DesignerError::InvalidProjectTransfer {
-                    message: format!("invalid canonical .roproj/v3: {error:?}"),
+                    message: format!("invalid canonical project: {error:?}"),
                 })
             })?;
             Ok(DecodedProject {
@@ -10623,7 +10618,7 @@ fn decode_project_files(
                 presentation: presentation_from_tree(&tree)?,
             })
         }
-        Some(found) if found > 3 => Err(DesignerError::UnsupportedProject {
+        Some(found @ 5..) => Err(DesignerError::UnsupportedProject {
             message: format!("unsupported project manifest version {found}"),
         }),
         _ => unreachable!("manifest version was dispatched above"),
@@ -12936,7 +12931,7 @@ fn has_scalar_row_authoring_shape(
                                         | Value::Boolean(_)
                                         | Value::Date(_)
                                         | Value::Formula(_)
-                                ) | (FieldType::Text, Value::Text(_))
+                                ) | (FieldType::Text, Value::Text(_) | Value::Formula(_))
                                     | (FieldType::Number, Value::Number(_) | Value::Formula(_))
                                     | (FieldType::Boolean, Value::Boolean(_))
                                     | (FieldType::Date, Value::Date(_) | Value::Formula(_))

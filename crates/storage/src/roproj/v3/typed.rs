@@ -1,0 +1,205 @@
+use super::{
+    DatePartArgumentsV3, DaysArgumentsV3, Expression, ExpressionV3, FormatError, NumberV3,
+    TextFormatArguments, WeekdayArgumentsV3, compact_member_number, compact_member_prefix,
+    compact_member_string, invalid_representation, require_semantic_operand, require_wire_operand,
+    write_expression,
+};
+
+impl ExpressionV3 {
+    pub(super) fn typed_from_semantic(expression: &Expression) -> Self {
+        match expression {
+            Expression::DatePart { part, operand } => Self::DatePart(DatePartArgumentsV3 {
+                part: *part,
+                operand: Box::new(Self::from_semantic(operand)),
+            }),
+            Expression::Weekday {
+                operand,
+                return_type,
+            } => Self::Weekday(WeekdayArgumentsV3 {
+                operand: Box::new(Self::from_semantic(operand)),
+                return_type: *return_type,
+            }),
+            Expression::Days { end, start } => Self::Days(DaysArgumentsV3 {
+                end: Box::new(Self::from_semantic(end)),
+                start: Box::new(Self::from_semantic(start)),
+            }),
+            Expression::TextLiteral(text) => Self::TextLiteral(text.clone()),
+            Expression::TextFormat { value, format } => Self::TextFormat(TextFormatArguments {
+                value: Box::new(Self::from_semantic(value)),
+                format: format.clone(),
+            }),
+            Expression::DateConstructor(args) => {
+                Self::DateConstructor(Box::new(args.each_ref().map(Self::from_semantic)))
+            }
+            _ => unreachable!("typed formula node"),
+        }
+    }
+
+    pub(super) fn typed_into_semantic(self) -> Result<Expression, FormatError> {
+        Ok(match self {
+            Self::DatePart(args) => Expression::DatePart {
+                part: args.part,
+                operand: Box::new(args.operand.into_semantic()?),
+            },
+            Self::Weekday(args) => Expression::Weekday {
+                operand: Box::new(args.operand.into_semantic()?),
+                return_type: args.return_type,
+            },
+            Self::Days(args) => Expression::Days {
+                end: Box::new(args.end.into_semantic()?),
+                start: Box::new(args.start.into_semantic()?),
+            },
+            Self::TextLiteral(text) => Expression::TextLiteral(text),
+            Self::TextFormat(args) => Expression::TextFormat {
+                value: Box::new(args.value.into_semantic()?),
+                format: args.format,
+            },
+            Self::DateConstructor(args) => {
+                let [year, month, day] = *args;
+                Expression::DateConstructor(Box::new([
+                    year.into_semantic()?,
+                    month.into_semantic()?,
+                    day.into_semantic()?,
+                ]))
+            }
+            _ => unreachable!("typed formula node"),
+        })
+    }
+
+    pub(super) fn push_typed_children<'a>(
+        &'a self,
+        depth: usize,
+        stack: &mut Vec<(&'a Self, usize)>,
+    ) -> Result<(), FormatError> {
+        match self {
+            Self::TextFormat(args) => stack.push((&args.value, depth + 1)),
+            Self::DateConstructor(args) => {
+                stack.extend(args.iter().map(|expression| (expression, depth + 1)));
+            }
+            Self::DatePart(args) => {
+                require_wire_operand(&args.operand, "date function")?;
+                stack.push((&args.operand, depth + 1));
+            }
+            Self::Weekday(args) => {
+                require_wire_operand(&args.operand, "date function")?;
+                if !(1..=3).contains(&args.return_type) {
+                    return invalid_representation("invalid WEEKDAY return_type".to_owned());
+                }
+                stack.push((&args.operand, depth + 1));
+            }
+            Self::Days(args) => {
+                require_wire_operand(&args.end, "date function")?;
+                require_wire_operand(&args.start, "date function")?;
+                stack.push((&args.start, depth + 1));
+                stack.push((&args.end, depth + 1));
+            }
+            _ => unreachable!("typed formula node"),
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn write_typed(
+    output: &mut String,
+    expression: &ExpressionV3,
+) -> Result<(), FormatError> {
+    match expression {
+        ExpressionV3::DatePart(args) => {
+            compact_member_string(output, "op", "date_part", true)?;
+            compact_member_prefix(output, "args")?;
+            output.push('{');
+            compact_member_string(output, "part", args.part.as_str(), true)?;
+            compact_member_prefix(output, "operand")?;
+            write_expression(output, &args.operand)?;
+            output.push('}');
+        }
+        ExpressionV3::Weekday(args) => {
+            compact_member_string(output, "op", "weekday", true)?;
+            compact_member_prefix(output, "args")?;
+            output.push('{');
+            compact_member_prefix(output, "operand")?;
+            write_expression(output, &args.operand)?;
+            output.push(',');
+            compact_member_number(
+                output,
+                "return_type",
+                NumberV3(f64::from(args.return_type)),
+                false,
+            )?;
+            output.push('}');
+        }
+        ExpressionV3::Days(args) => {
+            compact_member_string(output, "op", "days", true)?;
+            compact_member_prefix(output, "args")?;
+            output.push('{');
+            compact_member_prefix(output, "end")?;
+            write_expression(output, &args.end)?;
+            output.push(',');
+            compact_member_prefix(output, "start")?;
+            write_expression(output, &args.start)?;
+            output.push('}');
+        }
+        ExpressionV3::TextLiteral(text) => {
+            compact_member_string(output, "op", "text_literal", true)?;
+            compact_member_string(output, "args", text, false)?;
+        }
+        ExpressionV3::TextFormat(args) => {
+            compact_member_string(output, "op", "text_format", true)?;
+            compact_member_prefix(output, "args")?;
+            output.push('{');
+            compact_member_prefix(output, "value")?;
+            write_expression(output, &args.value)?;
+            output.push(',');
+            compact_member_string(output, "format", &args.format, false)?;
+            output.push('}');
+        }
+        ExpressionV3::DateConstructor(args) => write_date_constructor(output, args)?,
+        _ => unreachable!("typed formula node"),
+    }
+    Ok(())
+}
+
+fn write_date_constructor(
+    output: &mut String,
+    args: &[ExpressionV3; 3],
+) -> Result<(), FormatError> {
+    compact_member_string(output, "op", "date_constructor", true)?;
+    compact_member_prefix(output, "args")?;
+    output.push('[');
+    for (index, argument) in args.iter().enumerate() {
+        if index != 0 {
+            output.push(',');
+        }
+        write_expression(output, argument)?;
+    }
+    output.push(']');
+    Ok(())
+}
+
+pub(super) fn validate_semantic_operands(node: &Expression) -> Result<(), FormatError> {
+    match node {
+        Expression::Round { digits, .. }
+        | Expression::RoundUp { digits, .. }
+        | Expression::RoundDown { digits, .. }
+            if *digits > 10 =>
+        {
+            return invalid_representation(format!(
+                "ROUND digits must be between 0 and 10, found {digits}"
+            ));
+        }
+        Expression::DatePart { operand, .. } | Expression::Weekday { operand, .. } => {
+            require_semantic_operand(operand, "date function")?;
+            if matches!(node, Expression::Weekday { return_type, .. } if !(1..=3).contains(return_type))
+            {
+                return invalid_representation("invalid WEEKDAY return_type".to_owned());
+            }
+        }
+        Expression::Days { end, start } => {
+            require_semantic_operand(end, "date function")?;
+            require_semantic_operand(start, "date function")?;
+        }
+        Expression::IsBlank(expression) => require_semantic_operand(expression, "ISBLANK")?,
+        _ => {}
+    }
+    Ok(())
+}

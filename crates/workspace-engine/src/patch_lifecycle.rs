@@ -5966,7 +5966,7 @@ impl<'a> DisclosureDerivation<'a> {
                 // SetFieldValue command; arbitrary added fields remain closed.
                 // The formula exceptions are an authored formula update and
                 // the app-private restore of a formula the host cleared; both
-                // can only target an optional Number or Date slot through their own
+                // can only target an optional formula-capable slot through their own
                 // commands.
                 let definition = crate::field_definition(self.before, field)
                     .or_else(|error| {
@@ -5983,7 +5983,7 @@ impl<'a> DisclosureDerivation<'a> {
                 let existing = self.before.entities[&field.entity].fields.get(&field.field);
                 let formula_restore = matches!(
                     definition.field_type,
-                    FieldType::Auto | FieldType::Number | FieldType::Date
+                    FieldType::Auto | FieldType::Number | FieldType::Date | FieldType::Text
                 ) && !definition.required
                     && matches!(value, Value::Formula(_))
                     && families.contains(&OperationFamily::FormulaUpdate);
@@ -6358,10 +6358,10 @@ fn has_native_scalar_shape(document: &Document, schema: &super::Schema) -> bool 
                                         | Value::Boolean(_)
                                         | Value::Date(_)
                                         | Value::Formula(_)
-                                ) | (FieldType::Text, Value::Text(_))
+                                ) | (FieldType::Text, Value::Text(_) | Value::Formula(_))
                                     | (FieldType::Number, Value::Number(_) | Value::Formula(_))
                                     | (FieldType::Boolean, Value::Boolean(_))
-                                    | (FieldType::Date, Value::Date(_))
+                                    | (FieldType::Date, Value::Date(_) | Value::Formula(_))
                             )
                         })
                     })

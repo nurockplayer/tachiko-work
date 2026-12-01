@@ -73,7 +73,10 @@ fn scalar_cell_mapping(value: Option<&Value>, column: &crate::ColumnSpec) -> boo
         None => !column.required,
         Some(Value::Text(_)) => column.field_type == FieldType::Text,
         Some(Value::Number(_)) => column.field_type == FieldType::Number,
-        Some(Value::Formula(_)) => matches!(column.field_type, FieldType::Number | FieldType::Date),
+        Some(Value::Formula(_)) => matches!(
+            column.field_type,
+            FieldType::Number | FieldType::Date | FieldType::Text
+        ),
         Some(Value::Boolean(_)) => column.field_type == FieldType::Boolean,
         Some(Value::Date(_)) => column.field_type == FieldType::Date,
         Some(Value::Reference(_)) => false,
