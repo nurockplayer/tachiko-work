@@ -43,7 +43,7 @@ fn assert_cell(sheet: &str, address: &str, body: &str) {
 }
 
 #[test]
-fn travel_title_and_live_total_survive_xlsx_export_and_v3_reopen() {
+fn travel_title_and_live_total_survive_xlsx_export_and_project_reopen() {
     let mut host = DesignerHost::new();
     let imported = import(
         &mut host,
@@ -85,7 +85,8 @@ fn travel_title_and_live_total_survive_xlsx_export_and_v3_reopen() {
     assert_eq!(reply["status"], "ok", "{reply}");
     let output = xml(&bytes.unwrap(), "xl/worksheets/sheet1.xml");
     assert_cell(&output, "A1", "November travel approvals");
-    assert_cell(&output, "B5", "<f>SUM(B3:B4)</f><v>63000</v>");
+    assert_cell(&output, "B3", ">Amount</t>");
+    assert_cell(&output, "B6", "<f>SUM(B4:B5)</f><v>63000</v>");
 }
 
 #[test]
@@ -102,6 +103,7 @@ fn title_spacer_and_live_total_survive_portable_ro_roundtrip_and_reimport() {
     let saved = project
         .bytes
         .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&project.reply)));
+    assert!(xml(&saved, "package.json").contains("\"payload_format_version\": 4"));
     let mut reopened = DesignerHost::new();
     let opened: Json =
         serde_json::from_slice(&reopened.open_portable_ro(&saved, NEXT.as_bytes())).unwrap();

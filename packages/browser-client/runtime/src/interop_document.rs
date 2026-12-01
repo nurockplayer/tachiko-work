@@ -1604,13 +1604,7 @@ fn promote_import_presentation(
             blocking: false,
         });
     }
-    crate::xlsx_table_rows::install_import_presentation(
-        runtime,
-        store,
-        date_formats,
-        occurrence_id,
-        (metadata, workbook),
-    )
+    crate::xlsx_table_rows::install_import_presentation(runtime, store, date_formats, occurrence_id)
 }
 
 pub(crate) fn bound_import_presentation(

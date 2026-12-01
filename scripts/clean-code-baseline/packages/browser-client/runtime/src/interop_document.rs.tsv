@@ -32,7 +32,7 @@ body	packages/browser-client/runtime/src/interop_document.rs	import_workbook_doc
 body	packages/browser-client/runtime/src/interop_document.rs	native_budget_active_csv_styles	67
 body	packages/browser-client/runtime/src/interop_document.rs	native_budget_metadata	239
 body	packages/browser-client/runtime/src/interop_document.rs	native_tracker_metadata	62
-body	packages/browser-client/runtime/src/interop_document.rs	promote_import_presentation	260
+body	packages/browser-client/runtime/src/interop_document.rs	promote_import_presentation	254
 body	packages/browser-client/runtime/src/interop_document.rs	reconcile_import_rows	64
 body	packages/browser-client/runtime/src/interop_document.rs	translate_a1_inner	179
 body	packages/browser-client/runtime/src/interop_document.rs	validate_exact_import_metadata	91
@@ -71,7 +71,7 @@ depth	packages/browser-client/runtime/src/interop_document.rs	promote_import_pre
 depth	packages/browser-client/runtime/src/interop_document.rs	translate_a1_inner	8
 depth	packages/browser-client/runtime/src/interop_document.rs	validate_exact_import_metadata	5
 depth	packages/browser-client/runtime/src/interop_document.rs	validate_tracker_rows	4
-file	packages/browser-client/runtime/src/interop_document.rs		5492
+file	packages/browser-client/runtime/src/interop_document.rs		5486
 inline-test	packages/browser-client/runtime/src/interop_document.rs	extremum_tests[cfg(test)]	92
 inline-test	packages/browser-client/runtime/src/interop_document.rs	import_dependency_tests[cfg(test)]	315
 inline-test	packages/browser-client/runtime/src/interop_document.rs	import_id_tests[cfg(test)]	31

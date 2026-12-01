@@ -1,7 +1,8 @@
 use super::{
     CanonicalRoProjectV3, CanonicalRoProjectV3AdmissionError, Document, Expression, FormatError,
     PresentationStore, ROPROJ_V3_FORMAT_VERSION, ROPROJ_V4_FORMAT_VERSION, Value,
-    decode_with_limit, encode_presented, invalid_representation,
+    decode_presentation, decode_with_limit, encode_presented, invalid_representation,
+    presentation_error, validate_presentation,
 };
 
 /// Decode a canonical v3 or v4 tree. Upgrading its semantic document is identity.
@@ -22,7 +23,39 @@ pub fn encode_current(
     document: &Document,
     store: &PresentationStore,
 ) -> Result<CanonicalRoProjectV3, FormatError> {
-    encode_presented(document, store, document_version(document))
+    let version = if uses_v4_presentation(store) {
+        ROPROJ_V4_FORMAT_VERSION
+    } else {
+        document_version(document)
+    };
+    encode_presented(document, store, version)
+}
+
+pub(super) fn check_presentation_version(
+    store: &PresentationStore,
+    version: u32,
+) -> Result<(), FormatError> {
+    if version < ROPROJ_V4_FORMAT_VERSION && uses_v4_presentation(store) {
+        return invalid_representation("XLSX source layout requires .roproj/v4".to_owned());
+    }
+    Ok(())
+}
+
+pub(super) fn admit_presentation(
+    bytes: &[u8],
+    document: &Document,
+    version: u32,
+) -> Result<(), FormatError> {
+    let store = decode_presentation(bytes)?;
+    check_presentation_version(&store, version)?;
+    validate_presentation(&store, document).map_err(|error| presentation_error(&error))
+}
+
+fn uses_v4_presentation(store: &PresentationStore) -> bool {
+    store
+        .tables
+        .values()
+        .any(|table| table.xlsx_source_layout.is_some())
 }
 
 /// Lowest project format that can preserve the document's expression vocabulary.
