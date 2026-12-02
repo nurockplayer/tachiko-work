@@ -5,8 +5,13 @@ use std::{
     process::{Command, Output},
     sync::atomic::{AtomicU64, Ordering},
 };
-use tachiko_storage::{encode_roproj_v1, encode_roproj_v2};
-use tachiko_workspace_engine::Document;
+use tachiko_storage::{
+    encode_roproj_current, encode_roproj_v1, encode_roproj_v2, publish_portable_package,
+};
+use tachiko_workspace_engine::{
+    Document, Entity, Expression, FieldConstraint, FieldDefinition, FieldType, PresentationStore,
+    Schema, Value,
+};
 const FIXTURE_ROOT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../docs/research/fixtures/issue-519-portable-package-v1-v3"
@@ -128,6 +133,96 @@ fn ac1_cli_pack_unpack_compare_match_the_independent_golden() {
 #[test]
 fn ac3_cli_v1_source_refusal_names_explicit_migrate_path() {
     old_source(1);
+}
+
+fn typed_formula_document() -> Document {
+    let mut document = Document::empty("typed-formulas", "Typed formulas");
+    document.schemas.insert(
+        "sheet".into(),
+        Schema {
+            id: "sheet".into(),
+            key: "sheet".into(),
+            display_name: None,
+            headerless: false,
+            field_order: None,
+            fields: [(
+                "label".into(),
+                FieldDefinition {
+                    id: "label".into(),
+                    key: "label".into(),
+                    display_name: None,
+                    field_type: FieldType::Text,
+                    required: true,
+                    constraint: FieldConstraint::None,
+                    number_format: None,
+                    date_format: None,
+                },
+            )]
+            .into(),
+        },
+    );
+    document.entities.insert(
+        "row".into(),
+        Entity {
+            id: "row".into(),
+            key: "row".into(),
+            schema: "sheet".into(),
+            rank: None,
+            fields: [(
+                "label".into(),
+                Value::Formula(Expression::TextLiteral("Bulk".into())),
+            )]
+            .into(),
+        },
+    );
+    document
+}
+
+#[test]
+fn cli_pack_unpack_and_compare_a_typed_formula_tree() {
+    let temp = Temp::new();
+    let tree =
+        encode_roproj_current(&typed_formula_document(), &PresentationStore::default()).unwrap();
+    let source = temp.0.join("typed.roproj");
+    let package = temp.0.join("typed.ro");
+    let packed = temp.0.join("packed.ro");
+    let restored = temp.0.join("restored.roproj");
+    let files: Vec<_> = tree
+        .files()
+        .iter()
+        .map(|file| (file.path().to_owned(), file.bytes().to_vec()))
+        .collect();
+    write_tree(&source, &files);
+    publish_portable_package(&package, &tree).unwrap();
+
+    let results = [
+        run(&[
+            "roproj",
+            "pack",
+            source.to_str().unwrap(),
+            packed.to_str().unwrap(),
+        ]),
+        run(&[
+            "roproj",
+            "unpack",
+            package.to_str().unwrap(),
+            restored.to_str().unwrap(),
+        ]),
+        run(&[
+            "roproj",
+            "compare-package",
+            package.to_str().unwrap(),
+            source.to_str().unwrap(),
+        ]),
+    ];
+    assert!(
+        results.iter().all(|result| result.status.success()),
+        "pack, unpack, compare: {:?}",
+        results.map(|result| String::from_utf8_lossy(&result.stderr).into_owned())
+    );
+    assert!(String::from_utf8_lossy(&results[2].stdout).contains("consistent"));
+    assert_eq!(fs::read(packed).unwrap(), fs::read(package).unwrap());
+    assert_tree(&restored, &files);
 }
 #[test]
 fn ac3_cli_v2_source_refusal_names_explicit_migrate_path() {

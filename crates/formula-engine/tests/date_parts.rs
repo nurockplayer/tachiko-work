@@ -163,6 +163,33 @@ fn typed_excel_functions_calculate_in_declared_columns() {
 }
 
 #[test]
+fn date_constructor_offset_binds_in_a_date_column() {
+    assert_typed_value(
+        "DATE(2026,11,1)+7",
+        FieldType::Date,
+        CalculatedValue::Date(Date::new(2026, 11, 8).unwrap()),
+    );
+}
+
+#[test]
+fn date_constructor_difference_binds_in_a_number_column() {
+    assert_typed_value(
+        "DATE(2026,11,8)-DATE(2026,11,1)",
+        FieldType::Number,
+        CalculatedValue::Number(Number::new(7.0).unwrap()),
+    );
+}
+
+#[test]
+fn nested_text_if_comparison_binds_in_a_number_column() {
+    assert_typed_value(
+        r#"IF(IF(1=1,"Bulk","Retail")="Bulk",1,0)"#,
+        FieldType::Number,
+        CalculatedValue::Number(Number::new(1.0).unwrap()),
+    );
+}
+
+#[test]
 fn if_branches_read_the_referenced_field_type() {
     for (source, expected) in [
         (r#"IF(4>=4,[.category],"Retail")"#, "Bulk"),

@@ -2391,9 +2391,7 @@ fn keep_import_cache(
             | (Some(Value::Text(_)), Some(Value::Text(_)))
             | (Some(Value::Date(_)), Some(Value::Date(_)))
     ) {
-        return Err(tracker_error(
-            "formula cached value must match the selected column type",
-        ));
+        return Err(formula_cells::cached_type_mismatch(target));
     }
     entity.fields.insert(
         target.field.clone(),
