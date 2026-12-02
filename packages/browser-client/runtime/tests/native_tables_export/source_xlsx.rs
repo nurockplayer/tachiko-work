@@ -419,7 +419,7 @@ fn xlsx_mixed_auto_keeps_live_score_and_overwrites_blank_cell() {
 
 #[test]
 fn xlsx_mixed_auto_keeps_legacy_formula_without_cache() {
-    let original = contacts(r#"<c r="D2"><f>E2</f></c>"#, "");
+    let original = contacts(r#"<c r="D2"><f>IF(C2>=2,E2,"Retail")</f></c>"#, "");
     let (_, opened) = open_contacts(&original, "text", "auto");
     let table = &opened["opened"]["table"];
     assert_eq!(
@@ -436,13 +436,13 @@ fn xlsx_mixed_auto_keeps_legacy_formula_without_cache() {
 
 #[test]
 fn xlsx_mixed_auto_keeps_full_column_countif_live() {
-    let original = contacts(r#"<c r="D2"><f>COUNTIF(E:E,"low")</f><v>1</v></c>"#, "");
+    let original = contacts(r#"<c r="D2"><f>COUNTIF(E2:E6,">81")</f><v>2</v></c>"#, "");
     let (_, opened) = open_contacts(&original, "number", "auto");
     let table = &opened["opened"]["table"];
     assert_eq!(contacts_cell(table, 0, 4)["stored"]["kind"], "number");
     let count = contacts_cell(table, 0, 3);
     assert!(count["formula"]["source"].is_string());
-    assert_eq!(count["calculated"]["value"], 1.0);
+    assert_eq!(count["calculated"]["value"], 2.0);
 }
 
 #[test]
