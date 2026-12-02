@@ -20,7 +20,7 @@ body	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::
 body	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::prepare_cleanup	76
 body	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::rebuild_workbook_from_metadata	107
 body	packages/browser-client/runtime/src/interop_document.rs	bind_import_formula	93
-body	packages/browser-client/runtime/src/interop_document.rs	build_import_sheet	144
+body	packages/browser-client/runtime/src/interop_document.rs	build_import_sheet	140
 body	packages/browser-client/runtime/src/interop_document.rs	cleanup_commands	102
 body	packages/browser-client/runtime/src/interop_document.rs	current_import_metadata	122
 body	packages/browser-client/runtime/src/interop_document.rs	excel_extremum	75
@@ -71,7 +71,7 @@ depth	packages/browser-client/runtime/src/interop_document.rs	promote_import_pre
 depth	packages/browser-client/runtime/src/interop_document.rs	translate_a1_inner	8
 depth	packages/browser-client/runtime/src/interop_document.rs	validate_exact_import_metadata	5
 depth	packages/browser-client/runtime/src/interop_document.rs	validate_tracker_rows	4
-file	packages/browser-client/runtime/src/interop_document.rs		5484
+file	packages/browser-client/runtime/src/interop_document.rs		5458
 inline-test	packages/browser-client/runtime/src/interop_document.rs	extremum_tests[cfg(test)]	92
 inline-test	packages/browser-client/runtime/src/interop_document.rs	import_dependency_tests[cfg(test)]	315
 inline-test	packages/browser-client/runtime/src/interop_document.rs	import_id_tests[cfg(test)]	31

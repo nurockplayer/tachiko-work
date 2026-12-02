@@ -367,22 +367,54 @@ fn xlsx_mixed_auto_keeps_live_score_and_overwrites_blank_cell() {
     }
     let score = contacts_cell(table, 4, 4);
     assert!(score["formula"]["source"].is_string());
-    assert_eq!(score["calculated"]["result"], json!({"kind":"text","value":"low"}));
+    assert_eq!(
+        score["calculated"]["result"],
+        json!({"kind":"text","value":"low"})
+    );
 
-    edit_contact(&mut host, &opened, 4, 1, json!({"kind":"text","value":"B6 found"}));
+    edit_contact(
+        &mut host,
+        &opened,
+        4,
+        1,
+        json!({"kind":"text","value":"B6 found"}),
+    );
     let expected = ok(&host.observe_occurrence());
-    let saved = send(&mut host, &json!({"type":"export_xlsx_overwrite","expected":expected}), &[]);
+    let saved = send(
+        &mut host,
+        &json!({"type":"export_xlsx_overwrite","expected":expected}),
+        &[],
+    );
     ok(&saved.reply);
     let bytes = saved.bytes.unwrap();
-    let (_, reopened) = open_contacts(&bytes, "text", "auto");
+    let (mut host, reopened) = open_contacts(&bytes, "text", "auto");
     let mut expected = source.sheets;
-    expected[0].rows[4][1].value = SourceValue::Text { value: "B6 found".into() };
+    expected[0].rows[4][1].value = SourceValue::Text {
+        value: "B6 found".into(),
+    };
     assert_eq!(import_xlsx(&bytes).unwrap().sheets, expected);
 
-    let (mut host, _) = open_contacts(&bytes, "text", "auto");
-    edit_contact(&mut host, &reopened, 0, 4, json!({"kind":"number","input":"90"}));
+    edit_contact(
+        &mut host,
+        &reopened,
+        0,
+        4,
+        json!({"kind":"number","input":"90"}),
+    );
     let table = ok(&host.request(br#"{"type":"query_table","collection":"sheet_1"}"#));
-    assert_eq!(contacts_cell(&table, 4, 4)["calculated"]["result"], json!({"kind":"text","value":"high"}));
+    assert_eq!(
+        contacts_cell(&table, 4, 4)["calculated"]["result"],
+        json!({"kind":"text","value":"high"})
+    );
+
+    let (mut host, explicit) = open_contacts(&original, "text", "text");
+    let saved = edit_existing_and_save(
+        &mut host,
+        &explicit["metadata"]["sheets"][0],
+        1,
+        "Explicit Text",
+    );
+    assert_import_changes_refused(&saved, "Contacts!E2");
 }
 
 #[test]
@@ -390,10 +422,16 @@ fn xlsx_mixed_auto_keeps_legacy_formula_without_cache() {
     let original = contacts(r#"<c r="D2"><f>E2</f></c>"#, "");
     let (_, opened) = open_contacts(&original, "text", "auto");
     let table = &opened["opened"]["table"];
-    assert_eq!(contacts_cell(table, 0, 4)["stored"], json!({"kind":"text","value":"80"}));
+    assert_eq!(
+        contacts_cell(table, 0, 4)["stored"],
+        json!({"kind":"text","value":"80"})
+    );
     let dependent = contacts_cell(table, 0, 3);
     assert!(dependent["formula"]["source"].is_string());
-    assert_eq!(dependent["calculated"]["result"], json!({"kind":"text","value":"80"}));
+    assert_eq!(
+        dependent["calculated"]["result"],
+        json!({"kind":"text","value":"80"})
+    );
 }
 
 #[test]
@@ -413,9 +451,17 @@ fn xlsx_mixed_auto_keeps_recognized_footer() {
         "",
         r#"<row r="7"><c r="A7" t="inlineStr"><is><t>Total</t></is></c><c r="C7"><f>SUM(C2:C6)</f><v>2</v></c></row>"#,
     );
-    assert!(import_xlsx(&original).unwrap().sheets[0].layout.summary_row.is_some());
+    assert!(
+        import_xlsx(&original).unwrap().sheets[0]
+            .layout
+            .summary_row
+            .is_some()
+    );
     let (mut host, opened) = open_contacts(&original, "text", "auto");
-    assert_eq!(contacts_cell(&opened["opened"]["table"], 0, 4)["stored"]["kind"], "number");
+    assert_eq!(
+        contacts_cell(&opened["opened"]["table"], 0, 4)["stored"]["kind"],
+        "number"
+    );
     let reply = send(
         &mut host,
         &json!({"type":"export","expected_revision":"resident/0","metadata":opened["metadata"],"format":"xlsx","collection":"sheet_1"}),
@@ -423,7 +469,16 @@ fn xlsx_mixed_auto_keeps_recognized_footer() {
     );
     ok(&reply.reply);
     let reopened = import_xlsx(&reply.bytes.unwrap()).unwrap();
-    assert_eq!(reopened.sheets[0].layout.summary_row.unwrap().cells[0].column, 2);
+    assert_eq!(
+        reopened.sheets[0]
+            .layout
+            .summary_row
+            .as_ref()
+            .unwrap()
+            .cells[0]
+            .column,
+        2
+    );
 }
 
 fn budget_with_blank(original: &[u8]) -> Vec<u8> {

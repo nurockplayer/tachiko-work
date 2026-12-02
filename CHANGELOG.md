@@ -4,6 +4,9 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Keep original value types in mixed XLSX columns selected as Auto when the
+  live formulas and totals can be preserved, so ordinary edits can save in
+  place (#1196).
 - Keep XLSX titles, spacer rows, original headers, and live totals when a
   standalone `.ro` project is reopened and exported to XLSX (#1194).
 - Replace Text and Date formulas with plain values and restore them with Undo
