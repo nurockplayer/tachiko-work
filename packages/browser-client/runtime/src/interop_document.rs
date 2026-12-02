@@ -9,10 +9,12 @@ use crate::capacity::SessionProfile;
 use crate::interop_adapter::xlsx_cells::CachedErrors;
 
 mod formula_cells;
+mod source_cells;
 mod working_import;
 use formula_cells::{copy_non_reference_token, export_formula_cell, prepare_import_formula_maps};
 pub(crate) use formula_cells::{export_calculated_scalar, formula_string_length};
 use serde::{Deserialize, Serialize};
+use source_cells::{import_formula_placeholder, import_scalar, source_value};
 use std::borrow::Cow;
 use tachiko_formula_engine::{
     CanonicalAuthoringProjectionError, ExpressionComplexityError, FormulaBindError,
@@ -679,6 +681,7 @@ pub enum ImportFieldType {
     Number,
     Boolean,
     Date,
+    Auto,
 }
 
 impl ImportFieldType {
@@ -688,6 +691,7 @@ impl ImportFieldType {
             Self::Number => FieldType::Number,
             Self::Boolean => FieldType::Boolean,
             Self::Date => FieldType::Date,
+            Self::Auto => FieldType::Auto,
         }
     }
 }
@@ -1855,14 +1859,10 @@ fn build_import_sheet<'src>(
             let kind = selection.column_types[index][column].field_type();
             let value = if let Some(formula) = &cell.formula {
                 formulas.push((index, row_index, column, formula.as_str()));
-                Some(import_formula_placeholder(&kind)?)
+                Some(import_formula_placeholder(&kind, &cell.value)?)
             } else {
-                let value = source_value(&cell.value)?;
-                let converted = value
-                    .as_ref()
-                    .map(|value| convert_value(value, &kind))
-                    .transpose()?;
-                if converted != value {
+                let (converted, changed) = import_scalar(&cell.value, &kind)?;
+                if changed {
                     ledger.push(FidelityFinding {
                         category: FidelityCategory::Converted,
                         code: "explicit_column_type".into(),
@@ -1954,33 +1954,6 @@ fn normalize_import_date_styles(
             }
         }
     }
-}
-
-fn import_formula_placeholder(kind: &FieldType) -> Result<Value, DesignerError> {
-    match kind {
-        FieldType::Number => Ok(Value::Number(Number::default())),
-        FieldType::Text => Ok(Value::Text(String::new())),
-        FieldType::Date => Ok(Value::Date(
-            Date::new(1900, 1, 1).expect("valid placeholder date"),
-        )),
-        _ => Err(tracker_error(
-            "source formulas require Number, Text or Date column selection",
-        )),
-    }
-}
-
-fn source_value(value: &SourceValue) -> Result<Option<Value>, DesignerError> {
-    Ok(match value {
-        SourceValue::Empty => None,
-        SourceValue::Text { value } => Some(Value::Text(value.clone())),
-        SourceValue::Number { value } => Some(Value::Number(
-            Number::new(*value).map_err(|_| tracker_error("source Number is not finite"))?,
-        )),
-        SourceValue::Boolean { value } => Some(Value::Boolean(*value)),
-        SourceValue::Date { value } => Some(Value::Date(
-            Date::parse(value).map_err(|_| tracker_error("source Date is invalid"))?,
-        )),
-    })
 }
 
 fn metadata_target(
@@ -2390,6 +2363,7 @@ fn keep_import_cache(
         (Some(Value::Number(_)), Some(Value::Number(_)))
             | (Some(Value::Text(_)), Some(Value::Text(_)))
             | (Some(Value::Date(_)), Some(Value::Date(_)))
+            | (Some(Value::Boolean(_)), Some(Value::Boolean(_)))
     ) {
         return Err(formula_cells::cached_type_mismatch(target));
     }

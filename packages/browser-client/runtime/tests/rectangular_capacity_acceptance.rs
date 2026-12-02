@@ -194,7 +194,7 @@ fn fixture(rows: usize, columns: usize, mixed: bool) -> (Vec<u8>, ImportSelectio
         .map(|t| match t {
             ImportFieldType::Number => "number".into(),
             ImportFieldType::Text => "text".into(),
-            ImportFieldType::Boolean | ImportFieldType::Date => {
+            ImportFieldType::Boolean | ImportFieldType::Date | ImportFieldType::Auto => {
                 unreachable!("fixture selects only Text and Number")
             }
         })
@@ -228,7 +228,7 @@ fn fixture(rows: usize, columns: usize, mixed: bool) -> (Vec<u8>, ImportSelectio
                             format!("000{r:05}_{c}")
                         },
                     },
-                    ImportFieldType::Boolean | ImportFieldType::Date => {
+                    ImportFieldType::Boolean | ImportFieldType::Date | ImportFieldType::Auto => {
                         unreachable!("fixture selects only Text and Number")
                     }
                 })
