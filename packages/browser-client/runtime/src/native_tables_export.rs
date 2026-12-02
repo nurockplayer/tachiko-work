@@ -387,9 +387,7 @@ fn project_sheet(
                     FidelityCategory::Converted,
                     "native_tables_header_name",
                     &format!("{}/{}", spec.summary.id, column.id),
-                    format!(
-                        "Header {label:?} mapped to {name:?}; headers are never truncated."
-                    ),
+                    format!("Header {label:?} mapped to {name:?}; headers are never truncated."),
                 ));
             }
             Ok(SourceColumn {

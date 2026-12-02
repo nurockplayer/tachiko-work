@@ -652,8 +652,7 @@ fn value_approx_bytes(value: &Value) -> usize {
     }
 }
 
-/// Count formula nodes iteratively and add each node's own heap; admitted
-/// formulas are shallow but the walk never relies on the call stack.
+/// Walk formula nodes iteratively, counting each node and its own heap.
 fn expression_approx_bytes(expression: &Expression) -> usize {
     let mut nodes = 0usize;
     let mut nested = 0usize;
@@ -669,6 +668,7 @@ fn expression_approx_bytes(expression: &Expression) -> usize {
 /// Heap owned directly by one expression node, without its child nodes.
 fn expression_node_approx_bytes(node: &Expression) -> usize {
     match node {
+        Expression::TextLiteral(text) | Expression::TextFormat { format: text, .. } => text.len(),
         Expression::Reference(field) | Expression::AnchoredReference(field) => {
             field_approx_bytes(field)
         }
