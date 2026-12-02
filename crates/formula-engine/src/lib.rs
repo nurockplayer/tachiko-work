@@ -7,6 +7,8 @@ mod evaluation;
 mod full_calculation;
 use full_calculation::full_calculation_parts;
 mod lookup_binding;
+mod range_aggregate;
+pub use range_aggregate::{extract_cell_dependencies, extract_dependencies};
 mod parser;
 mod partitioned;
 mod typed_nodes;
@@ -546,12 +548,9 @@ fn bind_node(
         | UnboundExpression::Days { .. }
         | UnboundExpression::TextLiteral(_)
         | UnboundExpression::TextFormat { .. }
-        | UnboundExpression::DateConstructor(_) => {
-            typed_nodes::bind(document, index, owner, expression)?
-        }
-        UnboundExpression::IsBlank(reference) => Expression::IsBlank(Box::new(
-            bind_blank_reference(document, index, owner, reference)?,
-        )),
+        | UnboundExpression::DateConstructor(_)
+        | UnboundExpression::RangeAggregate { .. }
+        | UnboundExpression::IsBlank(_) => typed_nodes::bind(document, index, owner, expression)?,
     })
 }
 
@@ -891,13 +890,9 @@ fn render_bound(
         | Expression::Days { .. }
         | Expression::TextLiteral(_)
         | Expression::TextFormat { .. }
-        | Expression::DateConstructor(_) => {
-            typed_nodes::render(expression, owner, addresses, columns)
-        }
-        Expression::IsBlank(value) => format!(
-            "ISBLANK({})",
-            render_bound(value, owner, addresses, columns)
-        ),
+        | Expression::DateConstructor(_)
+        | Expression::RangeAggregate { .. }
+        | Expression::IsBlank(_) => typed_nodes::render(expression, owner, addresses, columns),
     }
 }
 
@@ -1037,34 +1032,6 @@ fn direct_references(owner: &FieldRef, expression: &Expression) -> BTreeSet<Fiel
         .into_iter()
         .map(|(reference, _)| reference)
         .collect()
-}
-
-/// Extract the deterministic static dependency set from a bound expression.
-///
-/// Same-row references resolve against `owner`, and a column total expands to
-/// that column on every entity of the document's current schema, so the set is
-/// exactly the stable value nodes the formula reads. Because a column total's
-/// expansion follows current row membership, retained incremental state
-/// re-extracts it whenever a row of that schema changes.
-#[must_use]
-pub fn extract_dependencies(
-    document: &Document,
-    owner: &FieldRef,
-    expression: &Expression,
-) -> BTreeSet<FieldRef> {
-    let mut dependencies = expression
-        .reference_uses(owner)
-        .into_iter()
-        .map(|(reference, _)| reference)
-        .collect::<BTreeSet<_>>();
-    for column in expression.column_totals() {
-        for (entity_id, entity) in &document.entities {
-            if entity.schema == column.schema {
-                dependencies.insert(FieldRef::new(entity_id.clone(), column.field.clone()));
-            }
-        }
-    }
-    dependencies
 }
 
 /// A successful, runtime-only formula result.
@@ -2046,7 +2013,7 @@ fn formula_uses(
 ) -> Option<(BTreeSet<FieldRef>, BTreeSet<ColumnRef>)> {
     match calculation_value(document, field) {
         Some(Value::Formula(expression)) => Some((
-            direct_references(field, expression),
+            extract_cell_dependencies(document, field, expression),
             extract_column_totals(expression),
         )),
         Some(
@@ -2160,7 +2127,7 @@ impl DependencyGraph {
             builder.insert_edges(
                 document,
                 formula,
-                direct_references(formula, expression),
+                extract_cell_dependencies(document, formula, expression),
                 extract_column_totals(expression),
             );
         }
@@ -2531,7 +2498,7 @@ fn pregraph_failures(
             continue;
         }
         let mut pending = vec![*expression];
-        let mut invalid_lookup = false;
+        let mut invalid_lookup = !range_aggregate::valid_sources(document, expression);
         while let Some(node) = pending.pop() {
             if let Expression::Lookup {
                 key,

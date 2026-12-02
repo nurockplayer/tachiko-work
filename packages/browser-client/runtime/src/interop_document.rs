@@ -2599,11 +2599,14 @@ pub(super) trait A1Geometry {
         document: &Document,
         references: &mut FormulaReferences,
     ) -> Result<String, DesignerError>;
+    fn range_extrema(&self) -> bool {
+        false
+    }
     fn aggregate(
         &mut self,
         argument: &str,
         current: usize,
-        aggregate: SummaryAggregate,
+        aggregate: tachiko_workspace_engine::RangeAggregateFunction,
         document: &Document,
         references: &mut FormulaReferences,
     ) -> Result<String, DesignerError>;
@@ -2660,21 +2663,18 @@ impl A1Geometry for ImportA1Geometry<'_> {
         &mut self,
         argument: &str,
         current: usize,
-        aggregate: SummaryAggregate,
+        aggregate: tachiko_workspace_engine::RangeAggregateFunction,
         document: &Document,
         references: &mut FormulaReferences,
     ) -> Result<String, DesignerError> {
         let (sheet, column, _, _) =
             whole_column_argument(argument, current, self.sources, self.numeric_columns, true)
                 .ok_or_else(|| tracker_error("aggregate range must cover one whole data column"))?;
-        column_source(
-            aggregate.suffix(),
-            column,
-            sheet,
-            self.metadata,
-            document,
-            references,
-        )
+        let suffix = match aggregate {
+            tachiko_workspace_engine::RangeAggregateFunction::Sum => "total",
+            _ => aggregate.suffix(),
+        };
+        column_source(suffix, column, sheet, self.metadata, document, references)
     }
     fn column(
         &mut self,
@@ -2890,28 +2890,21 @@ fn translate_a1_inner(
                             }
                         }
                     }
-                    let aggregate = match name.as_str() {
-                        "SUM" => Some(SummaryAggregate::Total),
-                        "AVERAGE" => Some(SummaryAggregate::Average),
-                        "COUNT" => Some(SummaryAggregate::Count),
-                        _ => None,
-                    };
-                    if let Some(aggregate) = aggregate {
-                        let call = skip_spaces(source, cursor);
-                        if source[call..].starts_with('(') {
-                            let (argument, consumed) = call_argument(&source[call..])
-                                .ok_or_else(|| tracker_error("unterminated source formula call"))?;
-                            cursor = call + consumed;
-                            output.push_str(&geometry.aggregate(
-                                argument,
-                                current_sheet,
-                                aggregate,
-                                document,
-                                &mut references,
-                            )?);
-                            cursor = call + consumed;
-                            return Ok(());
-                        }
+                    let call = skip_spaces(source, cursor);
+                    if let Some((aggregate, argument, consumed)) = formula_cells::aggregate_call(
+                        &name,
+                        &source[call..],
+                        geometry.range_extrema(),
+                    )? {
+                        cursor = call + consumed;
+                        output.push_str(&geometry.aggregate(
+                            argument,
+                            current_sheet,
+                            aggregate,
+                            document,
+                            &mut references,
+                        )?);
+                        return Ok(());
                     }
                     if formula_cells::translatable_function(&name) {
                         output.push_str(&name.to_ascii_lowercase());
@@ -5107,19 +5100,7 @@ impl ExportCell {
     }
 }
 
-/// One exported column's whole range, with the declared type a conditional
-/// criterion needs.
-#[derive(Clone)]
-pub(crate) struct ExportColumn {
-    range: String,
-    field_type: Option<FieldType>,
-}
-
-impl ExportColumn {
-    pub(crate) fn new(range: String, field_type: Option<FieldType>) -> Self {
-        Self { range, field_type }
-    }
-}
+pub(crate) use formula_cells::ExportColumn;
 
 pub(crate) fn export_scalar(value: Option<&Value>) -> Result<SourceValue, DesignerError> {
     match value {
@@ -5338,13 +5319,11 @@ fn export_in(
         | Expression::Days { .. }
         | Expression::TextLiteral(_)
         | Expression::TextFormat { .. }
-        | Expression::DateConstructor(_) => {
+        | Expression::DateConstructor(_)
+        | Expression::RangeAggregate { .. }
+        | Expression::IsBlank(_) => {
             formula_cells::export_typed(expression, owner, addresses, columns, present)
         }
-        Expression::IsBlank(reference) => Ok(format!(
-            "ISBLANK({})",
-            export_in(reference, owner, addresses, columns, present)?
-        )),
     }
 }
 
@@ -5418,9 +5397,7 @@ fn export_column_aggregate(
         // Excel's range MIN/MAX is 0 over an all-blank column where Tachiko's
         // fails, and import refuses it, so neither exports.
         ColumnAggregateFunction::Minimum | ColumnAggregateFunction::Maximum => {
-            return Err(tracker_error(
-                "column minimum and maximum are outside the export mapping",
-            ));
+            formula_cells::a1_extremum_name(function, columns.get(column))?
         }
     };
     export_column(name, column, columns)

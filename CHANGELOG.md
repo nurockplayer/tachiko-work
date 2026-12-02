@@ -4,6 +4,10 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Typed formulas can use SUM, AVERAGE, COUNT, MIN and MAX over a vertical
+  partial range. Formulas follow stored rows across insertions and deletions
+  and survive native save and reopen.
+
 - Keep original value types in mixed XLSX columns selected as Auto when the
   live formulas and totals can be preserved, so ordinary edits can save in
   place (#1196).

@@ -5,9 +5,46 @@ use super::{
     write_expression,
 };
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RangeAggregateArgs {
+    function: tachiko_semantic_core::RangeAggregateFunction,
+    schema: String,
+    field: String,
+    first_row: u32,
+    last_row: u32,
+}
+
+impl RangeAggregateArgs {
+    fn validate(&self) -> Result<(), FormatError> {
+        super::require_id("formula schema id", &self.schema)?;
+        super::require_id("formula field id", &self.field)?;
+        if !tachiko_semantic_core::valid_row_span(self.first_row, self.last_row) {
+            return invalid_representation(
+                "range aggregate has invalid stored row bounds".to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    fn write(&self, output: &mut String) -> Result<(), FormatError> {
+        compact_member_string(output, "op", "range_aggregate", true)?;
+        compact_member_prefix(output, "args")?;
+        output.push('{');
+        compact_member_string(output, "function", self.function.suffix(), true)?;
+        compact_member_string(output, "schema", &self.schema, true)?;
+        compact_member_string(output, "field", &self.field, true)?;
+        super::compact_member_literal(output, "first_row", &self.first_row.to_string(), true)?;
+        super::compact_member_literal(output, "last_row", &self.last_row.to_string(), false)?;
+        output.push('}');
+        Ok(())
+    }
+}
+
 impl ExpressionV3 {
     pub(super) fn typed_from_semantic(expression: &Expression) -> Self {
         match expression {
+            Expression::IsBlank(value) => Self::IsBlank(Box::new(Self::from_semantic(value))),
             Expression::DatePart { part, operand } => Self::DatePart(DatePartArgumentsV3 {
                 part: *part,
                 operand: Box::new(Self::from_semantic(operand)),
@@ -22,6 +59,18 @@ impl ExpressionV3 {
             Expression::Days { end, start } => Self::Days(DaysArgumentsV3 {
                 end: Box::new(Self::from_semantic(end)),
                 start: Box::new(Self::from_semantic(start)),
+            }),
+            Expression::RangeAggregate {
+                function,
+                column,
+                first_row,
+                last_row,
+            } => Self::RangeAggregate(RangeAggregateArgs {
+                function: *function,
+                schema: column.schema.as_str().to_owned(),
+                field: column.field.as_str().to_owned(),
+                first_row: *first_row,
+                last_row: *last_row,
             }),
             Expression::TextLiteral(text) => Self::TextLiteral(text.clone()),
             Expression::TextFormat { value, format } => Self::TextFormat(TextFormatArguments {
@@ -49,6 +98,12 @@ impl ExpressionV3 {
                 end: Box::new(args.end.into_semantic()?),
                 start: Box::new(args.start.into_semantic()?),
             },
+            Self::RangeAggregate(args) => Expression::RangeAggregate {
+                function: args.function,
+                column: super::ColumnRef::new(args.schema, args.field),
+                first_row: args.first_row,
+                last_row: args.last_row,
+            },
             Self::TextLiteral(text) => Expression::TextLiteral(text),
             Self::TextFormat(args) => Expression::TextFormat {
                 value: Box::new(args.value.into_semantic()?),
@@ -73,6 +128,7 @@ impl ExpressionV3 {
     ) -> Result<(), FormatError> {
         match self {
             Self::TextFormat(args) => stack.push((&args.value, depth + 1)),
+            Self::RangeAggregate(args) => args.validate()?,
             Self::DateConstructor(args) => {
                 stack.extend(args.iter().map(|expression| (expression, depth + 1)));
             }
@@ -139,6 +195,7 @@ pub(super) fn write_typed(
             write_expression(output, &args.start)?;
             output.push('}');
         }
+        ExpressionV3::RangeAggregate(args) => args.write(output)?,
         ExpressionV3::TextLiteral(text) => {
             compact_member_string(output, "op", "text_literal", true)?;
             compact_member_string(output, "args", text, false)?;

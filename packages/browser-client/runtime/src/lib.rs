@@ -8830,7 +8830,7 @@ impl DesignerRuntime {
         row_removal::rewrite_formulas(
             snapshot.document(),
             &spec,
-            &removed,
+            &row_removal::RowChange::delete(&spec.entities, &removed),
             &mut forward,
             &mut inverse,
         )?;
@@ -10985,9 +10985,6 @@ fn map_copy_references(
     match expression {
         Expression::SameRowReference(field) => visit_same_row(field, false),
         Expression::AnchoredSameRowReference(field) => visit_same_row(field, true),
-        Expression::Number(_) | Expression::ColumnTotal(_) | Expression::ColumnAggregate { .. } => {
-            Ok(())
-        }
         // A column argument names a schema column, but a criterion expression
         // can read a cell of the copied row and must be rebased like any
         // other formula text.
@@ -11959,6 +11956,22 @@ fn ensure_stored_text_profile(value: &str) -> Result<(), DesignerError> {
     Ok(())
 }
 
+fn ensure_column_profile(
+    budget: &mut ProfileBudget,
+    column: &ColumnRef,
+) -> Result<(), DesignerError> {
+    ensure_profile_string(
+        budget,
+        "formula column schema identity",
+        column.schema.as_str(),
+    )?;
+    ensure_profile_string(
+        budget,
+        "formula column field identity",
+        column.field.as_str(),
+    )
+}
+
 fn ensure_formula_reference_profile(
     expression: &Expression,
     profile_string_bytes: &mut ProfileBudget,
@@ -11994,17 +12007,10 @@ fn ensure_formula_reference_profile(
                     field.as_str(),
                 )?;
             }
-            Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
-                ensure_profile_string(
-                    profile_string_bytes,
-                    "formula column schema identity",
-                    column.schema.as_str(),
-                )?;
-                ensure_profile_string(
-                    profile_string_bytes,
-                    "formula column field identity",
-                    column.field.as_str(),
-                )?;
+            Expression::ColumnTotal(column)
+            | Expression::ColumnAggregate { column, .. }
+            | Expression::RangeAggregate { column, .. } => {
+                ensure_column_profile(profile_string_bytes, column)?;
             }
             Expression::ColumnConditional {
                 aggregate,
@@ -12020,16 +12026,7 @@ fn ensure_formula_reference_profile(
                     .into_iter()
                     .chain(criteria.iter().map(|criterion| &criterion.column))
                 {
-                    ensure_profile_string(
-                        profile_string_bytes,
-                        "formula column schema identity",
-                        column.schema.as_str(),
-                    )?;
-                    ensure_profile_string(
-                        profile_string_bytes,
-                        "formula column field identity",
-                        column.field.as_str(),
-                    )?;
+                    ensure_column_profile(profile_string_bytes, column)?;
                 }
                 pending.extend(expression.children());
             }
@@ -12959,7 +12956,9 @@ fn expression_references(
         Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
             references.insert(FieldRef::new(owner.entity.clone(), field.clone()));
         }
-        Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
+        Expression::ColumnTotal(column)
+        | Expression::ColumnAggregate { column, .. }
+        | Expression::RangeAggregate { column, .. } => {
             columns.insert(column.clone());
         }
         Expression::ColumnConditional {

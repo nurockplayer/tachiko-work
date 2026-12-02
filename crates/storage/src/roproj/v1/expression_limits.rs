@@ -56,6 +56,7 @@ fn push_children<'a>(
             invalid_representation("conditional and rounding formula expressions are not representable in frozen .roproj/v1".to_owned())
         }
         Expression::Number(_)
+        | Expression::RangeAggregate { .. }
         | Expression::DeletedReference {}
         | Expression::Reference(_)
         | Expression::SameRowReference(_)

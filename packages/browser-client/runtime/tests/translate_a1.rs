@@ -424,12 +424,21 @@ fn translate_a1_steward_acceptance() {
         "[items.qty:count]",
         &["range_tracks_collection"],
     );
-    refused(&mut rt, &request("SUM(B2:B3)"), "unsupported_range");
-    refused(&mut rt, &request("MIN(B2:B4)"), "unsupported_range");
+    ok(&mut rt, "SUM(B2:B3)", "[items.qty:sum:1:2]", &[]);
+    ok(
+        &mut rt,
+        "MIN(B2:B4)",
+        "[items.qty:min]",
+        &["range_tracks_collection"],
+    );
     let mut filtered = request("SUM(B2:B3)");
     filtered["row_entity_id"] = "r1".into();
     filtered["geometry"]["rows"] = serde_json::from_str(r#"["r1","r3"]"#).unwrap();
-    refused(&mut rt, &filtered, "unsupported_range");
+    let translated = call(&mut rt, &filtered);
+    assert_eq!(
+        translated["response"]["payload"]["source"], "[items.qty:sum:1:2]",
+        "{translated}"
+    );
     filtered["text"] = "B3*2".into();
     let reply = call(&mut rt, &filtered);
     assert_eq!(
@@ -561,7 +570,6 @@ fn translate_a1_engine_functions_and_numeric_syntax() {
     for (text, code) in [
         ("B3+", "formula_syntax"),
         ("=B3", "formula_syntax"),
-        ("MAX(B2:B4)", "unsupported_range"),
         ("SUM(A2:A4)", "unsupported_range"),
     ] {
         refused(&mut rt, &request(text), code);
@@ -579,17 +587,17 @@ fn translate_a1_native_host_dispatch() {
     )
     .unwrap();
     assert_eq!(opened["status"], "ok", "{opened}");
-    for (text, code) in [("B3*C3", None), ("SUM(B2:B3)", Some("unsupported_range"))] {
+    for (text, expected) in [
+        ("B3*C3", Ok("[.qty]*[.price]")),
+        ("SUM(B2:B3)", Ok("[items.qty:sum:1:2]")),
+        ("SUM(B2:C3)", Err("unsupported_range")),
+    ] {
         let reply: Json =
             serde_json::from_slice(&host.request(&serde_json::to_vec(&request(text)).unwrap()))
                 .unwrap();
-        if let Some(code) = code {
-            assert_eq!(reply["error"]["code"], code, "{reply}");
-        } else {
-            assert_eq!(
-                reply["response"]["payload"]["source"], "[.qty]*[.price]",
-                "{reply}"
-            );
+        match expected {
+            Ok(source) => assert_eq!(reply["response"]["payload"]["source"], source, "{reply}"),
+            Err(code) => assert_eq!(reply["error"]["code"], code, "{reply}"),
         }
     }
 }
@@ -1519,3 +1527,6 @@ fn auto_total_document() -> Document {
     total.required = false;
     document
 }
+
+#[path = "translate_a1/positional.rs"]
+mod positional;

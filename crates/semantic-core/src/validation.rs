@@ -1,5 +1,7 @@
 mod conditional_operand;
 mod constraint_declaration;
+mod formula_columns;
+use formula_columns::{validate_column_operand, validate_formula_column};
 mod lookup;
 mod numeric_target;
 mod present_entity_field;
@@ -723,8 +725,10 @@ fn validate_expression(
     let mut pending = vec![expression];
     while let Some(node) = pending.pop() {
         match node {
-            Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
-                validate_formula_column(document, owner, column, path, diagnostics);
+            Expression::ColumnTotal(_)
+            | Expression::ColumnAggregate { .. }
+            | Expression::RangeAggregate { .. } => {
+                validate_column_operand(document, owner, node, path, diagnostics);
             }
             Expression::DatePart { operand, .. } | Expression::Weekday { operand, .. } => {
                 validate_date_operand(document, owner, operand, path, diagnostics);
@@ -969,65 +973,6 @@ fn validate_formula_reference(
     }
 }
 
-fn validate_formula_column(
-    document: &Document,
-    owner: &FieldRef,
-    column: &ColumnRef,
-    path: &str,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    let column_subject = || SemanticSubject::SchemaField {
-        schema: column.schema.clone(),
-        field: column.field.clone(),
-    };
-    let Some(schema) = document.schemas.get(&column.schema) else {
-        diagnostics.push(
-            core_diagnostic(
-                path,
-                DiagnosticCode::MISSING_FORMULA_REFERENCE,
-                format!(
-                    "formula column schema stable id '{}' does not exist",
-                    column.schema
-                ),
-                vec![SemanticSubject::EntityField(owner.clone())],
-            )
-            .with_related_subjects(vec![column_subject()]),
-        );
-        return;
-    };
-    let Some(definition) = schema.fields.get(&column.field) else {
-        diagnostics.push(
-            core_diagnostic(
-                path,
-                DiagnosticCode::MISSING_FORMULA_REFERENCE,
-                format!(
-                    "formula column field stable id '{}' does not exist",
-                    column.field
-                ),
-                vec![SemanticSubject::EntityField(owner.clone())],
-            )
-            .with_related_subjects(vec![column_subject()]),
-        );
-        return;
-    };
-    if definition.field_type != FieldType::Number {
-        diagnostics.push(
-            core_diagnostic(
-                path,
-                DiagnosticCode::FORMULA_REFERENCE_TYPE_MISMATCH,
-                format!("formula column '{column}' does not target a numeric field"),
-                vec![SemanticSubject::EntityField(owner.clone())],
-            )
-            .with_related_subjects(vec![column_subject()])
-            .with_fact(DiagnosticFact::new("expected_kind", "number"))
-            .with_fact(DiagnosticFact::new(
-                "actual_kind",
-                field_type_name(&definition.field_type),
-            )),
-        );
-    }
-}
-
 fn field_type_name(field_type: &FieldType) -> &'static str {
     match field_type {
         FieldType::Auto => "auto",
@@ -1061,7 +1006,7 @@ mod issue_175_research {
     use super::{
         Diagnostic, DiagnosticCode, DiagnosticFact, Document, Expression, FieldRef, FieldType,
         Schema, SemanticSubject, Value, core_diagnostic, field_type_name, is_valid_identifier,
-        key_mismatch_diagnostic, validate_field_order, validate_formula_column,
+        key_mismatch_diagnostic, validate_column_operand, validate_field_order,
         validate_formula_reference, validate_stored_value_constraint, value_type_name,
     };
 
@@ -1522,6 +1467,16 @@ mod issue_175_research {
         Ok(())
     }
 
+    fn is_bare_reference(expression: &Expression) -> bool {
+        matches!(
+            expression,
+            Expression::Reference(_)
+                | Expression::SameRowReference(_)
+                | Expression::AnchoredReference(_)
+                | Expression::AnchoredSameRowReference(_)
+        )
+    }
+
     fn validate_expression(
         document: &Document,
         owner: &FieldRef,
@@ -1530,15 +1485,6 @@ mod issue_175_research {
         diagnostics: &mut Vec<Diagnostic>,
         cancelled: &mut impl FnMut() -> bool,
     ) -> ValidationControl {
-        let is_bare_reference = |expression: &Expression| {
-            matches!(
-                expression,
-                Expression::Reference(_)
-                    | Expression::SameRowReference(_)
-                    | Expression::AnchoredReference(_)
-                    | Expression::AnchoredSameRowReference(_)
-            )
-        };
         let mut pending = vec![(expression, true)];
         let mut nodes = 0usize;
         while let Some((node, numeric)) = pending.pop() {
@@ -1566,8 +1512,10 @@ mod issue_175_research {
                     path,
                     diagnostics,
                 ),
-                Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
-                    validate_formula_column(document, owner, column, path, diagnostics);
+                Expression::ColumnTotal(_)
+                | Expression::ColumnAggregate { .. }
+                | Expression::RangeAggregate { .. } => {
+                    validate_column_operand(document, owner, node, path, diagnostics);
                 }
                 Expression::Lookup {
                     key,

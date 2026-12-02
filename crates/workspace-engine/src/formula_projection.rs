@@ -100,10 +100,7 @@ pub(super) fn drop_expression_iteratively(expression: Expression) {
             | Expression::TextFormat { value, .. } => stack.push(*value),
             Expression::Lookup {
                 key, if_missing, ..
-            } => {
-                stack.push(*key);
-                stack.extend(if_missing.map(|value| *value));
-            }
+            } => stack.extend(std::iter::once(*key).chain(if_missing.map(|value| *value))),
             Expression::ColumnConditional { criteria, .. } => {
                 stack.extend(
                     criteria
@@ -119,7 +116,8 @@ pub(super) fn drop_expression_iteratively(expression: Expression) {
             | Expression::AnchoredReference(_)
             | Expression::AnchoredSameRowReference(_)
             | Expression::ColumnTotal(_)
-            | Expression::ColumnAggregate { .. } => {}
+            | Expression::ColumnAggregate { .. }
+            | Expression::RangeAggregate { .. } => {}
         }
     }
 }

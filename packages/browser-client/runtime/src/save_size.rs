@@ -893,14 +893,9 @@ fn expression_bytes(expression: &Expression) -> u64 {
         | Expression::Days { .. }
         | Expression::TextLiteral(_)
         | Expression::TextFormat { .. }
-        | Expression::DateConstructor(_) => typed_expression::bytes(expression),
-        Expression::IsBlank(value) => total([
-            1,
-            compact_string("op", "is_blank", true),
-            compact_prefix("args"),
-            expression_bytes(value),
-            1,
-        ]),
+        | Expression::DateConstructor(_)
+        | Expression::RangeAggregate { .. }
+        | Expression::IsBlank(_) => typed_expression::bytes(expression),
     }
 }
 
