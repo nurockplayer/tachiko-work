@@ -851,6 +851,55 @@ fn positional_range_depends_on_the_stored_occupant_only() {
 }
 
 #[test]
+fn positional_aggregates_refresh_when_a_row_joins_the_span() {
+    let target = owner("summary", "total");
+    for (function, added, before, after) in [
+        ("sum", 7.0, 15.0, 22.0),
+        ("average", 9.0, 3.0, 4.0),
+        ("count", 7.0, 5.0, 6.0),
+        ("min", 0.0, 1.0, 0.0),
+        ("max", 7.0, 5.0, 7.0),
+    ] {
+        let mut document = document();
+        document
+            .entities
+            .retain(|_, row| row.schema.as_str() != "plan");
+        for index in 1..=5 {
+            let id = format!("r{index}");
+            document.entities.insert(
+                id.as_str().into(),
+                plan_row(&id, &id, number(f64::from(index))),
+            );
+        }
+        let source = format!("[plan.reserve:{function}:1:9]");
+        let expression =
+            bind_expression(&document, &target, &parse_expression(&source).unwrap()).unwrap();
+        document
+            .entities
+            .get_mut("summary")
+            .unwrap()
+            .fields
+            .insert("total".into(), Value::Formula(expression));
+
+        for id in ["r6", "r2-middle"] {
+            let (mut retained, _) = RetainedCalculationState::rebuild(&document);
+            assert_eq!(retained.value(&target), Some(Number::new(before).unwrap()));
+            document
+                .entities
+                .insert(id.into(), plan_row(id, id, number(added)));
+            let _ = retained.update(&document, &row_roots(&document, id));
+            assert_eq!(
+                retained.value(&target),
+                Some(Number::new(after).unwrap()),
+                "{function} after adding {id}"
+            );
+            assert_eq!(retained.outcome(), calculate_complete(&document));
+            document.entities.remove(id);
+        }
+    }
+}
+
+#[test]
 fn auto_range_aggregates_follow_scalar_and_failure_rules() {
     use tachiko_formula_engine::{CalculatedValue, CellFailureCode};
     use tachiko_semantic_core::Date;

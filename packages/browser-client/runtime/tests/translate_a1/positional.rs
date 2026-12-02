@@ -1,6 +1,8 @@
+use serde_json::json;
+
 use super::{
     DesignerRuntime, Document, Json, Number, Value, auto_total_document, call, fixture_document,
-    json, request,
+    request,
 };
 
 fn runtime(document: Document) -> DesignerRuntime {
@@ -185,6 +187,42 @@ fn assert_range(runtime: &mut Option<DesignerRuntime>, text: &str, value: u32) {
         field_value(runtime, "r1")["value"].as_f64(),
         Some(f64::from(value))
     );
+}
+
+#[test]
+fn rows_join_a_range_that_extends_past_the_table() {
+    for (before, formula) in [(None, "SUM(B2:B10)"), (Some("r3"), "SUM(B2:B11)")] {
+        let mut document = fixture_document();
+        numbered_rows(&mut document, 5);
+        for id in ["r1", "r2", "r3", "r4", "r5"] {
+            document.entities.get_mut(id).unwrap().rank =
+                Some(tachiko_workspace_engine::RowRank::new(id).unwrap());
+        }
+        let mut current = Some(runtime(document));
+        let stored = rows(&mut current, &json!({}));
+        write_formula(&mut current, "r1", "=SUM(B2:B10)", geometry(&stored));
+        assert_range(&mut current, "SUM(B2:B10)", 15);
+
+        insert(&mut current, before, "7");
+        assert_range(&mut current, formula, 22);
+        if before.is_none() {
+            let saved = current
+                .as_ref()
+                .unwrap()
+                .export_project_v3(&revision(current.as_ref()))
+                .unwrap();
+            let mut reopened = None;
+            tachiko_designer_runtime::open_project(
+                &mut reopened,
+                &saved.bytes,
+                "00000000-0000-4000-8000-000000000980",
+            )
+            .unwrap();
+            assert_range(&mut reopened, formula, 22);
+        }
+        checked(&mut current, json!({"type": "undo"}));
+        assert_range(&mut current, "SUM(B2:B10)", 15);
+    }
 }
 
 #[test]

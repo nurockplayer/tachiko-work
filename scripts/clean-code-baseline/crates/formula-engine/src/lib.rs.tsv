@@ -28,7 +28,7 @@ depth	crates/formula-engine/src/lib.rs	cyclic_components	4
 depth	crates/formula-engine/src/lib.rs	depth_first_finish_order	4
 depth	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	7
 depth	crates/formula-engine/src/lib.rs	pregraph_failures	5
-file	crates/formula-engine/src/lib.rs		3037
+file	crates/formula-engine/src/lib.rs		3032
 inline-test	crates/formula-engine/src/lib.rs	causal_visits[cfg(test)]	16
 inline-test	crates/formula-engine/src/lib.rs	column_walk_counter[cfg(test)]	17
 pub	crates/formula-engine/src/lib.rs		70

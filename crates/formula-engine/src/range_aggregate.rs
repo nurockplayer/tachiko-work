@@ -1,6 +1,7 @@
 use tachiko_semantic_core::{
     AddressIndex, ColumnAddress, ColumnRef, CriterionCell, Date, Document, Entity, Expression,
-    FieldRef, FieldType, RangeAggregateFunction as Function, compare_row_order, valid_row_span,
+    FieldRef, FieldType, RangeAggregateFunction as Function, SchemaId, compare_row_order,
+    valid_row_span,
 };
 
 use crate::evaluation::{Evaluation, average, exact_sum, number_result, value_count};
@@ -40,6 +41,15 @@ pub(super) fn valid_sources(document: &Document, expression: &Expression) -> boo
                         matches!(field.field_type, FieldType::Auto | FieldType::Number)
                     })
         })
+}
+
+pub(super) fn source_schemas(expression: &Expression) -> Option<BTreeSet<SchemaId>> {
+    let schemas = expression
+        .range_uses()
+        .into_iter()
+        .map(|(column, _, _, _)| column.schema.clone())
+        .collect::<BTreeSet<_>>();
+    (!schemas.is_empty()).then_some(schemas)
 }
 
 fn rows<'a>(document: &'a Document, column: &ColumnRef, first: u32, last: u32) -> Vec<&'a Entity> {
