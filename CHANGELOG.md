@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Keep XLSX titles, spacer rows, original headers, and live totals when a
+  standalone `.ro` project is reopened and exported to XLSX (#1194).
 - Replace Text and Date formulas with plain values and restore them with Undo
   (#1189).
 - Preserve the opened XLSX when saving edits to blank cells, appended rows,

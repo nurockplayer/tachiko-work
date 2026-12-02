@@ -1,0 +1,1 @@
+{"kind":"table","schema":"orders","title":"Orders","footer":{"f2":"sum"},"xlsx_source_layout":{"header_row":3,"title_row":1,"total_row":5,"headers":{"f1":"Item","f2":"Amount"}}}

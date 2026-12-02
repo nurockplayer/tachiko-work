@@ -204,10 +204,7 @@ impl CanonicalRoProjectV3 {
         validate_keyed_grouped_sum_definitions(&document)
             .map_err(|error| CanonicalRoProjectV3AdmissionError::Format(definition_error(error)))?;
         if let Some(bytes) = tree.file(ROPROJ_V3_PRESENTATION_PATH) {
-            let store =
-                decode_presentation(bytes).map_err(CanonicalRoProjectV3AdmissionError::Format)?;
-            validate_presentation(&store, &document)
-                .map_err(|error| presentation_error(&error))
+            current::admit_presentation(bytes, &document, version)
                 .map_err(CanonicalRoProjectV3AdmissionError::Format)?;
         }
         let expected = encode_validated(&document, &collection_order, version)
@@ -805,6 +802,7 @@ fn encode_presented(
     store: &PresentationStore,
     version: u32,
 ) -> Result<CanonicalRoProjectV3, FormatError> {
+    current::check_presentation_version(store, version)?;
     validate_presentation(store, document).map_err(|error| presentation_error(&error))?;
     let mut tree = encode_with_collection_order(document, &store.collection_order, version)?;
     if let Some(bytes) = encode_presentation(store)? {

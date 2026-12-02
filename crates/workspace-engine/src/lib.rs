@@ -46,7 +46,7 @@ use tachiko_semantic_core::{
 };
 pub use tachiko_semantic_core::{
     BorderSide, CellAlignment, CellFill, CellStyle, ConditionalRule, DateFormat, FooterAggregate,
-    RuleId, StyleId, TablePresentation,
+    RuleId, StyleId, TablePresentation, XlsxSourceLayout,
 };
 pub use tachiko_semantic_core::{
     ColumnAggregateFunction, ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate,

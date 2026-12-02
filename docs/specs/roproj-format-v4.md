@@ -15,7 +15,7 @@ are added. Members are required and written in the order shown.
 The inherited expression bounds apply to all new expression operands. V3
 rejects these discriminators. Current readers admit both versions through
 manifest-first dispatch. Current writers emit v3 when the tree has no v4
-expression. The semantic migration is identity.
+expression or presentation construct. The semantic migration is identity.
 
 Supported `TEXT` date codes are `yyyy`, `yy`, `m`, `mm`, `mmm`,
 `mmmm`, `d`, `dd`, `ddd`, and `dddd`. Date names use English and
@@ -24,6 +24,33 @@ the tokens are case-insensitive. Numeric patterns support `0`, `0.00`,
 literals are kept in the result. `DATE` normalizes out-of-range month
 and day arguments and uses the 1900 offset for year arguments from 0 to
 1899. Dates use Work's Gregorian calendar.
+
+## XLSX source layout
+
+The [#1194 lead decision](https://github.com/nurockplayer/tachiko-work/issues/1194#issuecomment-7319552426)
+adds an optional `xlsx_source_layout` member to a `table` record in
+`presentation.jsonl`. It follows the inherited members. Its object has these
+members in canonical order:
+
+| Member | Meaning |
+| --- | --- |
+| `header_row` | Required one-based worksheet row. Rows before it are blank except for the recognized title. |
+| `title_row` | One-based row of the stored `title`, required when the table has a title and omitted otherwise. It precedes `header_row`. |
+| `total_row` | Original one-based row of the live `footer`, required when the table has a footer and omitted otherwise. At least one data row separates it from the header. |
+| `headers` | Nonempty map from stable field IDs in this table to the original, nonempty and unique header labels. Keys are in ascending order. |
+
+Row numbers are integers from 1 through 1,048,576. At least one row precedes
+the header or a Total row is present. Strict admission rejects unknown or
+duplicate members, nulls, invalid row positions, and foreign field IDs.
+The writer prunes headers for deleted fields. The footer follows the current
+data rows after row edits. An explicit field display name takes precedence
+over its source label on XLSX export.
+
+The runtime derives this member from an XLSX import with rows above the header
+or a recognized live Total. It changes presentation only. Omission preserves
+the previous export behavior. A v3 manifest cannot carry the member.
+
+## Portable package
 
 The portable package uses `payload_format_version: 4` for this tree and
 substitutes `tachiko.roproj/v4` in the payload hash domain. Its ZIP profile

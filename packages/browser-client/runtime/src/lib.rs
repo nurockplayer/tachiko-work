@@ -2522,7 +2522,6 @@ pub struct DesignerRuntime {
     presentation_saved_bytes: u64,
     imported: Option<imported_lifecycle::ImportedState>,
     xlsx_overwrite: Option<spreadsheet_overwrite::OverwriteProof>,
-    xlsx_source_rows: BTreeMap<SchemaId, xlsx_table_rows::SourceRows>,
     /// Remains true after Undo restores the untouched mapping.
     import_metadata_published: bool,
 }
@@ -3551,7 +3550,6 @@ impl DesignerRuntime {
             imported: None,
             import_metadata_published: false,
             xlsx_overwrite: None,
-            xlsx_source_rows: BTreeMap::new(),
         })
     }
 
