@@ -341,7 +341,7 @@ fn contacts_cell(table: &Value, row: usize, column: usize) -> &Value {
         .unwrap()
 }
 
-fn edit_contact(host: &mut DesignerHost, opened: &Value, row: usize, column: usize, input: Value) {
+fn edit_contact(host: &mut DesignerHost, opened: &Value, row: usize, column: usize, input: &Value) {
     let ids = &opened["metadata"]["sheets"][0];
     ok(&host.request(
         &serde_json::to_vec(&json!({
@@ -377,7 +377,7 @@ fn xlsx_mixed_auto_keeps_live_score_and_overwrites_blank_cell() {
         &opened,
         4,
         1,
-        json!({"kind":"text","value":"B6 found"}),
+        &json!({"kind":"text","value":"B6 found"}),
     );
     let expected = ok(&host.observe_occurrence());
     let saved = send(
@@ -399,7 +399,7 @@ fn xlsx_mixed_auto_keeps_live_score_and_overwrites_blank_cell() {
         &reopened,
         0,
         4,
-        json!({"kind":"number","input":"90"}),
+        &json!({"kind":"number","input":"90"}),
     );
     let table = ok(&host.request(br#"{"type":"query_table","collection":"sheet_1"}"#));
     assert_eq!(
