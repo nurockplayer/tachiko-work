@@ -388,8 +388,7 @@ fn project_sheet(
                     "native_tables_header_name",
                     &format!("{}/{}", spec.summary.id, column.id),
                     format!(
-                        "Header {:?} mapped to {name:?}; headers are never truncated.",
-                        label
+                        "Header {label:?} mapped to {name:?}; headers are never truncated."
                     ),
                 ));
             }

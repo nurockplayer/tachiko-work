@@ -384,7 +384,7 @@ fn xlsx_source_layout_is_canonical_and_requires_v4() {
             Some(member.as_bytes())
         );
         assert!(
-            str::from_utf8(tree.file("manifest.json").unwrap())
+            std::str::from_utf8(tree.file("manifest.json").unwrap())
                 .unwrap()
                 .contains("\"format_version\": 4")
         );
