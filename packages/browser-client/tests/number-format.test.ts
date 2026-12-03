@@ -61,6 +61,30 @@ describe("public number-format requests", () => {
   });
 
   it.each([
+    ["h:mm", "number"],
+    ["hh:mm", "number"],
+    ["hh:mm:ss", "number"],
+    ["[h]:mm", "number"],
+    ["[h]:mm:ss", "auto"],
+  ] as const)("queries and reopens a %s-formatted %s column", async (pattern, field_type) => {
+    const {client, reply} = fixture();
+    const format: NumberFormat = {decimals: 0, kind: {type: "time", pattern}, thousands_separator: false};
+    const formattedTable = {...table, columns: [{...amount, field_type, number_format: format}]};
+    const query = client.queryTable("tasks");
+    reply("table", formattedTable);
+    await expect(query).resolves.toEqual(formattedTable);
+
+    const opened = {
+      bootstrap: {title: "Tasks", revision: table.revision, default_collection: "tasks", collections: [table.collection]},
+      table: formattedTable,
+    };
+    const reopen = client.openProject(new ArrayBuffer(1));
+    reply("opened", opened);
+    await expect(reopen).resolves.toEqual(opened);
+    client.close();
+  });
+
+  it.each([
     {decimals: -1, kind: {type: "plain"}, thousands_separator: true},
     {decimals: 11, kind: {type: "plain"}, thousands_separator: true},
     {decimals: 1.5, kind: {type: "plain"}, thousands_separator: true},
@@ -73,6 +97,11 @@ describe("public number-format requests", () => {
     {decimals: 2, kind: {type: "percent", code: "USD"}, thousands_separator: true},
     {decimals: 2, kind: {type: "currency", code: "USD", symbol: "$"}, thousands_separator: true},
     {decimals: 2, kind: {type: "plain"}, thousands_separator: true, locale: "en"},
+    {decimals: 0, kind: {type: "time"}, thousands_separator: false},
+    {decimals: 0, kind: {type: "time", pattern: "h:mm:ss"}, thousands_separator: false},
+    {decimals: 0, kind: {type: "time", pattern: "hh:mm", code: "USD"}, thousands_separator: false},
+    {decimals: 1, kind: {type: "time", pattern: "hh:mm"}, thousands_separator: false},
+    {decimals: 0, kind: {type: "time", pattern: "[h]:mm"}, thousands_separator: true},
   ])("rejects malformed number-format projections %j", async format => {
     const {client, reply} = fixture();
     const pending = client.queryTable("tasks");
@@ -81,7 +110,7 @@ describe("public number-format requests", () => {
     client.close();
   });
 
-  it("rejects a number format on non-number columns", async () => {
+  it("rejects a number format on text columns", async () => {
     const {client, reply} = fixture();
     const pending = client.queryTable("tasks");
     reply("table", {...table, columns: [{...amount, field_type: "text", number_format: {decimals: 2, kind: {type: "plain"}, thousands_separator: true}}]});

@@ -1190,15 +1190,19 @@ function validateColumnNumberFormat(column: ColumnProjection): void {
   if (format === null || typeof format !== "object") {
     throw new Error("Invalid Worker column number format.");
   }
-  const kind = format.kind as { type?: unknown; code?: unknown } | null;
+  const kind = format.kind as { type?: unknown; code?: unknown; pattern?: unknown } | null;
   // Mirror Rust's closed wire: exact member sets on the format and each kind.
   const exactKeys = (value: object, keys: string[]) =>
     Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
   const validKind = kind !== null && typeof kind === "object" && (
     ((kind.type === "plain" || kind.type === "percent") && exactKeys(kind, ["type"])) ||
     (kind.type === "currency" && exactKeys(kind, ["type", "code"]) &&
-      typeof kind.code === "string" && /^[A-Z]{3}$/.test(kind.code)));
-  if (column.field_type !== "number" || !exactKeys(format, ["decimals", "kind", "thousands_separator"]) ||
+      typeof kind.code === "string" && /^[A-Z]{3}$/.test(kind.code)) ||
+    (kind.type === "time" && exactKeys(kind, ["type", "pattern"]) &&
+      typeof kind.pattern === "string" && ["h:mm", "hh:mm", "hh:mm:ss", "[h]:mm", "[h]:mm:ss"].includes(kind.pattern) &&
+      format.decimals === 0 && format.thousands_separator === false));
+  if ((column.field_type !== "number" && column.field_type !== "auto") ||
+      !exactKeys(format, ["decimals", "kind", "thousands_separator"]) ||
       !Number.isInteger(format.decimals) ||
       format.decimals < 0 || format.decimals > 10 || typeof format.thousands_separator !== "boolean" || !validKind) {
     throw new Error("Invalid Worker column number format.");
