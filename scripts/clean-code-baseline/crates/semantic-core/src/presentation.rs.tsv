@@ -1,0 +1,3 @@
+rule	path	item	ceiling
+body	crates/semantic-core/src/presentation.rs	<PresentationError as fmt::Display>::fmt	102
+branches	crates/semantic-core/src/presentation.rs	<PresentationError as fmt::Display>::fmt	22

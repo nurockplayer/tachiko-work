@@ -2,7 +2,7 @@
 //! supported formatting; the resident snapshot owns every value.
 use std::collections::{BTreeMap, BTreeSet};
 
-use tachiko_workspace_engine::{ColumnRef, Document, FieldRef, FieldType, Value};
+use tachiko_workspace_engine::{ColumnRef, Document, FieldId, FieldRef, FieldType, Value};
 
 use crate::interop_adapter::xlsx_cells::CachedErrors;
 use crate::interop_adapter::{
@@ -73,7 +73,10 @@ fn scalar_cell_mapping(value: Option<&Value>, column: &crate::ColumnSpec) -> boo
         None => !column.required,
         Some(Value::Text(_)) => column.field_type == FieldType::Text,
         Some(Value::Number(_)) => column.field_type == FieldType::Number,
-        Some(Value::Formula(_)) => matches!(column.field_type, FieldType::Number | FieldType::Date),
+        Some(Value::Formula(_)) => matches!(
+            column.field_type,
+            FieldType::Number | FieldType::Date | FieldType::Text
+        ),
         Some(Value::Boolean(_)) => column.field_type == FieldType::Boolean,
         Some(Value::Date(_)) => column.field_type == FieldType::Date,
         Some(Value::Reference(_)) => false,
@@ -164,6 +167,30 @@ fn collection_findings(
     }
 }
 
+fn xlsx_column_mapping(
+    sheet: &SourceSheet,
+    index: usize,
+    quoted: &str,
+    header_rows: usize,
+    field_type: &FieldType,
+) -> (String, ExportColumn) {
+    let letters = column_letters(index);
+    let has_footer = sheet
+        .layout
+        .export_footer
+        .get(index)
+        .is_some_and(|cell| cell.formula.is_some());
+    let rows = sheet.rows.len();
+    let mapping = ExportColumn::for_grid(
+        quoted,
+        &letters,
+        (header_rows, rows),
+        Some(field_type.clone()),
+    )
+    .with_footer(rows, has_footer);
+    (letters, mapping)
+}
+
 fn write_formulas(
     document: &Document,
     specs: &[&CollectionSpec],
@@ -176,15 +203,12 @@ fn write_formulas(
     let mut formula_counts = vec![0; specs.len()];
     for ((spec, sheet), count) in specs.iter().zip(sheets.iter()).zip(&mut formula_counts) {
         let quoted = sheet.name.replace('\'', "''");
-        let n = spec.entities.len();
-        let header_rows = usize::from(sheet.has_header);
+        let header_rows = usize::from(sheet.has_header) + sheet.layout.rows_above_header as usize;
         for (j, column) in spec.columns.iter().enumerate() {
-            let letters = column_letters(j);
-            let range = formula_column_range(&quoted, &letters, header_rows, n);
-            columns.insert(
-                ColumnRef::new(spec.summary.id.clone(), column.id.clone()),
-                ExportColumn::new(range, Some(column.field_type.clone())),
-            );
+            let (letters, mapping) =
+                xlsx_column_mapping(sheet, j, &quoted, header_rows, &column.field_type);
+            let reference = ColumnRef::new(spec.summary.id.clone(), column.id.clone());
+            columns.insert(reference, mapping);
             for (i, entity) in spec.entities.iter().enumerate() {
                 let value = document.entities[entity].fields.get(&column.id);
                 addresses.insert(
@@ -248,16 +272,6 @@ fn write_formulas(
             ledger.push(finding(FidelityCategory::Converted, "native_tables_formulas_written", &spec.summary.id,
                 "Formula cells export as Excel formulas over the exported cells, with their current computed value kept as the cached value.".into()));
         }
-    }
-}
-
-fn formula_column_range(sheet: &str, letters: &str, header_rows: usize, rows: usize) -> String {
-    if rows == 0 {
-        String::new()
-    } else {
-        let first = header_rows + 1;
-        let last = header_rows + rows;
-        format!("'{sheet}'!${letters}${first}:${letters}${last}")
     }
 }
 
@@ -350,6 +364,7 @@ fn project_sheet(
         ));
     }
     let mut headers = BTreeSet::new();
+    let source_layout = runtime.xlsx_source_layout(&spec.summary.id);
     let columns = spec
         .columns
         .iter()
@@ -369,30 +384,21 @@ fn project_sheet(
                     "CSV header could be interpreted as a spreadsheet formula; use typed XLSX.",
                 ));
             }
+            let label = source_layout
+                .filter(|_| !csv && !column.display_name_explicit)
+                .and_then(|layout| layout.headers.get(&column.id))
+                .unwrap_or(&column.display_name);
             let name = if csv {
-                mapped_name(&column.display_name, false, &mut headers)
+                mapped_name(label, false, &mut headers)
             } else {
-                native_tables_compatibility(
-                    NativeTablesCheck::Name {
-                        value: &column.display_name,
-                        worksheet: false,
-                        used: &mut headers,
-                        allocate: true,
-                    },
-                    &format!("collection {}/header/field {}", spec.summary.id, column.id),
-                )
-                .map_err(|finding| DesignerError::NativeTablesExport { finding })?
-                .name
+                xlsx_header(label, &mut headers, &spec.summary.id, &column.id)?
             };
-            if name != column.display_name {
+            if name != *label {
                 ledger.push(finding(
                     FidelityCategory::Converted,
                     "native_tables_header_name",
                     &format!("{}/{}", spec.summary.id, column.id),
-                    format!(
-                        "Header {:?} mapped to {name:?}; headers are never truncated.",
-                        column.display_name
-                    ),
+                    format!("Header {label:?} mapped to {name:?}; headers are never truncated."),
                 ));
             }
             Ok(SourceColumn {
@@ -413,16 +419,54 @@ fn project_sheet(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    project_sheet_rows(runtime, document, spec, format, (name, columns))
+}
+
+fn xlsx_header(
+    label: &str,
+    headers: &mut BTreeSet<String>,
+    collection: &str,
+    field: &FieldId,
+) -> Result<String, DesignerError> {
+    native_tables_compatibility(
+        NativeTablesCheck::Name {
+            value: label,
+            worksheet: false,
+            used: headers,
+            allocate: true,
+        },
+        &format!("collection {collection}/header/field {field}"),
+    )
+    .map(|checked| checked.name)
+    .map_err(|finding| DesignerError::NativeTablesExport { finding })
+}
+
+fn project_sheet_rows(
+    runtime: &DesignerRuntime,
+    document: &Document,
+    spec: &CollectionSpec,
+    format: ProjectionFormat,
+    (name, columns): (String, Vec<SourceColumn>),
+) -> Result<(SourceSheet, ProjectedFormulas), DesignerError> {
     let has_header =
         format != ProjectionFormat::Xlsx || !document.schemas[spec.summary.id.as_str()].headerless;
-    let (rows, formulas) = project_rows(runtime, document, spec, format, has_header)?;
-    let sheet = SourceSheet {
+    let (rows, mut formulas) = project_rows(runtime, document, spec, format, has_header)?;
+    let mut sheet = SourceSheet {
         name,
         has_header,
         columns,
         rows,
         layout: runtime.export_native_visibility(spec, format == ProjectionFormat::Csv),
     };
+    if format == ProjectionFormat::Xlsx {
+        let schema = &spec.summary.id;
+        runtime.add_xlsx_table_rows(
+            schema,
+            spec.columns.iter().map(|column| &column.id),
+            &mut sheet,
+            &mut formulas.errors,
+        );
+    }
     Ok((sheet, formulas))
 }
 

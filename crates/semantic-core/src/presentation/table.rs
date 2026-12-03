@@ -12,10 +12,20 @@ use super::{
 pub struct TablePresentation {
     pub title: Option<String>,
     pub footer: BTreeMap<FieldId, FooterAggregate>,
+    pub xlsx_source_layout: Option<XlsxSourceLayout>,
     pub column_styles: BTreeMap<FieldId, StyleId>,
     pub column_widths: BTreeMap<FieldId, u32>,
     pub hidden_rows: BTreeSet<EntityId>,
     pub hidden_fields: BTreeSet<FieldId>,
+}
+
+/// Original worksheet positions and header labels for an imported XLSX table.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct XlsxSourceLayout {
+    pub header_row: u32,
+    pub title_row: Option<u32>,
+    pub total_row: Option<u32>,
+    pub headers: BTreeMap<FieldId, String>,
 }
 
 pub(super) fn prune_table(
@@ -40,6 +50,17 @@ pub(super) fn prune_table(
     table
         .hidden_rows
         .retain(|entity| row_in_schema(document, schema_id, entity));
+    if let Some(layout) = &mut table.xlsx_source_layout {
+        layout
+            .headers
+            .retain(|field, _| schema.fields.contains_key(field));
+        if table.footer.is_empty() {
+            layout.total_row = None;
+        }
+        if layout.headers.is_empty() || (layout.header_row == 1 && layout.total_row.is_none()) {
+            table.xlsx_source_layout = None;
+        }
+    }
     (table != TablePresentation::default()).then_some(table)
 }
 
@@ -109,6 +130,12 @@ fn validate_table_targets(
         .chain(table.column_styles.keys())
         .chain(table.column_widths.keys())
         .chain(&table.hidden_fields)
+        .chain(
+            table
+                .xlsx_source_layout
+                .iter()
+                .flat_map(|layout| layout.headers.keys()),
+        )
     {
         if !schema.fields.contains_key(field) {
             return Err(PresentationError::MissingField {

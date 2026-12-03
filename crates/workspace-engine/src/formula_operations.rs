@@ -3,7 +3,11 @@
 //! These Rust shapes are in-process implementation details. They preserve the
 //! Accepted logical behavior without defining a public wire or SDK contract.
 
+mod reasoning_facts;
+mod scenario_admission;
+mod scenario_evaluation;
 mod scenario_formula_target;
+mod scenario_types;
 mod update_disclosure;
 
 use std::collections::BTreeSet;
@@ -21,7 +25,14 @@ use crate::patch_lifecycle::{
 use crate::{
     CalculationFailure, CalculationOutcome, Document, DocumentId, Expression, FieldRef, Number,
     SemanticChange, ValidationReport, Value, WorkspaceError, bind_formula_update_unbound,
-    calculate_complete, formula_inverse_restore_candidate, validation_report,
+    formula_inverse_restore_candidate,
+};
+
+use scenario_admission::admit_scenario_envelope;
+pub use scenario_types::{
+    NormalizedNumberOverride, NumberOverride, ScenarioEnvelopeError, ScenarioEvaluation,
+    ScenarioFormulaComparison, ScenarioImpact, ScenarioOutcome, ScenarioOverrideFailure,
+    ScenarioRequest, ScenarioResult, ScenarioTargetOutcome, ScenarioTargetResult,
 };
 
 /// Current finite scenario envelope profile. The exact threshold is
@@ -116,70 +127,6 @@ pub struct FormulaReasoningResult {
     pub outcome: FormulaReasoningOutcome,
 }
 
-/// Request-local override representation admitted into an ADR-0018 Number.
-#[derive(Clone, Debug, PartialEq)]
-pub struct NumberOverride {
-    pub target: FieldRef,
-    pub value: f64,
-}
-
-impl NumberOverride {
-    #[must_use]
-    pub fn new(target: FieldRef, value: f64) -> Self {
-        Self { target, value }
-    }
-}
-
-/// One normalized typed Number override preserving request order.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NormalizedNumberOverride {
-    pub target: FieldRef,
-    pub value: Number,
-}
-
-/// Exact-snapshot scenario request. Membership is deliberately absent.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ScenarioRequest {
-    pub overrides: Vec<NumberOverride>,
-    pub requested_targets: Vec<FieldRef>,
-}
-
-impl ScenarioRequest {
-    #[must_use]
-    pub fn new(overrides: Vec<NumberOverride>, requested_targets: Vec<FieldRef>) -> Self {
-        Self {
-            overrides,
-            requested_targets,
-        }
-    }
-
-    /// Admit only the disclosure-independent request envelope.
-    ///
-    /// Hosts may call this before dereferencing a source snapshot. The Query
-    /// boundary repeats the same admission before using the request.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ScenarioEnvelopeError`] when the request exceeds the bounded
-    /// profile, repeats an override target, or contains a non-finite Number.
-    pub fn admit_envelope(&self) -> Result<(), ScenarioEnvelopeError> {
-        admit_scenario_envelope(self).map(|_| ())
-    }
-}
-
-/// Disclosure-independent request-local scenario admission failure.
-#[derive(Clone, Debug, Error, PartialEq)]
-pub enum ScenarioEnvelopeError {
-    #[error("scenario has too many overrides")]
-    TooManyOverrides,
-    #[error("scenario has too many requested targets")]
-    TooManyTargets,
-    #[error("scenario override target '{target}' occurs more than once")]
-    DuplicateOverride { target: FieldRef },
-    #[error("scenario override for '{target}' is not a finite Number")]
-    NonFiniteOverride { target: FieldRef },
-}
-
 /// Formula/scenario boundary error before a safe structured semantic result.
 #[derive(Debug, Error)]
 pub enum FormulaOperationError {
@@ -189,73 +136,11 @@ pub enum FormulaOperationError {
     Lifecycle(#[from] PatchLifecycleError),
 }
 
-/// Authorized semantic classification failure for one override.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ScenarioOverrideFailure {
-    UnresolvedTarget {
-        target: FieldRef,
-    },
-    UnsupportedKind {
-        target: FieldRef,
-        actual: SemanticValueKind,
-    },
-}
-
-/// Formula comparison for one supported requested target.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ScenarioFormulaComparison {
-    pub expression: Expression,
-    pub direct_inputs: Vec<FieldRef>,
-    pub direct_dependents: Vec<FieldRef>,
-    pub baseline: FormulaCalculationOutcome,
-    pub candidate: FormulaCalculationOutcome,
-}
-
-/// Exactly one disclosure-safe outcome for one normalized requested target.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ScenarioTargetOutcome {
-    Formula(ScenarioFormulaComparison),
-    UnresolvedTarget,
-    UnsupportedKind { actual: SemanticValueKind },
-    DisclosureDenied,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ScenarioTargetResult {
-    pub target: FieldRef,
-    pub outcome: ScenarioTargetOutcome,
-}
-
-/// Existing diff-derived scenario impact. Absence never claims an empty set.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ScenarioImpact {
-    pub changed_fields: Vec<FieldRef>,
-    pub affected_fields: Vec<FieldRef>,
-}
-
-/// Authoritative baseline/candidate evaluation over one transient candidate.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ScenarioEvaluation {
-    /// Complete reports are projected only with document-wide Query coverage.
-    pub baseline_validation: Option<ValidationReport>,
-    pub candidate_validation: Option<ValidationReport>,
-    pub impact: Option<ScenarioImpact>,
-    pub targets: Vec<ScenarioTargetResult>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum ScenarioOutcome {
-    InvalidOverrides(Vec<ScenarioOverrideFailure>),
-    Evaluated(ScenarioEvaluation),
-}
-
-/// Scenario result preserving exact source and normalized override evidence.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ScenarioResult {
-    pub document: DocumentId,
-    pub context: FormulaQueryContext,
-    pub normalized_overrides: Vec<NormalizedNumberOverride>,
-    pub outcome: ScenarioOutcome,
+#[derive(Clone, Copy)]
+struct ScenarioEvaluationContext<'a> {
+    document_scope: &'a DocumentScopeId,
+    document: &'a Document,
+    principal: &'a PrincipalId,
 }
 
 struct ScenarioTargetProjection<'a> {
@@ -333,6 +218,21 @@ impl FormulaInverseRestoreRequest {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FormulaReasoningSubject<'a> {
+    document_scope: &'a DocumentScopeId,
+    document: &'a Document,
+    target: &'a FieldRef,
+    principal: &'a PrincipalId,
+}
+
+#[derive(Clone, Copy)]
+struct ValidationDisclosureInputs<'a> {
+    document_scope: &'a DocumentScopeId,
+    source_document: &'a Document,
+    principal: &'a PrincipalId,
+}
+
 impl PatchLifecycle {
     /// Query one formula through existing formula, validation, and Grant authority.
     ///
@@ -368,7 +268,7 @@ impl PatchLifecycle {
             });
         };
 
-        let mut requirements = BTreeSet::from([self.field_or_document_requirement(
+        let requirements = BTreeSet::from([self.field_or_document_requirement(
             document_scope,
             document,
             OperationFamily::FormulaReasoning,
@@ -379,53 +279,17 @@ impl PatchLifecycle {
                 let Value::Formula(expression) = formula else {
                     unreachable!("formula reasoning applicability checked above")
                 };
-                let calculation = calculate_complete(document);
-                let direct_inputs = calculation_dependencies_of(&calculation, target)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                let direct_dependents = calculation_direct_dependents(&calculation, target);
-                let affected_subjects = calculation_affected_by(&calculation, target);
-                for field in direct_inputs
-                    .iter()
-                    .chain(&direct_dependents)
-                    .chain(&affected_subjects)
-                {
-                    requirements.insert(self.field_or_document_requirement(
+                FormulaReasoningOutcome::Formula(self.formula_reasoning_facts(
+                    FormulaReasoningSubject {
                         document_scope,
                         document,
-                        OperationFamily::FormulaReasoning,
-                        field,
-                    ));
-                }
-                let calculation = calculation_for(&calculation, target);
-                for field in calculation_evidence_subjects(&calculation) {
-                    requirements.insert(self.field_or_document_requirement(
-                        document_scope,
-                        document,
-                        OperationFamily::FormulaReasoning,
-                        &field,
-                    ));
-                }
-                self.require_query_projection(principal, &requirements, now)?;
-                let report = validation_report(document);
-                let complete_validation = self.complete_validation_projection(
-                    document_scope,
-                    document,
-                    OperationFamily::FormulaReasoning,
-                    principal,
+                        target,
+                        principal,
+                    },
+                    requirements,
+                    expression,
                     now,
-                    report,
-                );
-                FormulaReasoningOutcome::Formula(FormulaReasoningFacts {
-                    target: target.clone(),
-                    expression: expression.clone(),
-                    direct_inputs,
-                    direct_dependents,
-                    affected_subjects,
-                    calculation,
-                    validation_report: complete_validation,
-                })
+                )?)
             }
             other => {
                 self.require_query_projection(principal, &requirements, now)?;
@@ -464,22 +328,20 @@ impl PatchLifecycle {
         let (current_revision, validator_configuration) = trusted_source;
         let context =
             FormulaQueryContext::trusted(current_revision.clone(), validator_configuration);
-        self.require_scenario_source_query(
+        let evaluation_context = ScenarioEvaluationContext {
             document_scope,
             document,
+            principal,
+        };
+        self.require_scenario_source_query(
+            evaluation_context,
             &normalized_overrides,
             &requested_targets,
-            principal,
             now,
         )?;
 
-        let override_failures = self.authorize_and_classify_overrides(
-            document_scope,
-            document,
-            &normalized_overrides,
-            principal,
-            now,
-        )?;
+        let override_failures =
+            self.authorize_and_classify_overrides(evaluation_context, &normalized_overrides, now)?;
         if !override_failures.is_empty() {
             return Ok(ScenarioResult {
                 document: document.id.clone(),
@@ -492,72 +354,13 @@ impl PatchLifecycle {
         let candidate = scenario_candidate(document, &normalized_overrides)
             .map_err(|()| PatchLifecycleError::ScopeDerivationFailed)?;
 
-        let baseline_calculation = calculate_complete(document);
-        let candidate_calculation = calculate_complete(&candidate);
-        let baseline_report = validation_report(document);
-        let candidate_report = validation_report(&candidate);
-        let mut impact = scenario_impact(document, &candidate);
-        if let Some(projected) = &impact {
-            let requirements = projected
-                .changed_fields
-                .iter()
-                .chain(&projected.affected_fields)
-                .map(|field| {
-                    self.field_or_document_requirement(
-                        document_scope,
-                        document,
-                        OperationFamily::NumberOverrideScenario,
-                        field,
-                    )
-                })
-                .collect::<BTreeSet<_>>();
-            if self.authorize_query(principal, &requirements, now).is_err() {
-                impact = None;
-            }
-        }
-
-        let baseline_validation = self.complete_validation_projection(
-            document_scope,
-            document,
-            OperationFamily::NumberOverrideScenario,
-            principal,
-            now,
-            baseline_report,
-        );
-        let candidate_validation = self.complete_validation_projection(
-            document_scope,
-            document,
-            OperationFamily::NumberOverrideScenario,
-            principal,
-            now,
-            candidate_report,
-        );
-        let target_projection = ScenarioTargetProjection {
-            document_scope,
-            document,
-            principal,
-            now,
-            baseline: &baseline_calculation,
-            candidate: &candidate_calculation,
-        };
-        let targets = requested_targets
-            .into_iter()
-            .map(|target| ScenarioTargetResult {
-                outcome: self.scenario_target_outcome(&target_projection, &target),
-                target,
-            })
-            .collect::<Vec<_>>();
-
+        let evaluation =
+            self.evaluate_scenario(evaluation_context, now, &candidate, requested_targets);
         Ok(ScenarioResult {
             document: document.id.clone(),
             context,
             normalized_overrides,
-            outcome: ScenarioOutcome::Evaluated(ScenarioEvaluation {
-                baseline_validation,
-                candidate_validation,
-                impact,
-                targets,
-            }),
+            outcome: ScenarioOutcome::Evaluated(evaluation),
         })
     }
 
@@ -703,137 +506,6 @@ impl PatchLifecycle {
         )
     }
 
-    fn authorize_and_classify_overrides(
-        &self,
-        document_scope: &DocumentScopeId,
-        document: &Document,
-        overrides: &[NormalizedNumberOverride],
-        principal: &PrincipalId,
-        now: TrustedInstant,
-    ) -> Result<Vec<ScenarioOverrideFailure>, FormulaOperationError> {
-        let requirements = overrides
-            .iter()
-            .map(|overrode| {
-                self.field_requirement(
-                    document,
-                    OperationFamily::NumberOverrideScenario,
-                    &overrode.target,
-                )
-                .unwrap_or_else(|_| {
-                    document_requirement(
-                        document_scope,
-                        document,
-                        OperationFamily::NumberOverrideScenario,
-                    )
-                })
-            })
-            .collect::<BTreeSet<_>>();
-        self.require_query_projection(principal, &requirements, now)?;
-        Ok(overrides
-            .iter()
-            .filter_map(|overrode| match field_value(document, &overrode.target) {
-                None => Some(ScenarioOverrideFailure::UnresolvedTarget {
-                    target: overrode.target.clone(),
-                }),
-                Some(value) if number_override_target_is_applicable(value) => None,
-                Some(value) => Some(ScenarioOverrideFailure::UnsupportedKind {
-                    target: overrode.target.clone(),
-                    actual: value_kind(value),
-                }),
-            })
-            .collect())
-    }
-
-    fn require_scenario_source_query(
-        &self,
-        document_scope: &DocumentScopeId,
-        document: &Document,
-        overrides: &[NormalizedNumberOverride],
-        requested_targets: &[FieldRef],
-        principal: &PrincipalId,
-        now: TrustedInstant,
-    ) -> Result<(), FormulaOperationError> {
-        if !overrides.is_empty() {
-            return Ok(());
-        }
-        let requirements = if requested_targets.is_empty() {
-            document_requirements(
-                document_scope,
-                document,
-                OperationFamily::NumberOverrideScenario,
-            )
-        } else {
-            requested_targets
-                .iter()
-                .map(|target| {
-                    self.field_or_document_requirement(
-                        document_scope,
-                        document,
-                        OperationFamily::NumberOverrideScenario,
-                        target,
-                    )
-                })
-                .collect()
-        };
-        if requirements.iter().any(|requirement| {
-            self.authorize_query(principal, &BTreeSet::from([requirement.clone()]), now)
-                .is_ok()
-        }) {
-            Ok(())
-        } else {
-            Err(FormulaOperationError::Lifecycle(
-                PatchLifecycleError::DisclosureDenied,
-            ))
-        }
-    }
-
-    fn scenario_target_outcome(
-        &self,
-        projection: &ScenarioTargetProjection<'_>,
-        target: &FieldRef,
-    ) -> ScenarioTargetOutcome {
-        let Some(value) = field_value(projection.document, target) else {
-            let requirement = BTreeSet::from([document_requirement(
-                projection.document_scope,
-                projection.document,
-                OperationFamily::NumberOverrideScenario,
-            )]);
-            return if self
-                .authorize_query(projection.principal, &requirement, projection.now)
-                .is_ok()
-            {
-                ScenarioTargetOutcome::UnresolvedTarget
-            } else {
-                ScenarioTargetOutcome::DisclosureDenied
-            };
-        };
-        let Ok(target_requirement) = self.field_requirement(
-            projection.document,
-            OperationFamily::NumberOverrideScenario,
-            target,
-        ) else {
-            return ScenarioTargetOutcome::DisclosureDenied;
-        };
-        let Value::Formula(expression) = value else {
-            return if self
-                .authorize_query(
-                    projection.principal,
-                    &BTreeSet::from([target_requirement]),
-                    projection.now,
-                )
-                .is_ok()
-            {
-                ScenarioTargetOutcome::UnsupportedKind {
-                    actual: value_kind(value),
-                }
-            } else {
-                ScenarioTargetOutcome::DisclosureDenied
-            };
-        };
-
-        self.scenario_formula_target_outcome(projection, target, target_requirement, expression)
-    }
-
     fn field_requirement(
         &self,
         document: &Document,
@@ -933,59 +605,17 @@ impl PatchLifecycle {
 
     fn complete_validation_projection(
         &self,
-        document_scope: &DocumentScopeId,
-        document: &Document,
+        inputs: ValidationDisclosureInputs<'_>,
         family: OperationFamily,
-        principal: &PrincipalId,
         now: TrustedInstant,
         report: ValidationReport,
     ) -> Option<ValidationReport> {
-        let requirements = document_requirements(document_scope, document, family);
-        self.authorize_query(principal, &requirements, now)
+        let requirements =
+            document_requirements(inputs.document_scope, inputs.source_document, family);
+        self.authorize_query(inputs.principal, &requirements, now)
             .is_ok()
             .then_some(report)
     }
-}
-
-fn admit_scenario_envelope(
-    request: &ScenarioRequest,
-) -> Result<(Vec<NormalizedNumberOverride>, Vec<FieldRef>), ScenarioEnvelopeError> {
-    if request.overrides.len() > MAX_SCENARIO_OVERRIDES {
-        return Err(ScenarioEnvelopeError::TooManyOverrides);
-    }
-    if request.requested_targets.len() > MAX_SCENARIO_TARGETS {
-        return Err(ScenarioEnvelopeError::TooManyTargets);
-    }
-    let mut seen = BTreeSet::new();
-    for overrode in &request.overrides {
-        if !seen.insert(overrode.target.clone()) {
-            return Err(ScenarioEnvelopeError::DuplicateOverride {
-                target: overrode.target.clone(),
-            });
-        }
-    }
-    let normalized = request
-        .overrides
-        .iter()
-        .map(|overrode| {
-            Number::new(overrode.value)
-                .map(|value| NormalizedNumberOverride {
-                    target: overrode.target.clone(),
-                    value,
-                })
-                .map_err(|_| ScenarioEnvelopeError::NonFiniteOverride {
-                    target: overrode.target.clone(),
-                })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let targets = request
-        .requested_targets
-        .iter()
-        .cloned()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    Ok((normalized, targets))
 }
 
 fn field_value<'document>(
@@ -1062,13 +692,6 @@ fn calculation_direct_dependents(outcome: &CalculationOutcome, target: &FieldRef
         CalculationOutcome::Failed(failures) => failures.direct_dependents(target),
     };
     dependents.into_iter().collect()
-}
-
-fn calculation_affected_by(outcome: &CalculationOutcome, target: &FieldRef) -> Vec<FieldRef> {
-    match outcome {
-        CalculationOutcome::Complete(calculation) => calculation.affected_by(target),
-        CalculationOutcome::Failed(failures) => failures.affected_by(target),
-    }
 }
 
 /// The projected calculation outcome of one field.

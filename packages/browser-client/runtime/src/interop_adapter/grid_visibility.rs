@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, fmt::Write};
 
-use super::SummaryRow;
+use super::{SourceCell, SummaryRow};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -288,12 +288,24 @@ pub(super) fn capacity_grid_tag(
     }
 }
 
+/// A recognized title in column A, at its 1-based source row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceTitle {
+    pub row: u32,
+    pub text: String,
+}
+
 /// Where the imported grid sat in the source worksheet.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SourceLayout {
-    /// Source rows above the header that were not imported (title or blank rows).
+    /// Source rows above the header, including the title and blank rows.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rows_above_header: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<SourceTitle>,
+    /// Live footer cells generated for XLSX output, outside the data rows.
+    #[serde(skip)]
+    pub export_footer: Vec<SourceCell>,
     /// A trailing summary row recognised and left out of the data rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary_row: Option<SummaryRow>,

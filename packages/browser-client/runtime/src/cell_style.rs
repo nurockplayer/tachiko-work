@@ -54,6 +54,14 @@ fn deserialize_fill_color<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(deserializer)
 }
 
+#[derive(Clone, Copy)]
+struct CellStyleContext<'a> {
+    schema: &'a SchemaId,
+    entity: &'a EntityId,
+    field: &'a FieldId,
+    edges: [bool; 4],
+}
+
 impl DesignerRuntime {
     pub(super) fn cell_styling_capability(&self, spec: &CollectionSpec) -> CellStylingCapability {
         if spec.native_table_rows
@@ -118,46 +126,55 @@ impl DesignerRuntime {
             let change = resolve_toggle(&candidate, &schema, &entities, &fields, change);
             for (row, entity) in entities.iter().enumerate() {
                 for (column, field) in fields.iter().enumerate() {
-                    let mut style = cell_override(&candidate, entity, field);
-                    match &change {
-                        CellStyleChange::Bold { value } => style.bold = Some(*value),
-                        CellStyleChange::Italic { value } => style.italic = Some(*value),
-                        CellStyleChange::Fill { color } => {
-                            style.fill = color
-                                .as_ref()
-                                .map(|color| CellFill::Solid(color.clone()))
-                                .or_else(|| {
-                                    self.clear_inherited_fill(&candidate, &schema, entity, field)
-                                });
-                        }
-                        CellStyleChange::NumberFormat { format } => {
-                            style.number_format = Some(format.clone());
-                        }
-                        CellStyleChange::Border { target, value } => {
-                            let borders =
-                                self.effective_borders(&candidate, &schema, entity, field);
-                            style.borders = Some(edit_borders(
-                                &borders,
-                                *target,
-                                *value,
-                                [
-                                    row == 0,
-                                    column + 1 == fields.len(),
-                                    row + 1 == entities.len(),
-                                    column == 0,
-                                ],
-                            ));
-                        }
-                        CellStyleChange::ToggleBold | CellStyleChange::ToggleItalic => {
-                            unreachable!()
-                        }
-                    }
+                    let cell = CellStyleContext {
+                        schema: &schema,
+                        entity,
+                        field,
+                        edges: [
+                            row == 0,
+                            column + 1 == fields.len(),
+                            row + 1 == entities.len(),
+                            column == 0,
+                        ],
+                    };
+                    let style = self.apply_resolved_cell_style(&candidate, cell, &change);
                     put_cell(&mut candidate, entity, field, style)?;
                 }
             }
         }
         compact_palette(&mut candidate);
         self.record_presentation_change(expected, candidate)
+    }
+
+    fn apply_resolved_cell_style(
+        &self,
+        candidate: &PresentationStore,
+        cell: CellStyleContext<'_>,
+        change: &CellStyleChange,
+    ) -> CellStyle {
+        let mut style = cell_override(candidate, cell.entity, cell.field);
+        match change {
+            CellStyleChange::Bold { value } => style.bold = Some(*value),
+            CellStyleChange::Italic { value } => style.italic = Some(*value),
+            CellStyleChange::Fill { color } => {
+                style.fill = color
+                    .as_ref()
+                    .map(|color| CellFill::Solid(color.clone()))
+                    .or_else(|| {
+                        self.clear_inherited_fill(candidate, cell.schema, cell.entity, cell.field)
+                    });
+            }
+            CellStyleChange::NumberFormat { format } => {
+                style.number_format = Some(format.clone());
+            }
+            CellStyleChange::Border { target, value } => {
+                let borders =
+                    self.effective_borders(candidate, cell.schema, cell.entity, cell.field);
+                style.borders = Some(edit_borders(&borders, *target, *value, cell.edges));
+            }
+            CellStyleChange::ToggleBold | CellStyleChange::ToggleItalic => unreachable!(),
+        }
+        style
     }
 
     pub(super) fn record_presentation_change(

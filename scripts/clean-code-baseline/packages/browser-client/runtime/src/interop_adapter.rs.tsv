@@ -1,0 +1,108 @@
+rule	path	item	ceiling
+args	packages/browser-client/runtime/src/interop_adapter.rs	xlsx_attempted_data_rows	6
+body	packages/browser-client/runtime/src/interop_adapter.rs	capacity_plain_values	68
+body	packages/browser-client/runtime/src/interop_adapter.rs	compatible_formula	69
+body	packages/browser-client/runtime/src/interop_adapter.rs	conditional_admission	67
+body	packages/browser-client/runtime/src/interop_adapter.rs	export_csv_for_profile	94
+body	packages/browser-client/runtime/src/interop_adapter.rs	export_xlsx_for_profile	215
+body	packages/browser-client/runtime/src/interop_adapter.rs	formula_admission	77
+body	packages/browser-client/runtime/src/interop_adapter.rs	import_csv_profile	176
+body	packages/browser-client/runtime/src/interop_adapter.rs	import_xlsx_profile	483
+body	packages/browser-client/runtime/src/interop_adapter.rs	lookup_admission	91
+body	packages/browser-client/runtime/src/interop_adapter.rs	lookup_call	67
+body	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_compatibility	336
+body	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_xlsx_number_findings	80
+body	packages/browser-client/runtime/src/interop_adapter.rs	parse_styles	101
+body	packages/browser-client/runtime/src/interop_adapter.rs	parse_xml_profile	240
+body	packages/browser-client/runtime/src/interop_adapter.rs	root_inventory	88
+body	packages/browser-client/runtime/src/interop_adapter.rs	unsupported_formula_function	83
+body	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_for_profile	141
+body	packages/browser-client/runtime/src/interop_adapter.rs	validate_text_capacity	81
+body	packages/browser-client/runtime/src/interop_adapter.rs	validate_xlsx_compatibility	71
+branches	packages/browser-client/runtime/src/interop_adapter.rs	archive	17
+branches	packages/browser-client/runtime/src/interop_adapter.rs	builtin_format	29
+branches	packages/browser-client/runtime/src/interop_adapter.rs	c_unknown	25
+branches	packages/browser-client/runtime/src/interop_adapter.rs	call_argument	18
+branches	packages/browser-client/runtime/src/interop_adapter.rs	cap_ledger	15
+branches	packages/browser-client/runtime/src/interop_adapter.rs	capacity_plain_bindings	14
+branches	packages/browser-client/runtime/src/interop_adapter.rs	capacity_plain_node	29
+branches	packages/browser-client/runtime/src/interop_adapter.rs	capacity_plain_parts	18
+branches	packages/browser-client/runtime/src/interop_adapter.rs	capacity_plain_values	41
+branches	packages/browser-client/runtime/src/interop_adapter.rs	cell_value	22
+branches	packages/browser-client/runtime/src/interop_adapter.rs	compatible_formula	47
+branches	packages/browser-client/runtime/src/interop_adapter.rs	conditional_admission	27
+branches	packages/browser-client/runtime/src/interop_adapter.rs	conditional_shape	21
+branches	packages/browser-client/runtime/src/interop_adapter.rs	contains_lookup_call	35
+branches	packages/browser-client/runtime/src/interop_adapter.rs	criterion_form	14
+branches	packages/browser-client/runtime/src/interop_adapter.rs	date_admission	14
+branches	packages/browser-client/runtime/src/interop_adapter.rs	decode_xstring	14
+branches	packages/browser-client/runtime/src/interop_adapter.rs	export_csv_for_profile	22
+branches	packages/browser-client/runtime/src/interop_adapter.rs	export_xlsx_for_profile	41
+branches	packages/browser-client/runtime/src/interop_adapter.rs	formula_admission	101
+branches	packages/browser-client/runtime/src/interop_adapter.rs	future_ooxml_formula	39
+branches	packages/browser-client/runtime/src/interop_adapter.rs	import_csv_profile	63
+branches	packages/browser-client/runtime/src/interop_adapter.rs	import_xlsx_profile	172
+branches	packages/browser-client/runtime/src/interop_adapter.rs	infer_column_number_format	30
+branches	packages/browser-client/runtime/src/interop_adapter.rs	inventory_workbook_children	22
+branches	packages/browser-client/runtime/src/interop_adapter.rs	inventory_worksheet_children	17
+branches	packages/browser-client/runtime/src/interop_adapter.rs	lookup_admission	33
+branches	packages/browser-client/runtime/src/interop_adapter.rs	lookup_call	24
+branches	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_compatibility	140
+branches	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_xlsx_number_findings	50
+branches	packages/browser-client/runtime/src/interop_adapter.rs	parse_xml_profile	123
+branches	packages/browser-client/runtime/src/interop_adapter.rs	plain_tag	34
+branches	packages/browser-client/runtime/src/interop_adapter.rs	refuse_foreign_aggregates	16
+branches	packages/browser-client/runtime/src/interop_adapter.rs	root_inventory	39
+branches	packages/browser-client/runtime/src/interop_adapter.rs	split_arguments	19
+branches	packages/browser-client/runtime/src/interop_adapter.rs	summary_cells	16
+branches	packages/browser-client/runtime/src/interop_adapter.rs	top_level_colon	14
+branches	packages/browser-client/runtime/src/interop_adapter.rs	unsupported_formula_function	87
+branches	packages/browser-client/runtime/src/interop_adapter.rs	validate_capacity_source_inspection	13
+branches	packages/browser-client/runtime/src/interop_adapter.rs	validate_import_geometry_profile	14
+branches	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_for_profile	91
+branches	packages/browser-client/runtime/src/interop_adapter.rs	validate_text_capacity	53
+branches	packages/browser-client/runtime/src/interop_adapter.rs	validate_xlsx_compatibility	19
+branches	packages/browser-client/runtime/src/interop_adapter.rs	validate_zip_directory	14
+branches	packages/browser-client/runtime/src/interop_adapter.rs	xlsx_attempted_data_rows	19
+depth	packages/browser-client/runtime/src/interop_adapter.rs	compatible_formula	8
+depth	packages/browser-client/runtime/src/interop_adapter.rs	contains_lookup_call	6
+depth	packages/browser-client/runtime/src/interop_adapter.rs	decode_xstring	4
+depth	packages/browser-client/runtime/src/interop_adapter.rs	export_xlsx_for_profile	4
+depth	packages/browser-client/runtime/src/interop_adapter.rs	formula_admission	8
+depth	packages/browser-client/runtime/src/interop_adapter.rs	future_ooxml_formula	6
+depth	packages/browser-client/runtime/src/interop_adapter.rs	import_csv_profile	7
+depth	packages/browser-client/runtime/src/interop_adapter.rs	import_xlsx_profile	8
+depth	packages/browser-client/runtime/src/interop_adapter.rs	infer_column_number_format	4
+depth	packages/browser-client/runtime/src/interop_adapter.rs	inventory_workbook_children	4
+depth	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_compatibility	4
+depth	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_xlsx_number_findings	6
+depth	packages/browser-client/runtime/src/interop_adapter.rs	parse_xml_profile	6
+depth	packages/browser-client/runtime/src/interop_adapter.rs	refuse_foreign_aggregates	5
+depth	packages/browser-client/runtime/src/interop_adapter.rs	unsupported_formula_function	7
+depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_capacity_source_inspection	4
+depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_for_profile	5
+depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_text_capacity	5
+depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_xlsx_compatibility	4
+file	packages/browser-client/runtime/src/interop_adapter.rs		6384
+inline-test	packages/browser-client/runtime/src/interop_adapter.rs	capacity_proof_tests[cfg(test)]	309
+inline-test	packages/browser-client/runtime/src/interop_adapter.rs	column_number_format_inference_tests[cfg(test)]	47
+inline-test	packages/browser-client/runtime/src/interop_adapter.rs	future_ooxml_tests[cfg(test)]	43
+inline-test	packages/browser-client/runtime/src/interop_adapter.rs	ledger_cap_tests[cfg(test)]	263
+inline-test	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_output_tests[cfg(test)]	988
+inline-test	packages/browser-client/runtime/src/interop_adapter.rs	xstring_tests[cfg(test)]	233
+pub	packages/browser-client/runtime/src/interop_adapter.rs		81
+reason	packages/browser-client/runtime/src/interop_adapter.rs	CellStyle allow(clippy::struct_excessive_bools)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	date_from_serial allow(clippy::cast_possible_truncation,clippy::float_cmp)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	export_xlsx allow(clippy::format_push_string,clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	export_xlsx_for_profile allow(clippy::format_push_string,clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	formula_admission allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	import_csv_profile allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	import_xlsx_profile allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_compatibility allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_output_tests[cfg(test)]::native_tables_compatibility_cell_inventory_boundaries allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_output_tests[cfg(test)]::native_tables_compatibility_name_inventory_boundaries allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_output_tests[cfg(test)]::native_tables_torture_workbook_for_independent_reader allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	parse_xml_profile allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	root_inventory allow(clippy::case_sensitive_file_extension_comparisons)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	unsupported_formula_function allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_for_profile allow(clippy::too_many_lines)	1

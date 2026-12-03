@@ -194,7 +194,7 @@ fn fixture(rows: usize, columns: usize, mixed: bool) -> (Vec<u8>, ImportSelectio
         .map(|t| match t {
             ImportFieldType::Number => "number".into(),
             ImportFieldType::Text => "text".into(),
-            ImportFieldType::Boolean | ImportFieldType::Date => {
+            ImportFieldType::Boolean | ImportFieldType::Date | ImportFieldType::Auto => {
                 unreachable!("fixture selects only Text and Number")
             }
         })
@@ -228,7 +228,7 @@ fn fixture(rows: usize, columns: usize, mixed: bool) -> (Vec<u8>, ImportSelectio
                             format!("000{r:05}_{c}")
                         },
                     },
-                    ImportFieldType::Boolean | ImportFieldType::Date => {
+                    ImportFieldType::Boolean | ImportFieldType::Date | ImportFieldType::Auto => {
                         unreachable!("fixture selects only Text and Number")
                     }
                 })
@@ -313,26 +313,30 @@ fn project_bytes(runtime: &DesignerRuntime, carrier: &str) -> Vec<u8> {
     }
 }
 
-#[allow(clippy::too_many_arguments)] // Each argument is an explicit member of the retained-source snapshot.
+#[derive(Clone, Copy)]
+struct RetainedSnapshot<'a> {
+    occurrence: &'a OccurrenceProjection,
+    table: &'a TableProjection,
+    exports: &'a [Vec<u8>; 2],
+    project: &'a [u8],
+}
+
 fn assert_resident_unchanged(
     resident: &mut Option<DesignerRuntime>,
     collection: &str,
     expected: &Expected,
-    occurrence: &OccurrenceProjection,
-    table_before: &TableProjection,
-    exports_before: &[Vec<u8>; 2],
+    snapshot: RetainedSnapshot<'_>,
     carrier: &str,
-    project_before: &[u8],
 ) {
     let runtime = resident.as_mut().unwrap();
-    assert_eq!(runtime.observe_occurrence(), occurrence.clone());
-    assert_eq!(table(runtime, collection), table_before.clone());
+    assert_eq!(runtime.observe_occurrence(), snapshot.occurrence.clone());
+    assert_eq!(table(runtime, collection), snapshot.table.clone());
     verify(&table(runtime, collection), expected);
     assert_eq!(
         exports(runtime, &expected.metadata).as_slice(),
-        exports_before.as_slice()
+        snapshot.exports.as_slice()
     );
-    assert_eq!(project_bytes(runtime, carrier), project_before);
+    assert_eq!(project_bytes(runtime, carrier), snapshot.project);
 }
 
 fn publish(runtime: &mut DesignerRuntime, request: DesignerRequest) {
@@ -454,14 +458,10 @@ fn ordinary_native_65_to_64_preserves_history() {
     assert_eq!(table(runtime, &collection).rows.len(), 64);
 }
 
-#[test]
-#[allow(clippy::too_many_lines)] // One full atomic-refusal and retained-history acceptance trace.
-fn native_required_mixed_65_to_64_refusal_preserves_resident_and_history() {
+fn open_oversized_required_mixed_document(resident: &mut Option<DesignerRuntime>) -> String {
     let bytes = to_canonical_string(&native_required_mixed_document(65, 1_200)).unwrap();
-    let mut resident = None;
-    let opened =
-        tachiko_designer_runtime::open_local_document(&mut resident, bytes.as_bytes(), FRESH)
-            .expect("native required mixed 65-row source must be admitted");
+    let opened = tachiko_designer_runtime::open_local_document(resident, bytes.as_bytes(), FRESH)
+        .expect("native required mixed 65-row source must be admitted");
     assert_eq!(opened.table.rows.len(), 65);
     let collection = opened.bootstrap.default_collection.clone();
     let opened_wire = serde_json::to_vec(&json!({
@@ -473,7 +473,13 @@ fn native_required_mixed_65_to_64_refusal_preserves_resident_and_history() {
         opened_wire.len() > 65_536,
         "native candidate must exercise actual complete Opened capacity"
     );
+    collection
+}
 
+#[test]
+fn native_required_mixed_65_to_64_refusal_preserves_resident_and_history() {
+    let mut resident = None;
+    let collection = open_oversized_required_mixed_document(&mut resident);
     let runtime = resident.as_mut().unwrap();
     let original = table(runtime, &collection);
     let target = original.rows[0]
@@ -530,6 +536,10 @@ fn native_required_mixed_65_to_64_refusal_preserves_resident_and_history() {
         saved_before
     );
 
+    assert_required_mixed_history_replay(runtime, &collection);
+}
+
+fn assert_required_mixed_history_replay(runtime: &mut DesignerRuntime, collection: &str) {
     for (redo, expected_text) in [
         (true, "history-two"),
         (false, "history-one"),
@@ -549,7 +559,7 @@ fn native_required_mixed_65_to_64_refusal_preserves_resident_and_history() {
         };
         publish(runtime, request);
         assert!(matches!(
-            &table(runtime, &collection).rows[0]
+            &table(runtime, collection).rows[0]
                 .fields
                 .iter()
                 .find(|field| field.target.field == "text")
@@ -722,6 +732,12 @@ fn native_rectangular_capacity_complete_lifecycle() {
                 let table_before = table(runtime, &collection);
                 let exports_before = exports(runtime, &expected.metadata);
                 let project_before = project_bytes(runtime, "opaque");
+                let snapshot = RetainedSnapshot {
+                    occurrence: &occurrence_before,
+                    table: &table_before,
+                    exports: &exports_before,
+                    project: &project_before,
+                };
 
                 // A bounded typed candidate is prospective only; it does not
                 // replace the actual resident occurrence.
@@ -734,11 +750,8 @@ fn native_rectangular_capacity_complete_lifecycle() {
                     &mut resident,
                     &collection,
                     &expected,
-                    &occurrence_before,
-                    &table_before,
-                    &exports_before,
+                    snapshot,
                     "opaque",
-                    &project_before,
                 );
 
                 let mut text_selection = selection.clone();
@@ -757,11 +770,8 @@ fn native_rectangular_capacity_complete_lifecycle() {
                     &mut resident,
                     &collection,
                     &expected,
-                    &occurrence_before,
-                    &table_before,
-                    &exports_before,
+                    snapshot,
                     "opaque",
-                    &project_before,
                 );
 
                 assert!(
@@ -772,11 +782,8 @@ fn native_rectangular_capacity_complete_lifecycle() {
                     &mut resident,
                     &collection,
                     &expected,
-                    &occurrence_before,
-                    &table_before,
-                    &exports_before,
+                    snapshot,
                     "opaque",
-                    &project_before,
                 );
 
                 let mut malformed = project_before.clone();
@@ -789,11 +796,8 @@ fn native_rectangular_capacity_complete_lifecycle() {
                     &mut resident,
                     &collection,
                     &expected,
-                    &occurrence_before,
-                    &table_before,
-                    &exports_before,
+                    snapshot,
                     "opaque",
-                    &project_before,
                 );
             }
             for carrier in ["opaque", "canonical"] {

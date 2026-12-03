@@ -5,7 +5,10 @@
 //! decides membership. These tests pin the typed key order (blank last, empty
 //! text distinct from blank), the footer rule reused from `query_column_totals`,
 //! both scope complements, every refusal and both bounds.
-#![allow(clippy::too_many_lines)] // One fixture and its independent oracle stay together.
+#![allow(
+    clippy::too_many_lines,
+    reason = "Keep the grouped-total fixture and its independent reconciliation oracle together."
+)]
 
 use std::collections::BTreeMap;
 

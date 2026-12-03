@@ -1845,10 +1845,20 @@ fn formula_coordinate_translation_handles_unicode_quotes_scientific_literals_and
         exported.sheets[1].rows[0][0].value,
         SourceValue::Number { value: 20.0 }
     );
+
+    source.sheets[0].rows[0][2].formula = Some("SUM(A2:A3)".into());
+    let (runtime, imported) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
+    let exported = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    let result = &exported.sheets[0].rows[0][2];
+    assert_eq!(result.formula.as_deref(), Some("SUM(A2:A3)"));
+    assert_eq!(result.value, SourceValue::Number { value: 15.0 });
+
     for invalid in [
         "A1",
         "A10000",
-        "SUM(A2:A3)",
+        "SUM(A1:A3)",
         "'Missing'!A2",
         "'unfinished!A2",
     ] {
@@ -2848,6 +2858,130 @@ fn date_functions_round_trip_through_xlsx() {
             exported.sheets[0].rows[0][index].value
         );
     }
+}
+
+fn typed_xlsx_formula_source() -> (SourceWorkbook, ImportSelection) {
+    use tachiko_designer_runtime::interop_adapter::{export_xlsx, import_xlsx};
+    let cells = [
+        ("Bulk", None),
+        ("Bulk", Some(r#"=IF(B2>=4,A2,"Retail")"#)),
+        ("4.00", Some(r#"=TEXT(B2,"0.00")"#)),
+    ]
+    .map(|(value, formula)| {
+        source_cell(
+            SourceValue::Text {
+                value: value.into(),
+            },
+            formula,
+        )
+    });
+    let [category, tier, formatted] = cells;
+    let source = SourceWorkbook {
+        ledger: vec![],
+        sheets: vec![SourceSheet {
+            name: "Orders".into(),
+            has_header: true,
+            columns: ["Category", "Quantity", "Tier", "Formatted", "Delivery"]
+                .into_iter()
+                .map(|name| SourceColumn {
+                    name: name.into(),
+                    width: None,
+                    number_format: None,
+                })
+                .collect(),
+            rows: vec![vec![
+                category,
+                source_cell(SourceValue::Number { value: 4.0 }, None),
+                tier,
+                formatted,
+                source_cell(
+                    SourceValue::Date {
+                        value: "2026-12-04".into(),
+                    },
+                    Some("=DATE(2026,12,B2)"),
+                ),
+            ]],
+            layout: SourceLayout::default(),
+        }],
+    };
+    let selection = ImportSelection {
+        column_types: vec![vec![
+            ImportFieldType::Text,
+            ImportFieldType::Number,
+            ImportFieldType::Text,
+            ImportFieldType::Text,
+            ImportFieldType::Date,
+        ]],
+        extra_columns: vec![vec![]],
+    };
+    (
+        import_xlsx(&export_xlsx(&source).unwrap()).unwrap(),
+        selection,
+    )
+}
+
+#[test]
+fn typed_xlsx_formula_columns_import_and_recalculate() {
+    use tachiko_designer_runtime::CellEdit;
+
+    let (source, selection) = typed_xlsx_formula_source();
+    let (mut runtime, imported) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
+    let exported = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    for (cell, cached) in exported.sheets[0].rows[0][2..]
+        .iter()
+        .zip(&source.sheets[0].rows[0][2..])
+    {
+        assert!(cached.formula.is_some(), "{cached:?}");
+        assert!(cell.formula.is_some(), "{cell:?}");
+        assert_eq!(cell.value, cached.value);
+    }
+    let sheet = &imported.metadata.sheets[0];
+    runtime
+        .handle(DesignerRequest::EditCells {
+            expected_revision: "resident/0".into(),
+            edits: vec![CellEdit {
+                target: FieldTarget {
+                    entity: sheet.rows[0].entity_id.clone(),
+                    field: sheet.columns[1].field_id.clone(),
+                },
+                input: ScalarEditInput::Number { input: "3".into() },
+            }],
+        })
+        .unwrap();
+    let updated = runtime
+        .export_workbook("resident/1", &imported.metadata)
+        .unwrap();
+    for (cell, expected) in updated.sheets[0].rows[0][2..].iter().zip([
+        SourceValue::Text {
+            value: "Retail".into(),
+        },
+        SourceValue::Text {
+            value: "3.00".into(),
+        },
+        SourceValue::Date {
+            value: "2026-12-03".into(),
+        },
+    ]) {
+        assert!(cell.formula.is_some(), "{cell:?}");
+        assert_eq!(cell.value, expected);
+    }
+}
+
+#[test]
+fn typed_xlsx_formula_rejects_incompatible_column_selection() {
+    use tachiko_designer_runtime::DesignerError;
+    use tachiko_formula_engine::FormulaBindError;
+    use tachiko_workspace_engine::WorkspaceError;
+
+    let (source, mut selection) = typed_xlsx_formula_source();
+    selection.column_types[0][3] = ImportFieldType::Number;
+    assert!(matches!(
+        import_workbook(&source, &selection, OCCURRENCE),
+        Err(DesignerError::Workspace(WorkspaceError::FormulaBinding { source, .. }))
+            if matches!(*source, FormulaBindError::TypeMismatch { .. })
+    ));
 }
 
 #[test]

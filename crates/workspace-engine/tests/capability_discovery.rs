@@ -56,45 +56,84 @@ fn reference(entity: &str, field: &str) -> Expression {
     Expression::Reference(FieldRef::new(entity, field))
 }
 
-#[allow(clippy::too_many_lines)] // Keep the complete bounded capability fixture together.
+fn source_schema(id: SchemaId, target_schema: &SchemaId) -> Schema {
+    Schema {
+        headerless: false,
+        field_order: None,
+        id,
+        key: SchemaKey::from("source"),
+        display_name: None,
+        fields: BTreeMap::from([
+            (FieldId::from("amount"), field("amount", FieldType::Number)),
+            (FieldId::from("label"), field("label", FieldType::Text)),
+            (
+                FieldId::from("enabled"),
+                field("enabled", FieldType::Boolean),
+            ),
+            date_field(),
+            (
+                FieldId::from("target"),
+                field(
+                    "target",
+                    FieldType::Reference {
+                        schema: target_schema.clone(),
+                    },
+                ),
+            ),
+            (
+                FieldId::from("computed"),
+                field("computed", FieldType::Number),
+            ),
+        ]),
+    }
+}
+
+fn source_row(schema: SchemaId) -> Entity {
+    Entity {
+        rank: None,
+        id: EntityId::from("row"),
+        key: "row".into(),
+        schema,
+        fields: BTreeMap::from([
+            (FieldId::from("amount"), number(10.0)),
+            (FieldId::from("label"), Value::Text("old".to_owned())),
+            (FieldId::from("enabled"), Value::Boolean(true)),
+            (FieldId::from("published"), date("2024-02-29")),
+            (
+                FieldId::from("target"),
+                Value::Reference(EntityId::from("target-row")),
+            ),
+            (
+                FieldId::from("computed"),
+                Value::Formula(Expression::Add {
+                    left: Box::new(reference("row", "amount")),
+                    right: Box::new(Expression::Number(Number::new(2.0).unwrap())),
+                }),
+            ),
+        ]),
+    }
+}
+
+fn target_row(id: &str, name: &str) -> Entity {
+    Entity {
+        rank: None,
+        id: EntityId::from(id),
+        key: id.into(),
+        schema: SchemaId::from("target"),
+        fields: BTreeMap::from([(FieldId::from("name"), Value::Text(name.to_owned()))]),
+    }
+}
+
 fn document() -> Document {
-    let source_schema = SchemaId::from("source");
+    let source_schema_id = SchemaId::from("source");
     let target_schema = SchemaId::from("target");
     Document {
         id: DocumentId::from("game"),
         title: "Game".to_owned(),
         schemas: BTreeMap::from([
             (
-                source_schema.clone(),
-                Schema {
-                    headerless: false,
-                    field_order: None,
-                    id: source_schema.clone(),
-                    key: SchemaKey::from("source"),
-                    display_name: None,
-                    fields: BTreeMap::from([
-                        (FieldId::from("amount"), field("amount", FieldType::Number)),
-                        (FieldId::from("label"), field("label", FieldType::Text)),
-                        (
-                            FieldId::from("enabled"),
-                            field("enabled", FieldType::Boolean),
-                        ),
-                        date_field(),
-                        (
-                            FieldId::from("target"),
-                            field(
-                                "target",
-                                FieldType::Reference {
-                                    schema: target_schema.clone(),
-                                },
-                            ),
-                        ),
-                        (
-                            FieldId::from("computed"),
-                            field("computed", FieldType::Number),
-                        ),
-                    ]),
-                },
+                source_schema_id.clone(),
+                source_schema(source_schema_id.clone(), &target_schema),
             ),
             (
                 target_schema.clone(),
@@ -112,57 +151,14 @@ fn document() -> Document {
             ),
         ]),
         entities: BTreeMap::from([
-            (
-                EntityId::from("row"),
-                Entity {
-                    rank: None,
-                    id: EntityId::from("row"),
-                    key: "row".into(),
-                    schema: source_schema,
-                    fields: BTreeMap::from([
-                        (FieldId::from("amount"), number(10.0)),
-                        (FieldId::from("label"), Value::Text("old".to_owned())),
-                        (FieldId::from("enabled"), Value::Boolean(true)),
-                        (FieldId::from("published"), date("2024-02-29")),
-                        (
-                            FieldId::from("target"),
-                            Value::Reference(EntityId::from("target-row")),
-                        ),
-                        (
-                            FieldId::from("computed"),
-                            Value::Formula(Expression::Add {
-                                left: Box::new(reference("row", "amount")),
-                                right: Box::new(Expression::Number(Number::new(2.0).unwrap())),
-                            }),
-                        ),
-                    ]),
-                },
-            ),
+            (EntityId::from("row"), source_row(source_schema_id)),
             (
                 EntityId::from("target-row"),
-                Entity {
-                    rank: None,
-                    id: EntityId::from("target-row"),
-                    key: "target-row".into(),
-                    schema: SchemaId::from("target"),
-                    fields: BTreeMap::from([(
-                        FieldId::from("name"),
-                        Value::Text("Target A".to_owned()),
-                    )]),
-                },
+                target_row("target-row", "Target A"),
             ),
             (
                 EntityId::from("target-row-2"),
-                Entity {
-                    rank: None,
-                    id: EntityId::from("target-row-2"),
-                    key: "target-row-2".into(),
-                    schema: SchemaId::from("target"),
-                    fields: BTreeMap::from([(
-                        FieldId::from("name"),
-                        Value::Text("Target B".to_owned()),
-                    )]),
-                },
+                target_row("target-row-2", "Target B"),
             ),
         ]),
         keyed_grouped_sum_definitions: BTreeMap::new(),
@@ -358,7 +354,7 @@ fn value_for_kind(kind: SemanticValueKind) -> Value {
     }
 }
 
-/// Blank optional Number and Date slots can take a formula.
+/// Blank optional Number, Date, and Text slots can take a formula.
 fn assert_blank_formula_capability(capabilities: &FieldCapabilities, authorable: bool) {
     assert_eq!(
         capability(
@@ -377,13 +373,13 @@ fn assert_blank_formula_capability(capabilities: &FieldCapabilities, authorable:
     );
 }
 
-/// Formula authoring may fill a blank optional Number or Date slot; the generic value
+/// Formula authoring may fill a blank optional Number, Date, or Text slot; the generic value
 /// path still refuses to initialize any absent slot as a formula.
 fn assert_missing_formula_admission(document: &Document, target: FieldRef, authorable: bool) {
-    let source = if document.schemas["source"].fields["optional"].field_type == FieldType::Date {
-        "[.published]"
-    } else {
-        "1"
+    let source = match document.schemas["source"].fields["optional"].field_type {
+        FieldType::Date => "[.published]",
+        FieldType::Text => r#""filled""#,
+        _ => "1",
     };
     let mut lifecycle = lifecycle();
     grant_formula_propose(&mut lifecycle);
@@ -500,7 +496,10 @@ fn absent_optional_discovery_matches_all_typed_initializers_and_preserves_absenc
             );
             assert_eq!(result.is_ok(), input_kind == kind, "{result:?}");
         }
-        let authorable = matches!(field_type, FieldType::Number | FieldType::Date);
+        let authorable = matches!(
+            field_type,
+            FieldType::Number | FieldType::Date | FieldType::Text
+        );
         assert_blank_formula_capability(&capabilities, authorable);
         for (family, input) in [
             (
@@ -797,73 +796,40 @@ fn discovery_and_mutation_share_formula_edit_and_formula_target_rules() {
 #[test]
 fn discovery_and_formula_propose_share_formula_target_rule() {
     let document = document();
-    let formula_field = field_ref("computed");
-    let capabilities = capabilities_for(&document, &formula_field);
-    assert_eq!(
-        &capability(
-            &capabilities,
-            OperationFamily::FormulaUpdate,
-            FieldCapabilityInput::Formula,
-        )
-        .applicability,
-        &FieldCapabilityApplicability::Applicable
-    );
-
     let mut lifecycle = lifecycle();
     grant_formula_propose(&mut lifecycle);
-    let patch = lifecycle
-        .propose_formula_update(
-            &DocumentScopeId::from("game-occurrence"),
-            &document,
+    for (field, source) in [("computed", "[row.amount] + 3"), ("label", r#""Bulk""#)] {
+        let target = field_ref(field);
+        let capabilities = capabilities_for(&document, &target);
+        assert_eq!(
+            capability(
+                &capabilities,
+                OperationFamily::FormulaUpdate,
+                FieldCapabilityInput::Formula,
+            )
+            .applicability,
+            FieldCapabilityApplicability::Applicable
+        );
+        let patch = lifecycle
+            .propose_formula_update(
+                &DocumentScopeId::from("game-occurrence"),
+                &document,
+                &SemanticRevision::from("r1"),
+                FormulaUpdateRequest::new(
+                    ProposalId::from(field),
+                    SemanticRevision::from("r1"),
+                    target,
+                    source,
+                    PrincipalId::from("agent"),
+                ),
+                NOW,
+            )
+            .expect("an applicable FormulaUpdate must reach the authoritative Propose path");
+        assert_eq!(
+            patch.exact_change().base_revision(),
             &SemanticRevision::from("r1"),
-            FormulaUpdateRequest::new(
-                ProposalId::from("formula-update-parity"),
-                SemanticRevision::from("r1"),
-                formula_field,
-                "[row.amount] + 3",
-                PrincipalId::from("agent"),
-            ),
-            NOW,
-        )
-        .expect("an applicable FormulaUpdate must reach the authoritative Propose path");
-    assert_eq!(
-        patch.exact_change().base_revision(),
-        &SemanticRevision::from("r1")
-    );
-
-    let text_field = field_ref("label");
-    let text_capabilities = capabilities_for(&document, &text_field);
-    assert_eq!(
-        &capability(
-            &text_capabilities,
-            OperationFamily::FormulaUpdate,
-            FieldCapabilityInput::Formula,
-        )
-        .applicability,
-        &FieldCapabilityApplicability::Inapplicable {
-            reason: FieldCapabilityInapplicability::NonNumericFormulaField,
-        }
-    );
-    let error = lifecycle
-        .propose_formula_update(
-            &DocumentScopeId::from("game-occurrence"),
-            &document,
-            &SemanticRevision::from("r1"),
-            FormulaUpdateRequest::new(
-                ProposalId::from("formula-update-nonnumeric"),
-                SemanticRevision::from("r1"),
-                text_field,
-                "42",
-                PrincipalId::from("agent"),
-            ),
-            NOW,
-        )
-        .expect_err("a nonnumeric FormulaUpdate target must be rejected");
-    assert!(matches!(
-        error,
-        PatchLifecycleError::CommandRejected { source }
-            if matches!(source.as_ref(), tachiko_workspace_engine::WorkspaceError::NonNumericFormulaField { .. })
-    ));
+        );
+    }
 }
 
 #[test]

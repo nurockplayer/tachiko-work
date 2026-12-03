@@ -10,102 +10,81 @@ use std::collections::BTreeMap;
 use tachiko_semantic_core::*;
 use tachiko_workspace_engine::{
     patch_lifecycle::*,
-    resident_session::{ResidentWorkspaceSession, TrustedPublicationTimeSource},
+    resident_session::{ResidentSnapshot, ResidentWorkspaceSession, TrustedPublicationTimeSource},
 };
-#[allow(clippy::too_many_lines)] // One literal two-schema fixture.
+fn fixture_field(id: &str, key: &str, field_type: FieldType) -> FieldDefinition {
+    FieldDefinition {
+        id: FieldId::from(id),
+        key: FieldKey::from(key),
+        display_name: None,
+        number_format: None,
+        date_format: None,
+        field_type,
+        required: true,
+        constraint: FieldConstraint::None,
+    }
+}
+
+fn orders_schema() -> Schema {
+    Schema {
+        headerless: false,
+        field_order: None,
+        id: SchemaId::from("orders"),
+        key: SchemaKey::from("orders"),
+        display_name: None,
+        fields: BTreeMap::from(
+            [
+                fixture_field("order-key", "product_key", FieldType::Text),
+                fixture_field("quantity", "quantity", FieldType::Number),
+            ]
+            .map(|field| (field.id.clone(), field)),
+        ),
+    }
+}
+
+fn products_schema() -> Schema {
+    Schema {
+        headerless: false,
+        field_order: None,
+        id: SchemaId::from("products"),
+        key: SchemaKey::from("products"),
+        display_name: None,
+        fields: BTreeMap::from(
+            [
+                fixture_field("product-key", "product_key", FieldType::Text),
+                fixture_field("category", "category", FieldType::Text),
+                fixture_field("price", "price", FieldType::Number),
+            ]
+            .map(|field| (field.id.clone(), field)),
+        ),
+    }
+}
+
+fn grouped_sum_definition(orders: SchemaId, products: SchemaId) -> KeyedGroupedSumDefinition {
+    KeyedGroupedSumDefinition {
+        id: KeyedGroupedSumDefinitionId::from("summary"),
+        orders: KeyedGroupedSumOrdersBinding {
+            schema: orders,
+            lookup_key_field: FieldId::from("order-key"),
+            quantity_field: FieldId::from("quantity"),
+        },
+        products: KeyedGroupedSumProductsBinding {
+            schema: products,
+            key_field: FieldId::from("product-key"),
+            category_field: FieldId::from("category"),
+            price_field: FieldId::from("price"),
+        },
+    }
+}
+
 fn keyed_grouped_sum_document() -> Document {
     let mut document = Document::empty("document", "Grouped summary");
-    let orders = SchemaId::from("orders");
-    let products = SchemaId::from("products");
-    document.schemas.insert(
-        orders.clone(),
-        Schema {
-            headerless: false,
-            field_order: None,
-            id: orders.clone(),
-            key: SchemaKey::from("orders"),
-            display_name: None,
-            fields: BTreeMap::from([
-                (
-                    FieldId::from("order-key"),
-                    FieldDefinition {
-                        id: FieldId::from("order-key"),
-                        key: FieldKey::from("product_key"),
-                        display_name: None,
-                        number_format: None,
-                        date_format: None,
-                        field_type: FieldType::Text,
-                        required: true,
-                        constraint: tachiko_semantic_core::FieldConstraint::None,
-                    },
-                ),
-                (
-                    FieldId::from("quantity"),
-                    FieldDefinition {
-                        id: FieldId::from("quantity"),
-                        key: FieldKey::from("quantity"),
-                        display_name: None,
-                        number_format: None,
-                        date_format: None,
-                        field_type: FieldType::Number,
-                        required: true,
-                        constraint: tachiko_semantic_core::FieldConstraint::None,
-                    },
-                ),
-            ]),
-        },
-    );
-    document.schemas.insert(
-        products.clone(),
-        Schema {
-            headerless: false,
-            field_order: None,
-            id: products.clone(),
-            key: SchemaKey::from("products"),
-            display_name: None,
-            fields: BTreeMap::from([
-                (
-                    FieldId::from("product-key"),
-                    FieldDefinition {
-                        id: FieldId::from("product-key"),
-                        key: FieldKey::from("product_key"),
-                        display_name: None,
-                        number_format: None,
-                        date_format: None,
-                        field_type: FieldType::Text,
-                        required: true,
-                        constraint: tachiko_semantic_core::FieldConstraint::None,
-                    },
-                ),
-                (
-                    FieldId::from("category"),
-                    FieldDefinition {
-                        id: FieldId::from("category"),
-                        key: FieldKey::from("category"),
-                        display_name: None,
-                        number_format: None,
-                        date_format: None,
-                        field_type: FieldType::Text,
-                        required: true,
-                        constraint: tachiko_semantic_core::FieldConstraint::None,
-                    },
-                ),
-                (
-                    FieldId::from("price"),
-                    FieldDefinition {
-                        id: FieldId::from("price"),
-                        key: FieldKey::from("price"),
-                        display_name: None,
-                        number_format: None,
-                        date_format: None,
-                        field_type: FieldType::Number,
-                        required: true,
-                        constraint: tachiko_semantic_core::FieldConstraint::None,
-                    },
-                ),
-            ]),
-        },
-    );
+    let order_schema = orders_schema();
+    let product_schema = products_schema();
+    let orders = order_schema.id.clone();
+    let products = product_schema.id.clone();
+    document.schemas.insert(orders.clone(), order_schema);
+    document.schemas.insert(products.clone(), product_schema);
     document.entities.insert(
         EntityId::from("order"),
         Entity {
@@ -145,24 +124,10 @@ fn keyed_grouped_sum_document() -> Document {
             ]),
         },
     );
-    let definition = KeyedGroupedSumDefinitionId::from("summary");
-    document.keyed_grouped_sum_definitions.insert(
-        definition.clone(),
-        KeyedGroupedSumDefinition {
-            id: definition,
-            orders: KeyedGroupedSumOrdersBinding {
-                schema: orders,
-                lookup_key_field: FieldId::from("order-key"),
-                quantity_field: FieldId::from("quantity"),
-            },
-            products: KeyedGroupedSumProductsBinding {
-                schema: products,
-                key_field: FieldId::from("product-key"),
-                category_field: FieldId::from("category"),
-                price_field: FieldId::from("price"),
-            },
-        },
-    );
+    let definition = grouped_sum_definition(orders, products);
+    document
+        .keyed_grouped_sum_definitions
+        .insert(definition.id.clone(), definition);
     document
 }
 
@@ -586,37 +551,135 @@ fn ac5_v2_admits_complete_definition_changes() {
     }
 }
 
+struct NamedDefinitionFixture {
+    base: Document,
+    named: Document,
+    command: SemanticCommand,
+}
+
+fn named_definition_fixture(operation: &str, schema_name: bool) -> NamedDefinitionFixture {
+    let mut base = fixture();
+    let command = match operation {
+        "create" => {
+            let command = upsert(&base, false);
+            base.keyed_grouped_sum_definitions.clear();
+            command
+        }
+        "change" => upsert(&base, true),
+        "delete" => SemanticCommand::RemoveKeyedGroupedSumDefinition {
+            definition: "summary".into(),
+        },
+        _ => unreachable!(),
+    };
+    let mut named = base.clone();
+    if schema_name {
+        named.schemas.get_mut("products").unwrap().display_name = Some("Products Name".into());
+    } else {
+        named
+            .schemas
+            .get_mut("products")
+            .unwrap()
+            .fields
+            .get_mut("price")
+            .unwrap()
+            .display_name = Some("Price Name".into());
+    }
+    NamedDefinitionFixture {
+        base,
+        named,
+        command,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct NamedDefinitionPhase<'a> {
+    phase: &'a str,
+    v2: bool,
+    snapshot: &'a ResidentSnapshot,
+    named: &'a Document,
+    proposal: &'a ProposalId,
+    editor: &'a PrincipalId,
+}
+
+fn run_named_definition_phase(
+    lifecycle: &mut PatchLifecycle,
+    session: &mut ResidentWorkspaceSession,
+    admitted: Result<SemanticPatch, PatchLifecycleError>,
+    inputs: NamedDefinitionPhase<'_>,
+) -> Result<(), PatchLifecycleError> {
+    let NamedDefinitionPhase {
+        phase,
+        v2,
+        snapshot,
+        named,
+        proposal,
+        editor,
+    } = inputs;
+    match (phase, v2) {
+        ("proposal", _) => admitted.map(|_| ()),
+        ("preview", true) => {
+            admitted.unwrap();
+            lifecycle
+                .preview_v2(
+                    snapshot.document_scope(),
+                    named,
+                    snapshot.revision(),
+                    proposal,
+                    editor,
+                    TrustedInstant::new(2),
+                )
+                .map(|_| ())
+        }
+        ("preview", false) => {
+            admitted.unwrap();
+            lifecycle
+                .preview(
+                    snapshot.document_scope(),
+                    named,
+                    snapshot.revision(),
+                    proposal,
+                    editor,
+                    TrustedInstant::new(2),
+                )
+                .map(|_| ())
+        }
+        ("execution", true) => {
+            admitted.unwrap();
+            lifecycle
+                .execute_v2(
+                    proposal,
+                    None,
+                    editor,
+                    &mut session.publication_authority(&mut Clock),
+                    TrustedInstant::new(3),
+                )
+                .map(|_| ())
+        }
+        ("execution", false) => {
+            admitted.unwrap();
+            lifecycle
+                .execute(
+                    proposal,
+                    None,
+                    editor,
+                    &mut session.publication_authority(&mut Clock),
+                    TrustedInstant::new(3),
+                )
+                .map(|_| ())
+        }
+        _ => unreachable!(),
+    }
+}
+
 // ADR-0044: the #530 named-state refusal scenarios now succeed under v2.
 // Frozen-v1 name admission is checked separately below.
-#[allow(clippy::too_many_lines)] // Exercise both evidence profiles at each lifecycle phase.
 fn named_definition_case(phase: &str, operation: &str, v2: bool) {
     for schema_name in [false, true] {
-        let mut base = fixture();
-        let command = match operation {
-            "create" => {
-                let command = upsert(&base, false);
-                base.keyed_grouped_sum_definitions.clear();
-                command
-            }
-            "change" => upsert(&base, true),
-            "delete" => SemanticCommand::RemoveKeyedGroupedSumDefinition {
-                definition: "summary".into(),
-            },
-            _ => unreachable!(),
-        };
-        let mut named = base.clone();
-        if schema_name {
-            named.schemas.get_mut("products").unwrap().display_name = Some("Products Name".into());
-        } else {
-            named
-                .schemas
-                .get_mut("products")
-                .unwrap()
-                .fields
-                .get_mut("price")
-                .unwrap()
-                .display_name = Some("Price Name".into());
-        }
+        let NamedDefinitionFixture {
+            base,
+            named,
+            command,
+        } = named_definition_fixture(operation, schema_name);
         let mut lifecycle = setup(v2, false);
         let mut session =
             ResidentWorkspaceSession::new("document-occurrence".into(), named.clone());
@@ -639,60 +702,19 @@ fn named_definition_case(phase: &str, operation: &str, v2: bool) {
             ),
             TrustedInstant::new(1),
         );
-        let result = match (phase, v2) {
-            ("proposal", _) => admitted.map(|_| ()),
-            ("preview", true) => {
-                admitted.unwrap();
-                lifecycle
-                    .preview_v2(
-                        snapshot.document_scope(),
-                        &named,
-                        snapshot.revision(),
-                        &proposal,
-                        &editor,
-                        TrustedInstant::new(2),
-                    )
-                    .map(|_| ())
-            }
-            ("preview", false) => {
-                admitted.unwrap();
-                lifecycle
-                    .preview(
-                        snapshot.document_scope(),
-                        &named,
-                        snapshot.revision(),
-                        &proposal,
-                        &editor,
-                        TrustedInstant::new(2),
-                    )
-                    .map(|_| ())
-            }
-            ("execution", true) => {
-                admitted.unwrap();
-                lifecycle
-                    .execute_v2(
-                        &proposal,
-                        None,
-                        &editor,
-                        &mut session.publication_authority(&mut Clock),
-                        TrustedInstant::new(3),
-                    )
-                    .map(|_| ())
-            }
-            ("execution", false) => {
-                admitted.unwrap();
-                lifecycle
-                    .execute(
-                        &proposal,
-                        None,
-                        &editor,
-                        &mut session.publication_authority(&mut Clock),
-                        TrustedInstant::new(3),
-                    )
-                    .map(|_| ())
-            }
-            _ => unreachable!(),
-        };
+        let result = run_named_definition_phase(
+            &mut lifecycle,
+            &mut session,
+            admitted,
+            NamedDefinitionPhase {
+                phase,
+                v2,
+                snapshot: &snapshot,
+                named: &named,
+                proposal: &proposal,
+                editor: &editor,
+            },
+        );
         assert!(
             if v2 {
                 result.is_ok()
@@ -915,21 +937,16 @@ fn named_nameless_and_admitted_constrained_definition_lifecycles_match() {
     }
 }
 
-#[test]
-#[allow(clippy::too_many_lines)] // One occurrence proves refusals preserve state and Approval boundaries.
-fn v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic() {
-    let mut d = fixture();
-    d.schemas.get_mut("products").unwrap().display_name = Some("Products".into());
-    let mut session = ResidentWorkspaceSession::new("document-occurrence".into(), d.clone());
-    let mut lifecycle = setup(true, false);
-    lifecycle
-        .register_principal("stranger".into(), PrincipalKind::Human)
-        .unwrap();
-    let snap = session.export_snapshot();
+fn assert_v2_admission_refusals(
+    lifecycle: &mut PatchLifecycle,
+    session: &ResidentWorkspaceSession,
+    snap: &ResidentSnapshot,
+    document: &Document,
+) {
     for (label, actor, command) in [
-        ("unauthorized", "stranger", upsert(&d, true)),
+        ("unauthorized", "stranger", upsert(document, true)),
         ("invalid", "editor", {
-            let mut definition = d.keyed_grouped_sum_definitions[&"summary".into()].clone();
+            let mut definition = document.keyed_grouped_sum_definitions[&"summary".into()].clone();
             definition.products.price_field = "category".into();
             SemanticCommand::UpsertKeyedGroupedSumDefinition { definition }
         }),
@@ -947,10 +964,17 @@ fn v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic(
             TrustedInstant::new(1),
         );
         assert!(result.is_err(), "{label}");
-        assert_eq!(session.export_snapshot(), snap);
+        assert_eq!(&session.export_snapshot(), snap);
         assert_eq!(lifecycle.execution_receipts_v2(), []);
     }
-    let id = ProposalId::from("delegated");
+}
+
+fn preview_delegated_v2_definition(
+    lifecycle: &mut PatchLifecycle,
+    snap: &ResidentSnapshot,
+    id: &ProposalId,
+    command: SemanticCommand,
+) {
     lifecycle
         .propose(
             snap.document_scope(),
@@ -959,7 +983,7 @@ fn v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic(
             ProposalRequest::new(
                 id.clone(),
                 snap.revision().clone(),
-                SemanticPatchBody::command(upsert(&d, true)),
+                SemanticPatchBody::command(command),
                 "agent".into(),
             ),
             TrustedInstant::new(1),
@@ -970,34 +994,29 @@ fn v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic(
             snap.document_scope(),
             snap.document(),
             snap.revision(),
-            &id,
+            id,
             &"agent".into(),
             TrustedInstant::new(2),
         )
         .unwrap();
-    let result = lifecycle.execute_v2(
-        &id,
-        None,
-        &"agent".into(),
-        &mut session.publication_authority(&mut Clock),
-        TrustedInstant::new(3),
-    );
-    assert!(
-        matches!(result, Err(PatchLifecycleError::AuthorizationDenied)),
-        "{result:?}"
-    );
-    assert_eq!(session.export_snapshot(), snap);
+}
+
+fn approve_delegated_v2_definition(
+    lifecycle: &mut PatchLifecycle,
+    snap: &ResidentSnapshot,
+    id: &ProposalId,
+) -> Approval {
     lifecycle
         .preview_v2(
             snap.document_scope(),
             snap.document(),
             snap.revision(),
-            &id,
+            id,
             &"editor".into(),
             TrustedInstant::new(3),
         )
         .unwrap();
-    let approval = lifecycle
+    lifecycle
         .approve(
             snap.document_scope(),
             snap.document(),
@@ -1011,7 +1030,36 @@ fn v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic(
             ),
             TrustedInstant::new(4),
         )
+        .unwrap()
+}
+
+#[test]
+fn v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic() {
+    let mut d = fixture();
+    d.schemas.get_mut("products").unwrap().display_name = Some("Products".into());
+    let mut session = ResidentWorkspaceSession::new("document-occurrence".into(), d.clone());
+    let mut lifecycle = setup(true, false);
+    lifecycle
+        .register_principal("stranger".into(), PrincipalKind::Human)
         .unwrap();
+    let snap = session.export_snapshot();
+    assert_v2_admission_refusals(&mut lifecycle, &session, &snap, &d);
+
+    let id = ProposalId::from("delegated");
+    preview_delegated_v2_definition(&mut lifecycle, &snap, &id, upsert(&d, true));
+    let result = lifecycle.execute_v2(
+        &id,
+        None,
+        &"agent".into(),
+        &mut session.publication_authority(&mut Clock),
+        TrustedInstant::new(3),
+    );
+    assert!(
+        matches!(result, Err(PatchLifecycleError::AuthorizationDenied)),
+        "{result:?}"
+    );
+    assert_eq!(session.export_snapshot(), snap);
+    let approval = approve_delegated_v2_definition(&mut lifecycle, &snap, &id);
     publish_v2(&mut lifecycle, &mut session, "intervening", price(), false);
     let current = session.export_snapshot();
     let result = lifecycle.execute_v2(

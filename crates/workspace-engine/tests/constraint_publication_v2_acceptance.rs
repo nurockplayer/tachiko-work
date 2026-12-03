@@ -320,13 +320,18 @@ fn fact(delta: &tachiko_workspace_engine::CanonicalSemanticDelta) {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One current-base set, inverse, and redo journey.
 fn valid_set_clear_and_inverse_publish_one_complete_fact_each() {
     let original = document(7.0);
     let mut host = Host::new(original.clone());
     let mut lifecycle = setup(true, true, true);
+    set_constraint(&mut lifecycle, &mut host, &original);
+    clear_constraint(&mut lifecycle, &mut host, &original);
+    redo_constraint(&mut lifecycle, &mut host);
+}
+
+fn set_constraint(lifecycle: &mut PatchLifecycle, host: &mut Host, original: &Document) {
     let id = propose(
-        &mut lifecycle,
+        lifecycle,
         &host.document,
         "r1",
         "set",
@@ -349,13 +354,7 @@ fn valid_set_clear_and_inverse_publish_one_complete_fact_each() {
         [MutationClass::Schema].into()
     );
     let receipt = lifecycle
-        .execute_v2(
-            &id,
-            None,
-            &"editor".into(),
-            &mut host,
-            TrustedInstant::new(10),
-        )
+        .execute_v2(&id, None, &"editor".into(), host, TrustedInstant::new(10))
         .unwrap();
     assert!(receipt.verified);
     assert_eq!(receipt.delta().unwrap(), &preview.delta);
@@ -369,9 +368,11 @@ fn valid_set_clear_and_inverse_publish_one_complete_fact_each() {
         host.document.schemas["schema"].fields["field"].constraint,
         range(0.0, 10.0)
     );
+}
 
+fn clear_constraint(lifecycle: &mut PatchLifecycle, host: &mut Host, original: &Document) {
     let clear = propose(
-        &mut lifecycle,
+        lifecycle,
         &host.document,
         "r2",
         "clear",
@@ -397,15 +398,17 @@ fn valid_set_clear_and_inverse_publish_one_complete_fact_each() {
             &clear,
             None,
             &"editor".into(),
-            &mut host,
+            host,
             TrustedInstant::new(10),
         )
         .unwrap();
-    assert_eq!(host.document, original);
+    assert_eq!(&host.document, original);
     assert_eq!(host.revision, rev("r3"));
+}
 
+fn redo_constraint(lifecycle: &mut PatchLifecycle, host: &mut Host) {
     let redo = propose(
-        &mut lifecycle,
+        lifecycle,
         &host.document,
         "r3",
         "redo",
@@ -424,13 +427,7 @@ fn valid_set_clear_and_inverse_publish_one_complete_fact_each() {
         .unwrap();
     fact(&redo_preview.delta);
     lifecycle
-        .execute_v2(
-            &redo,
-            None,
-            &"editor".into(),
-            &mut host,
-            TrustedInstant::new(10),
-        )
+        .execute_v2(&redo, None, &"editor".into(), host, TrustedInstant::new(10))
         .unwrap();
     assert_eq!(host.revision, rev("r4"));
     assert_eq!(
@@ -940,35 +937,55 @@ fn constraint_review_requires_query_for_stored_formula_dependencies() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One narrow grant denial and authorized formula-result journey.
 fn constraint_review_requires_query_for_transitive_formula_dependencies() {
+    let original = transitive_formula_dependency_document();
+    let mut lifecycle = setup(true, false, true);
+    grant_target_and_intermediate_query(&mut lifecycle);
+    let id = propose(
+        &mut lifecycle,
+        &original,
+        "r1",
+        "transitive-review",
+        SemanticPatchBody::command(constraint(range(0.0, 50.0))),
+    )
+    .unwrap();
+    assert!(matches!(
+        lifecycle.preview_v2(
+            &scope(),
+            &original,
+            &rev("r1"),
+            &id,
+            &"editor".into(),
+            TrustedInstant::new(10),
+        ),
+        Err(PatchLifecycleError::DisclosureDenied)
+    ));
+
+    grant_terminal_dependency_query(&mut lifecycle);
+    let preview = lifecycle
+        .preview_v2(
+            &scope(),
+            &original,
+            &rev("r1"),
+            &id,
+            &"editor".into(),
+            TrustedInstant::new(10),
+        )
+        .unwrap();
+    assert_eq!(
+        preview.constraint_reviews[0]
+            .before
+            .iter()
+            .find(|value| value.field == FieldRef::new("formula", "field"))
+            .unwrap()
+            .calculated_number,
+        Some(Number::new(41.0).unwrap()),
+    );
+}
+
+fn transitive_formula_dependency_document() -> Document {
     let mut original = document(7.0);
-    original.schemas.get_mut("schema").unwrap().fields.insert(
-        "middle".into(),
-        FieldDefinition {
-            id: "middle".into(),
-            key: "middle".into(),
-            display_name: None,
-            number_format: None,
-            date_format: None,
-            field_type: FieldType::Number,
-            required: false,
-            constraint: FieldConstraint::None,
-        },
-    );
-    original.schemas.get_mut("schema").unwrap().fields.insert(
-        "secret".into(),
-        FieldDefinition {
-            id: "secret".into(),
-            key: "secret".into(),
-            display_name: None,
-            number_format: None,
-            date_format: None,
-            field_type: FieldType::Number,
-            required: false,
-            constraint: FieldConstraint::None,
-        },
-    );
+    add_transitive_formula_dependency_fields(&mut original);
     original
         .entities
         .get_mut("entity")
@@ -1007,8 +1024,39 @@ fn constraint_review_requires_query_for_transitive_formula_dependencies() {
             )]),
         },
     );
+    original
+}
 
-    let mut lifecycle = setup(true, false, true);
+fn add_transitive_formula_dependency_fields(original: &mut Document) {
+    original.schemas.get_mut("schema").unwrap().fields.insert(
+        "middle".into(),
+        FieldDefinition {
+            id: "middle".into(),
+            key: "middle".into(),
+            display_name: None,
+            number_format: None,
+            date_format: None,
+            field_type: FieldType::Number,
+            required: false,
+            constraint: FieldConstraint::None,
+        },
+    );
+    original.schemas.get_mut("schema").unwrap().fields.insert(
+        "secret".into(),
+        FieldDefinition {
+            id: "secret".into(),
+            key: "secret".into(),
+            display_name: None,
+            number_format: None,
+            date_format: None,
+            field_type: FieldType::Number,
+            required: false,
+            constraint: FieldConstraint::None,
+        },
+    );
+}
+
+fn grant_target_and_intermediate_query(lifecycle: &mut PatchLifecycle) {
     lifecycle
         .provision_grant(Grant::new(
             "target-and-intermediate-query".into(),
@@ -1034,26 +1082,9 @@ fn constraint_review_requires_query_for_transitive_formula_dependencies() {
             None,
         ))
         .unwrap();
-    let id = propose(
-        &mut lifecycle,
-        &original,
-        "r1",
-        "transitive-review",
-        SemanticPatchBody::command(constraint(range(0.0, 50.0))),
-    )
-    .unwrap();
-    assert!(matches!(
-        lifecycle.preview_v2(
-            &scope(),
-            &original,
-            &rev("r1"),
-            &id,
-            &"editor".into(),
-            TrustedInstant::new(10),
-        ),
-        Err(PatchLifecycleError::DisclosureDenied)
-    ));
+}
 
+fn grant_terminal_dependency_query(lifecycle: &mut PatchLifecycle) {
     lifecycle
         .provision_grant(Grant::new(
             "terminal-dependency-query".into(),
@@ -1070,25 +1101,6 @@ fn constraint_review_requires_query_for_transitive_formula_dependencies() {
             None,
         ))
         .unwrap();
-    let preview = lifecycle
-        .preview_v2(
-            &scope(),
-            &original,
-            &rev("r1"),
-            &id,
-            &"editor".into(),
-            TrustedInstant::new(10),
-        )
-        .unwrap();
-    assert_eq!(
-        preview.constraint_reviews[0]
-            .before
-            .iter()
-            .find(|value| value.field == FieldRef::new("formula", "field"))
-            .unwrap()
-            .calculated_number,
-        Some(Number::new(41.0).unwrap()),
-    );
 }
 
 #[test]

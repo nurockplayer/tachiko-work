@@ -54,7 +54,6 @@ impl FixtureSpec {
 /// row 0, one same-row arithmetic formula per formula cell, and one balanced
 /// column-total formula.
 #[must_use]
-#[allow(clippy::too_many_lines)] // One fixture description reads best in one place.
 pub fn capacity_document(spec: FixtureSpec) -> Document {
     assert!(spec.rows > 0, "a capacity fixture needs at least one row");
     assert!(
@@ -67,51 +66,7 @@ pub fn capacity_document(spec: FixtureSpec) -> Document {
     );
     let mut rng = SplitMix64(spec.seed);
     let mut document = Document::empty("capacity-benchmark", "Capacity Fixture");
-    let mut schema = Schema {
-        headerless: false,
-        field_order: None,
-        id: SchemaId::from("grid"),
-        key: SchemaKey::from("grid"),
-        display_name: None,
-        fields: BTreeMap::new(),
-    };
-    for column in 0..spec.columns {
-        let id = column_id(column);
-        schema.fields.insert(
-            id.clone(),
-            FieldDefinition {
-                id,
-                key: FieldKey::from(column_key(column)),
-                display_name: None,
-                field_type: column_type(column),
-                required: false,
-                constraint: FieldConstraint::None,
-                number_format: None,
-                date_format: None,
-            },
-        );
-    }
-    if spec.formula_cells > 0 {
-        for (id, field_type) in [
-            (RATE_FIELD, FieldType::Number),
-            (CALC_FIELD, FieldType::Number),
-            (TOTAL_FIELD, FieldType::Number),
-        ] {
-            schema.fields.insert(
-                FieldId::from(id),
-                FieldDefinition {
-                    id: FieldId::from(id),
-                    key: FieldKey::from(id),
-                    display_name: None,
-                    field_type,
-                    required: false,
-                    constraint: FieldConstraint::None,
-                    number_format: None,
-                    date_format: None,
-                },
-            );
-        }
-    }
+    let schema = capacity_schema(spec.columns, spec.formula_cells > 0);
     document.schemas.insert(schema.id.clone(), schema);
 
     for row in 0..spec.rows {
@@ -142,6 +97,55 @@ pub fn capacity_document(spec: FixtureSpec) -> Document {
         apply_formulas(&mut document, spec.formula_cells);
     }
     document
+}
+
+fn capacity_schema(columns: usize, include_formulas: bool) -> Schema {
+    let mut schema = Schema {
+        headerless: false,
+        field_order: None,
+        id: SchemaId::from("grid"),
+        key: SchemaKey::from("grid"),
+        display_name: None,
+        fields: BTreeMap::new(),
+    };
+    for column in 0..columns {
+        let id = column_id(column);
+        schema.fields.insert(
+            id.clone(),
+            FieldDefinition {
+                id,
+                key: FieldKey::from(column_key(column)),
+                display_name: None,
+                field_type: column_type(column),
+                required: false,
+                constraint: FieldConstraint::None,
+                number_format: None,
+                date_format: None,
+            },
+        );
+    }
+    if include_formulas {
+        for (id, field_type) in [
+            (RATE_FIELD, FieldType::Number),
+            (CALC_FIELD, FieldType::Number),
+            (TOTAL_FIELD, FieldType::Number),
+        ] {
+            schema.fields.insert(
+                FieldId::from(id),
+                FieldDefinition {
+                    id: FieldId::from(id),
+                    key: FieldKey::from(id),
+                    display_name: None,
+                    field_type,
+                    required: false,
+                    constraint: FieldConstraint::None,
+                    number_format: None,
+                    date_format: None,
+                },
+            );
+        }
+    }
+    schema
 }
 
 /// Populate the shared driver, the same-row formulas and the column total.

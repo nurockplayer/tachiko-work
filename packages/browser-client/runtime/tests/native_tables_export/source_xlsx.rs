@@ -1,0 +1,756 @@
+use std::{
+    collections::BTreeMap,
+    io::{Cursor, Read, Write},
+    path::{Path, PathBuf},
+};
+
+use serde_json::{Value, json};
+use tachiko_designer_runtime::{
+    host_bridge::{DesignerHost, HostReply},
+    interop_adapter::{ImportOptions, SourceSheet, SourceValue, import_xlsx, import_xlsx_with},
+};
+use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+use super::OCCURRENCE;
+
+const BUDGET: &[u8] = include_bytes!("fixtures/10-department-budget.xlsx");
+const FIXTURES: [(&str, &[u8]); 4] = [
+    (
+        "01-sheet-invoice.xlsx",
+        include_bytes!("fixtures/01-sheet-invoice.xlsx"),
+    ),
+    (
+        "05-work-household.xlsx",
+        include_bytes!("fixtures/05-work-household.xlsx"),
+    ),
+    ("10-department-budget.xlsx", BUDGET),
+    ("19-hidden.xlsx", include_bytes!("fixtures/19-hidden.xlsx")),
+];
+const FIRST_SHEET: &str = "xl/worksheets/sheet1.xml";
+
+fn ok(reply: &[u8]) -> Value {
+    let wire: Value = serde_json::from_slice(reply).unwrap();
+    assert_eq!(wire["status"], "ok", "{wire}");
+    wire["response"]["payload"].clone()
+}
+
+fn send(host: &mut DesignerHost, request: &Value, bytes: &[u8]) -> HostReply {
+    host.spreadsheet(&serde_json::to_vec(request).unwrap(), bytes)
+}
+
+fn column_type(sheet: &SourceSheet, column: usize) -> &'static str {
+    let mut kind = None;
+    for row in &sheet.rows {
+        let cell = &row[column];
+        let next = match &cell.value {
+            SourceValue::Empty => continue,
+            SourceValue::Number { .. } => "number",
+            SourceValue::Boolean { .. } => "boolean",
+            SourceValue::Date { .. } => "date",
+            SourceValue::Text { value } if tachiko_workspace_engine::Date::parse(value).is_ok() => {
+                "date"
+            }
+            SourceValue::Text { value } if plain_number(value) => "number",
+            SourceValue::Text { .. } => return "text",
+        };
+        if kind.is_some_and(|kind| kind != next) {
+            return "text";
+        }
+        kind = Some(next);
+    }
+    kind.unwrap_or("text")
+}
+
+fn plain_number(text: &str) -> bool {
+    let (integer, decimal) = text
+        .trim_start_matches('-')
+        .split_once('.')
+        .unwrap_or((text.trim_start_matches('-'), ""));
+    let written = format!("{integer}{decimal}");
+    if integer.is_empty()
+        || (integer.starts_with('0') && integer.len() != 1)
+        || !written.bytes().all(|byte| byte.is_ascii_digit())
+        || written.trim_start_matches('0').len() > 15
+    {
+        return false;
+    }
+    let normalized = if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        text
+    };
+    text.parse::<f64>()
+        .is_ok_and(|number| number.to_string() == normalized)
+}
+
+fn open(
+    original: &[u8],
+    source: &[SourceSheet],
+    keep_summary_rows: bool,
+) -> (DesignerHost, Value, Vec<Vec<&'static str>>) {
+    let types: Vec<Vec<_>> = source
+        .iter()
+        .map(|sheet| {
+            (0..sheet.columns.len())
+                .map(|index| column_type(sheet, index))
+                .collect()
+        })
+        .collect();
+    let extra_columns = vec![Vec::<Value>::new(); types.len()];
+    let selection = json!({"column_types":types, "extra_columns":extra_columns});
+    let (host, opened) = open_with_selection(original, keep_summary_rows, &selection);
+    (host, opened, types)
+}
+
+fn open_with_selection(
+    original: &[u8],
+    keep_summary_rows: bool,
+    selection: &Value,
+) -> (DesignerHost, Value) {
+    let mut host = DesignerHost::new();
+    let opened = ok(&send(
+        &mut host,
+        &json!({
+            "type":"import", "format":"xlsx", "install":true, "occurrence_id":OCCURRENCE,
+            "csv_options":{"delimiter":",", "header":true, "keep_summary_rows":keep_summary_rows},
+            "selection":selection
+        }),
+        original,
+    )
+    .reply);
+    (host, opened)
+}
+
+fn edit_and_save(original: &[u8]) -> (usize, String, HostReply) {
+    let source = import_xlsx(original).unwrap();
+    let (mut host, opened, types) = open(original, &source.sheets, false);
+    let ids = &opened["metadata"]["sheets"][0];
+    let (column, text) = source.sheets[0].rows[0]
+        .iter()
+        .enumerate()
+        .find_map(|(column, cell)| match &cell.value {
+            SourceValue::Text { value } if types[0][column] == "text" => {
+                Some((column, format!("{value} [audit edit]")))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let reply = edit_existing_and_save(&mut host, ids, column, &text);
+    (column, text, reply)
+}
+
+fn edit_existing_and_save(
+    host: &mut DesignerHost,
+    ids: &Value,
+    column: usize,
+    text: &str,
+) -> HostReply {
+    let edited = ok(&host.request(&serde_json::to_vec(&json!({
+        "type":"edit_cells", "expected_revision":"resident/0",
+        "edits":[{"target":{"entity":ids["rows"][0]["entity_id"], "field":ids["columns"][column]["field_id"]},
+            "input":{"kind":"text","value":text}}]
+    })).unwrap()));
+    let expected = ok(&host.observe_occurrence());
+    assert_eq!(expected["revision"], edited["resulting_revision"]);
+    send(
+        host,
+        &json!({"type":"export_xlsx_overwrite", "expected":expected}),
+        &[],
+    )
+}
+
+fn parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    (0..zip.len())
+        .map(|index| {
+            let mut entry = zip.by_index(index).unwrap();
+            let mut contents = Vec::new();
+            entry.read_to_end(&mut contents).unwrap();
+            (entry.name().to_owned(), contents)
+        })
+        .collect()
+}
+
+fn check_saved(original: &[u8], column: usize, text: String, saved: HostReply) {
+    let receipt = ok(&saved.reply);
+    let output = saved.bytes.unwrap();
+    let mut expected = import_xlsx(original).unwrap().sheets;
+    expected[0].rows[0][column].value = SourceValue::Text { value: text };
+    assert_eq!(import_xlsx(&output).unwrap().sheets, expected);
+    check_untouched_parts(original, &output, &receipt);
+}
+
+fn check_untouched_parts(original: &[u8], output: &[u8], receipt: &Value) {
+    let before = parts(original);
+    let after = parts(output);
+    assert!(before.keys().eq(after.keys()));
+    assert_ne!(before[FIRST_SHEET], after[FIRST_SHEET]);
+    for (path, original) in before
+        .iter()
+        .filter(|(path, _)| path.as_str() != FIRST_SHEET)
+    {
+        if after[path] != *original {
+            assert!(
+                receipt["ledger"].as_array().unwrap().iter().any(|finding| {
+                    finding["location"] == path.as_str() && finding["blocking"] == false
+                }),
+                "unreported part change: {path}"
+            );
+        }
+    }
+    assert_eq!(before["[Content_Types].xml"], after["[Content_Types].xml"]);
+}
+
+#[test]
+fn xlsx_overwrite_preserves_ordinary_source_packages() {
+    for (name, original) in FIXTURES {
+        let (column, text, saved) = edit_and_save(original);
+        println!("{name}");
+        check_saved(original, column, text, saved);
+    }
+}
+
+#[test]
+fn xlsx_overwrite_refuses_imported_scalar_conversion() {
+    let mut original = parts(BUDGET);
+    let xml = String::from_utf8(original.remove(FIRST_SHEET).unwrap()).unwrap();
+    let number = r#"<c r="C2" s="2" t="n"><v>143294</v></c>"#;
+    assert!(xml.contains(number));
+    original.insert(
+        FIRST_SHEET.into(),
+        xml.replace(
+            number,
+            r#"<c r="C2" t="inlineStr"><is><t>143294</t></is></c>"#,
+        )
+        .into_bytes(),
+    );
+    let (_, _, saved) = edit_and_save(&pack(original));
+    assert_import_changes_refused(&saved, "Budget!C2");
+}
+
+#[test]
+fn xlsx_overwrite_refuses_imported_extra_column() {
+    let (mut host, opened) = open_with_selection(
+        BUDGET,
+        false,
+        &json!({
+            "column_types":[["text","number","number","number","date"]],
+            "extra_columns":[[{"name":"Notes","field_type":"text"}]]
+        }),
+    );
+    let ids = &opened["metadata"]["sheets"][0];
+    assert_eq!(ids["columns"][5]["name"], "Notes");
+    let saved = edit_existing_and_save(&mut host, ids, 0, "Changed facilities");
+    assert_import_changes_refused(&saved, "Budget");
+}
+
+fn assert_import_changes_refused(saved: &HostReply, path: &str) {
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert!(saved.bytes.is_none(), "overwrite returned bytes: {wire}");
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    let diagnostic = &wire["error"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "xlsx_source_import_changed", "{wire}");
+    assert_eq!(diagnostic["path"], path, "{wire}");
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains("Save a copy")
+    );
+}
+
+#[test]
+fn xlsx_overwrite_refuses_edit_that_flattens_rich_text() {
+    let mut original = parts(BUDGET);
+    let xml = String::from_utf8(original.remove(FIRST_SHEET).unwrap()).unwrap();
+    let plain = "<t>Facilities</t>";
+    assert!(xml.contains(plain));
+    original.insert(
+        FIRST_SHEET.into(),
+        xml.replace(
+            plain,
+            "<r><rPr><b/></rPr><t>Facil</t></r><r><t>ities</t></r>",
+        )
+        .into_bytes(),
+    );
+    let (_, _, saved) = edit_and_save(&pack(original));
+    assert!(saved.bytes.is_none());
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    assert_eq!(
+        wire["error"]["diagnostics"][0]["code"], "xlsx_rich_text_flattened",
+        "{wire}"
+    );
+    assert_eq!(
+        wire["error"]["diagnostics"][0]["path"], "Budget!A2",
+        "{wire}"
+    );
+}
+
+fn pack(parts: BTreeMap<String, Vec<u8>>) -> Vec<u8> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, bytes) in parts {
+        zip.start_file(path, SimpleFileOptions::default()).unwrap();
+        zip.write_all(&bytes).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+const SCORE_FORMULA: &str = r#"IF(E2>81,"high","low")"#;
+
+fn contacts(extra_cells: &str, footer: &str) -> Vec<u8> {
+    let mut members = parts(BUDGET);
+    let book = std::str::from_utf8(&members["xl/workbook.xml"]).unwrap();
+    members.insert(
+        "xl/workbook.xml".into(),
+        book.replace("Budget", "Contacts").into_bytes(),
+    );
+    let xml = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<dimension ref="A1:E7"/><sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>Note</t></is></c><c r="C1" t="inlineStr"><is><t>Units</t></is></c><c r="D1" t="inlineStr"><is><t>Result</t></is></c><c r="E1" t="inlineStr"><is><t>Score</t></is></c></row>
+<row r="2"><c r="C2"><v>2</v></c>{extra_cells}<c r="E2"><v>80</v></c></row>
+<row r="3"><c r="E3"><v>81</v></c></row>
+<row r="4"><c r="E4"><v>82</v></c></row>
+<row r="5"><c r="E5"><v>83</v></c></row>
+<row r="6"><c r="E6" t="str"><f>{SCORE_FORMULA}</f><v>low</v></c></row>
+{footer}</sheetData></worksheet>"#
+    );
+    members.insert(FIRST_SHEET.into(), xml.into_bytes());
+    pack(members)
+}
+
+fn open_contacts(bytes: &[u8], result_type: &str, score_type: &str) -> (DesignerHost, Value) {
+    open_with_selection(
+        bytes,
+        false,
+        &json!({
+            "column_types":[["text","text","number",result_type,score_type]],
+            "extra_columns":[[]]
+        }),
+    )
+}
+
+fn contacts_cell(table: &Value, row: usize, column: usize) -> &Value {
+    let field = &table["columns"][column]["id"];
+    table["rows"][row]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|cell| cell["target"]["field"] == *field)
+        .unwrap()
+}
+
+fn edit_contact(host: &mut DesignerHost, opened: &Value, row: usize, column: usize, input: &Value) {
+    let ids = &opened["metadata"]["sheets"][0];
+    ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"edit_cells", "expected_revision":"resident/0",
+            "edits":[{"target":{"entity":ids["rows"][row]["entity_id"], "field":ids["columns"][column]["field_id"]},"input":input}]
+        }))
+        .unwrap(),
+    ));
+}
+
+#[test]
+fn xlsx_mixed_auto_keeps_live_score_and_overwrites_blank_cell() {
+    let original = contacts("", "");
+    let source = import_xlsx(&original).unwrap();
+    assert_eq!(column_type(&source.sheets[0], 4), "text");
+    let (mut host, opened) = open_contacts(&original, "text", "auto");
+    let table = &opened["opened"]["table"];
+    for (row, score) in [80.0, 81.0, 82.0, 83.0].into_iter().enumerate() {
+        assert_eq!(
+            contacts_cell(table, row, 4)["stored"],
+            json!({"kind":"number","value":score})
+        );
+    }
+    let score = contacts_cell(table, 4, 4);
+    assert!(score["formula"]["source"].is_string());
+    assert_eq!(
+        score["calculated"]["result"],
+        json!({"kind":"text","value":"low"})
+    );
+
+    edit_contact(
+        &mut host,
+        &opened,
+        4,
+        1,
+        &json!({"kind":"text","value":"B6 found"}),
+    );
+    let expected = ok(&host.observe_occurrence());
+    let saved = send(
+        &mut host,
+        &json!({"type":"export_xlsx_overwrite","expected":expected}),
+        &[],
+    );
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+    let (mut host, reopened) = open_contacts(&bytes, "text", "auto");
+    let mut expected = source.sheets;
+    expected[0].rows[4][1].value = SourceValue::Text {
+        value: "B6 found".into(),
+    };
+    assert_eq!(import_xlsx(&bytes).unwrap().sheets, expected);
+
+    edit_contact(
+        &mut host,
+        &reopened,
+        0,
+        4,
+        &json!({"kind":"number","input":"90"}),
+    );
+    let table = ok(&host.request(br#"{"type":"query_table","collection":"sheet_1"}"#));
+    assert_eq!(
+        contacts_cell(&table, 4, 4)["calculated"]["result"],
+        json!({"kind":"text","value":"high"})
+    );
+
+    let (mut host, explicit) = open_contacts(&original, "text", "text");
+    let saved = edit_existing_and_save(
+        &mut host,
+        &explicit["metadata"]["sheets"][0],
+        1,
+        "Explicit Text",
+    );
+    assert_import_changes_refused(&saved, "Contacts!E2");
+}
+
+#[test]
+fn xlsx_mixed_auto_keeps_legacy_formula_without_cache() {
+    let original = contacts(r#"<c r="D2"><f>IF(C2>=2,E2,"Retail")</f></c>"#, "");
+    let (_, opened) = open_contacts(&original, "text", "auto");
+    let table = &opened["opened"]["table"];
+    assert_eq!(
+        contacts_cell(table, 0, 4)["stored"],
+        json!({"kind":"text","value":"80"})
+    );
+    let dependent = contacts_cell(table, 0, 3);
+    assert!(dependent["formula"]["source"].is_string());
+    assert_eq!(
+        dependent["calculated"]["result"],
+        json!({"kind":"text","value":"80"})
+    );
+}
+
+#[test]
+fn xlsx_mixed_auto_keeps_full_column_countif_live() {
+    let original = contacts(r#"<c r="D2"><f>COUNTIF(E2:E6,">81")</f><v>2</v></c>"#, "");
+    let (_, opened) = open_contacts(&original, "number", "auto");
+    let table = &opened["opened"]["table"];
+    assert_eq!(contacts_cell(table, 0, 4)["stored"]["kind"], "number");
+    let count = contacts_cell(table, 0, 3);
+    assert!(count["formula"]["source"].is_string());
+    assert_eq!(count["calculated"]["value"], 2.0);
+}
+
+#[test]
+fn xlsx_mixed_auto_keeps_recognized_footer() {
+    let original = contacts(
+        "",
+        r#"<row r="7"><c r="A7" t="inlineStr"><is><t>Total</t></is></c><c r="C7"><f>SUM(C2:C6)</f><v>2</v></c></row>"#,
+    );
+    assert!(
+        import_xlsx(&original).unwrap().sheets[0]
+            .layout
+            .summary_row
+            .is_some()
+    );
+    let (mut host, opened) = open_contacts(&original, "text", "auto");
+    assert_eq!(
+        contacts_cell(&opened["opened"]["table"], 0, 4)["stored"]["kind"],
+        "number"
+    );
+    let reply = send(
+        &mut host,
+        &json!({"type":"export","expected_revision":"resident/0","metadata":opened["metadata"],"format":"xlsx","collection":"sheet_1"}),
+        &[],
+    );
+    ok(&reply.reply);
+    let reopened = import_xlsx(&reply.bytes.unwrap()).unwrap();
+    assert_eq!(
+        reopened.sheets[0]
+            .layout
+            .summary_row
+            .as_ref()
+            .unwrap()
+            .cells[0]
+            .column,
+        2
+    );
+}
+
+fn budget_with_blank(original: &[u8]) -> Vec<u8> {
+    let mut members = parts(original);
+    let xml = std::str::from_utf8(&members[FIRST_SHEET]).unwrap();
+    let blanked = xml.replace(r#"<c r="B3" s="2" t="n"><v>540000</v></c>"#, "");
+    assert_ne!(blanked, xml);
+    members.insert(FIRST_SHEET.into(), blanked.into_bytes());
+    pack(members)
+}
+
+fn invoice_without_summary(original: &[u8]) -> Vec<u8> {
+    let mut members = parts(original);
+    let xml = std::str::from_utf8(&members[FIRST_SHEET]).unwrap();
+    let data_row = xml.replace(">SUM(D4:D8)</f><v>197.9</v>", ">D8</f><v>30</v>");
+    assert_ne!(data_row, xml);
+    members.insert(FIRST_SHEET.into(), data_row.into_bytes());
+    pack(members)
+}
+
+fn edit_blank_append_and_clear(
+    host: &mut DesignerHost,
+    ids: &Value,
+    rows: (usize, usize),
+    column: usize,
+) -> HostReply {
+    let field = &ids["columns"][1]["field_id"];
+    let edited = ok(&host.request(&serde_json::to_vec(&json!({
+        "type":"edit_cells", "expected_revision":"resident/0",
+        "edits":[
+            {"target":{"entity":ids["rows"][rows.0]["entity_id"], "field":field},
+             "input":{"kind":"number","input":"123"}},
+            {"target":{"entity":ids["rows"][rows.1]["entity_id"], "field":ids["columns"][column]["field_id"]},
+             "input":{"kind":"clear"}}
+        ]
+    })).unwrap()));
+    append_and_save(host, field, &edited["resulting_revision"])
+}
+
+fn append_and_save(host: &mut DesignerHost, field: &Value, revision: &Value) -> HostReply {
+    let appended = ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"insert_row", "expected_revision":revision, "collection":"sheet_1",
+            "initializers":[{"field":field, "input":{"kind":"number","input":"456"}}]
+        }))
+        .unwrap(),
+    ));
+    let expected = ok(&host.observe_occurrence());
+    assert_eq!(expected["revision"], appended["resulting_revision"]);
+    send(
+        host,
+        &json!({"type":"export_xlsx_overwrite", "expected":expected}),
+        &[],
+    )
+}
+
+fn budget_with_table() -> Vec<u8> {
+    let mut members = parts(BUDGET);
+    let worksheet = std::str::from_utf8(&members[FIRST_SHEET]).unwrap().replace(
+        "</worksheet>",
+        r#"<tableParts count="1"><tablePart xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></tableParts></worksheet>"#,
+    );
+    let types = std::str::from_utf8(&members["[Content_Types].xml"]).unwrap().replace(
+        "</Types>",
+        r#"<Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/></Types>"#,
+    );
+    members.insert(FIRST_SHEET.into(), worksheet.into_bytes());
+    members.insert("[Content_Types].xml".into(), types.into_bytes());
+    members.insert("xl/worksheets/_rels/sheet1.xml.rels".into(), br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>"#.to_vec());
+    members.insert("xl/tables/table1.xml".into(), br#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="BudgetTable" displayName="BudgetTable" ref="A1:E4" totalsRowShown="0">
+<autoFilter ref="A1:E4"/><tableColumns count="5"><tableColumn id="1" name="Cost centre"/><tableColumn id="2" name="Budget"/><tableColumn id="3" name="Spent"/><tableColumn id="4" name="Used"/><tableColumn id="5" name="Review"/></tableColumns></table>"#.to_vec());
+    pack(members)
+}
+
+#[test]
+fn xlsx_overwrite_refuses_table_append_but_saves_cell_edits() {
+    let original = budget_with_table();
+    let (column, text, saved) = edit_and_save(&original);
+    let mut before = parts(&original);
+    let mut after = parts(saved.bytes.as_deref().unwrap());
+    before.remove(FIRST_SHEET).unwrap();
+    after.remove(FIRST_SHEET).unwrap();
+    assert_eq!(before, after);
+    check_saved(&original, column, text, saved);
+
+    let source = import_xlsx(&original).unwrap();
+    let (mut host, opened, _) = open(&original, &source.sheets, false);
+    let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+    let saved = append_and_save(&mut host, field, &json!("resident/0"));
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert_eq!(saved.bytes.as_deref().map(<[u8]>::len), None, "{wire}");
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    let diagnostic = &wire["error"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "xlsx_source_table_append", "{wire}");
+    assert_eq!(diagnostic["path"], source.sheets[0].name);
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .unwrap()
+            .contains("Save a copy")
+    );
+}
+
+#[test]
+fn xlsx_overwrite_refuses_append_below_summary() {
+    let original = FIXTURES[0].1;
+    for keep_summary_rows in [false, true] {
+        let options = ImportOptions {
+            keep_summary_rows,
+            ..ImportOptions::default()
+        };
+        let source = import_xlsx_with(original, &options).unwrap();
+        assert_eq!(
+            source.sheets[0].layout.summary_row.is_some(),
+            !keep_summary_rows
+        );
+        check_summary_append_refusal(original, &source.sheets, keep_summary_rows);
+    }
+}
+
+#[test]
+fn xlsx_overwrite_refuses_append_below_summary_with_formatted_blank_row() {
+    let mut members = parts(FIXTURES[0].1);
+    let xml = std::str::from_utf8(&members[FIRST_SHEET]).unwrap();
+    let formatted = xml.replace(
+        "</sheetData>",
+        r#"<row r="10"><c r="D10" s="2"/></row></sheetData>"#,
+    );
+    assert_ne!(formatted, xml);
+    members.insert(FIRST_SHEET.into(), formatted.into_bytes());
+    let original = pack(members);
+    let options = ImportOptions {
+        keep_summary_rows: true,
+        ..ImportOptions::default()
+    };
+    let source = import_xlsx_with(&original, &options).unwrap();
+    check_summary_append_refusal(&original, &source.sheets, true);
+}
+
+fn check_summary_append_refusal(original: &[u8], sheets: &[SourceSheet], keep_summary_rows: bool) {
+    let (mut host, opened, _) = open(original, sheets, keep_summary_rows);
+    let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+    let saved = append_and_save(&mut host, field, &json!("resident/0"));
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    assert!(saved.bytes.is_none(), "{wire}");
+    let diagnostic = &wire["error"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "xlsx_source_summary_append", "{wire}");
+    assert_eq!(diagnostic["path"], format!("{}!9:9", sheets[0].name));
+}
+
+fn check_sparse_edits(name: &str, original: &[u8]) {
+    let budget = name == "10-department-budget";
+    let (filled, cleared, clear_column) = if budget { (1, 0, 0) } else { (5, 1, 2) };
+    let options = ImportOptions {
+        keep_summary_rows: !budget,
+        ..ImportOptions::default()
+    };
+    let source = import_xlsx_with(original, &options).unwrap();
+    let (mut host, opened, _) = open(original, &source.sheets, options.keep_summary_rows);
+    assert_eq!(source.sheets[0].rows[filled][1].value, SourceValue::Empty);
+    assert_ne!(
+        source.sheets[0].rows[cleared][clear_column].value,
+        SourceValue::Empty
+    );
+    let saved = edit_blank_append_and_clear(
+        &mut host,
+        &opened["metadata"]["sheets"][0],
+        (filled, cleared),
+        clear_column,
+    );
+    let receipt = ok(&saved.reply);
+    let output = saved.bytes.unwrap();
+    let reopened = import_xlsx_with(&output, &options).unwrap();
+    let rows = &reopened.sheets[0].rows;
+    assert_eq!(rows.len(), source.sheets[0].rows.len() + 1);
+    assert_eq!(rows[filled][1].value, SourceValue::Number { value: 123.0 });
+    assert_eq!(
+        rows.last().unwrap()[1].value,
+        SourceValue::Number { value: 456.0 }
+    );
+    assert_eq!(rows[cleared][clear_column].value, SourceValue::Empty);
+    check_untouched_parts(original, &output, &receipt);
+    let before = parts(original);
+    let after = parts(&output);
+    for (path, bytes) in &before {
+        if path != FIRST_SHEET && (budget || path != "xl/workbook.xml") {
+            assert_eq!(&after[path], bytes, "{path}");
+        }
+    }
+    let xml = std::str::from_utf8(&before[FIRST_SHEET]).unwrap();
+    let expected = if budget {
+        xml.replace("A1:E4", "A1:E5")
+            .replace(
+                r#"<c r="A2" t="inlineStr"><is><t>Facilities</t></is></c>"#,
+                "",
+            )
+            .replace(r#"<c r="C3""#, r#"<c r="B3" t="n"><v>123</v></c><c r="C3""#)
+            .replace(
+                "</sheetData>",
+                r#"<row r="5"><c r="B5" t="n"><v>456</v></c></row></sheetData>"#,
+            )
+    } else {
+        xml.replace("A1:D9", "A1:D10")
+            .replace(
+                r#"<c r="C5" s="2" t="n"><v>48</v></c>"#,
+                r#"<c r="C5" s="2"/>"#,
+            )
+            .replace(r#"<c r="D9""#, r#"<c r="B9" t="n"><v>123</v></c><c r="D9""#)
+            .replace(
+                "</sheetData>",
+                r#"<row r="10"><c r="B10" t="n"><v>456</v></c></row></sheetData>"#,
+            )
+    };
+    assert_eq!(after[FIRST_SHEET], expected.as_bytes());
+}
+
+fn audit_workbook_path(directory: Option<&Path>, name: &str) -> PathBuf {
+    if let Some(directory) = directory {
+        return directory.join(format!("{name}.xlsx"));
+    }
+    let runtime = Path::new(env!("CARGO_MANIFEST_DIR"));
+    match name {
+        "08-work-two-sheets" => runtime.join("../tests/fixtures/interop/ordinary-two-sheet.xlsx"),
+        "09-work-cross-sheet" => runtime.join("../tests/fixtures/interop/reference-two-sheet.xlsx"),
+        // The Sheet cases use the public fixtures from tachiko-sheet at 30b4d65.
+        _ => runtime.join(format!("tests/native_tables_export/fixtures/{name}.xlsx")),
+    }
+}
+
+#[test]
+#[ignore = "runs the full XLSX overwrite audit corpus"]
+fn xlsx_overwrite_audit_corpus() {
+    let directory = std::env::var_os("WORK_XLSX_AUDIT_CORPUS").map(PathBuf::from);
+    let mut saved_count = 0;
+    for name in [
+        "01-sheet-invoice",
+        "02-sheet-save",
+        "03-sheet-messy",
+        "04-sheet-merged-note",
+        "05-work-household",
+        "06-travel-expenses",
+        "08-work-two-sheets",
+        "09-work-cross-sheet",
+        "10-department-budget",
+        "15-validation",
+        "16-conditional-format",
+        "17-table",
+        "18-frozen",
+        "19-hidden",
+        "22-pivot-like",
+        "24-title-and-total",
+    ] {
+        let path = audit_workbook_path(directory.as_deref(), name);
+        let original = std::fs::read(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        match name {
+            "10-department-budget" => check_sparse_edits(name, &budget_with_blank(&original)),
+            "01-sheet-invoice" => check_sparse_edits(name, &invoice_without_summary(&original)),
+            _ => {}
+        }
+        let (column, text, saved) = edit_and_save(&original);
+        if saved.bytes.is_some() {
+            check_saved(&original, column, text, saved);
+            saved_count += 1;
+            println!("{name}.xlsx saved");
+        } else {
+            println!(
+                "{name}.xlsx refused {}",
+                String::from_utf8(saved.reply).unwrap()
+            );
+        }
+    }
+    println!("Corpus saved {saved_count}/16");
+}

@@ -863,3 +863,42 @@ impl<'a> From<&'a tachiko_merge_engine::MergeConflict> for MergeConflictObservat
         Self(field.as_str())
     }
 }
+
+#[test]
+fn v2_reports_a_positional_formula_change_against_row_order_changes() {
+    use tachiko_merge_engine::{MergeOutcomeV2, merge_v2};
+    use tachiko_semantic_core::{ColumnRef, RangeAggregateFunction, RowRank};
+
+    let base = balance_document(8.0, 2.0);
+    let mut reordered = base.clone();
+    let rank = RowRank::new("A").unwrap();
+    reordered.entities.get_mut("iron_sword").unwrap().rank = Some(rank.clone());
+    let mut edited = base.clone();
+    edited
+        .entities
+        .get_mut("iron_sword")
+        .unwrap()
+        .fields
+        .insert(
+            "dps".into(),
+            Value::Formula(Expression::RangeAggregate {
+                function: RangeAggregateFunction::Sum,
+                column: ColumnRef::new("weapon", "damage"),
+                first_row: 1,
+                last_row: 2,
+            }),
+        );
+    for (left, right) in [(&reordered, &edited), (&edited, &reordered)] {
+        let MergeOutcomeV2::Conflicted(conflicts) = merge_v2(&base, left, right) else {
+            panic!("a row-order change must conflict with a concurrent positional range");
+        };
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+    }
+
+    edited.entities.get_mut("iron_sword").unwrap().rank = Some(rank);
+    assert!(matches!(
+        merge_v2(&base, &reordered, &edited),
+        MergeOutcomeV2::Merged(candidate) if *candidate == edited
+    ));
+}

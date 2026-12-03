@@ -1,6 +1,8 @@
 //! Private bounded file adapter. This module never evaluates formulas or executes source content.
+mod formula_inventory;
 mod grid_visibility;
-pub use grid_visibility::SourceLayout;
+use formula_inventory::{guarded_date_call, known_formula_function};
+pub use grid_visibility::{SourceLayout, SourceTitle};
 use grid_visibility::{
     column_grid, data_row_visibility, hidden_attribute, inventory_grid_attributes,
     inventory_hidden, visibility_finding, write_grid_columns,
@@ -121,6 +123,7 @@ pub(crate) fn native_tables_caseless_key(name: &str) -> String {
 /// A private resource exception selected from complete source content.
 pub(crate) fn text_capacity_shape(workbook: &SourceWorkbook) -> bool {
     workbook.sheets.len() == 1
+        && workbook.sheets[0].layout.summary_row.is_none()
         && text_capacity_sheet_shape(&workbook.sheets[0])
         && !workbook.ledger.iter().any(|finding| {
             finding.code == "bounded_workbook"
@@ -785,7 +788,7 @@ pub(crate) fn native_tables_compatibility(
                 .precision_loss;
             }
             if ((cell.formula.is_some() || matches!(cell.value, SourceValue::Number { .. }))
-                && kind != NumberFormatKind::Number)
+                && !xlsx_cells::export_formula_format_supported(cell, kind))
                 || style
                     .alignment
                     .as_ref()
@@ -857,22 +860,21 @@ pub(crate) fn native_tables_compatibility(
     Ok(NativeTablesCompatibility::default())
 }
 
-/// Strips the optional `:$COL$ROW` end of a whole-column reference.
-fn strip_column_range(source: &str) -> Option<&str> {
-    let Some(end) = source.strip_prefix(":$") else {
-        return Some(source);
-    };
-    let columns = end.bytes().take_while(u8::is_ascii_uppercase).count();
-    if columns == 0 {
-        return None;
-    }
-    let end = &end[columns..];
-    let row = end.strip_prefix('$')?;
+/// Consume an A1 coordinate, including optional anchors, without reading
+/// its row number as a numeric literal.
+fn strip_formula_cell(source: &str) -> Option<&str> {
+    let source = source.strip_prefix('$').unwrap_or(source);
+    let columns = source.bytes().take_while(u8::is_ascii_uppercase).count();
+    let row = &source[columns..];
+    let row = row.strip_prefix('$').unwrap_or(row);
     let digits = row.bytes().take_while(u8::is_ascii_digit).count();
-    if digits == 0 {
-        return None;
-    }
-    Some(&row[digits..])
+    (columns != 0 && digits != 0).then_some(&row[digits..])
+}
+
+fn strip_formula_range(source: &str) -> Option<&str> {
+    let rest = strip_formula_cell(source)?;
+    rest.strip_prefix(':')
+        .map_or(Some(rest), strip_formula_cell)
 }
 
 /// Inventory the closed formula wire grammar, independently of its cached
@@ -904,7 +906,7 @@ fn compatible_formula(
         } else if let Some(suffix) = concat!(
             "SUM( AVERAGE( COUNT( SUMIF( SUMIFS( AVERAGEIF( AVERAGEIFS( COUNTIF( COUNTIFS( ",
             "MIN( MAX( IF( AND( OR( NOT( ROUND( ISBLANK( ",
-            "INDEX( MATCH( IFNA( SUBSTITUTE( #REF!"
+            "INDEX( MATCH( IFNA( SUBSTITUTE( TEXT( DATE( #REF!"
         )
         .split_ascii_whitespace()
         .find_map(|prefix| remaining.strip_prefix(prefix))
@@ -916,15 +918,7 @@ fn compatible_formula(
                 .first()
                 .is_some_and(u8::is_ascii_uppercase)
         {
-            remaining = remaining.strip_prefix('$').unwrap_or(remaining);
-            let columns = remaining.bytes().take_while(u8::is_ascii_uppercase).count();
-            remaining = &remaining[columns..];
-            remaining = remaining.strip_prefix('$').unwrap_or(remaining);
-            let rows = remaining.bytes().take_while(u8::is_ascii_digit).count();
-            if columns == 0 || rows == 0 {
-                return Err(refuse());
-            }
-            remaining = &remaining[rows..];
+            remaining = strip_formula_range(remaining).ok_or_else(refuse)?;
         } else if remaining.starts_with(['(', ')', '+', '-', '*', '/', ',', '=', '<', '>']) {
             remaining = &remaining[1..];
         } else {
@@ -960,8 +954,7 @@ fn compatible_formula(
     })
 }
 
-/// Consume one quoted, sheet-qualified A1 reference, including an
-/// optional whole-column range end in the same `$COL$ROW` shape.
+/// Consume one quoted, sheet-qualified A1 reference or range.
 fn strip_quoted_formula_reference<'a>(
     mut remaining: &'a str,
     location: &str,
@@ -993,38 +986,16 @@ fn strip_quoted_formula_reference<'a>(
         &format!("{location}/reference/sheet-name"),
     )?;
     remaining = remaining.strip_prefix('!').ok_or_else(refuse)?;
-    remaining = remaining.strip_prefix('$').unwrap_or(remaining);
-    let columns = remaining.bytes().take_while(u8::is_ascii_uppercase).count();
-    if columns == 0 {
-        return Err(refuse());
-    }
-    remaining = &remaining[columns..];
-    remaining = remaining.strip_prefix('$').unwrap_or(remaining);
-    let rows = remaining.bytes().take_while(u8::is_ascii_digit).count();
-    if rows == 0 {
-        return Err(refuse());
-    }
-    remaining = &remaining[rows..];
-    strip_column_range(remaining).ok_or_else(refuse)
+    strip_formula_range(remaining).ok_or_else(refuse)
 }
 
 /// Consume one written criterion string literal, doubled quotes included.
 fn strip_criterion_literal<'a>(
-    mut remaining: &'a str,
+    remaining: &'a str,
     refuse: &dyn Fn() -> FidelityFinding,
 ) -> std::result::Result<&'a str, FidelityFinding> {
-    remaining = &remaining[1..];
-    loop {
-        let character = remaining.chars().next().ok_or_else(refuse)?;
-        remaining = &remaining[character.len_utf8()..];
-        if character == '"' {
-            if remaining.starts_with('"') {
-                remaining = &remaining[1..];
-            } else {
-                return Ok(remaining);
-            }
-        }
-    }
+    let length = crate::interop_document::formula_string_length(remaining).ok_or_else(refuse)?;
+    Ok(&remaining[length..])
 }
 
 pub(crate) fn validate_native_tables_xlsx(
@@ -3337,7 +3308,7 @@ fn cell_value(
         return fail("Unknown semantic cell XML construct");
     }
     let format = checked_number_format(style)?;
-    if cell.child("f").is_some() && format != NumberFormatKind::Number {
+    if cell.child("f").is_some() && !xlsx_cells::source_formula_format_supported(cell, format) {
         return fail("Formula requires a uniform numeric number format");
     }
     let raw = cell.child("v").map_or("", |v| v.text.as_ref());
@@ -3693,6 +3664,7 @@ pub(crate) fn import_xlsx_profile(
             return fail("Unknown sheetData construct");
         }
         let mut hidden_rows = BTreeSet::new();
+        let mut title = None;
         for row in data.kids("row") {
             inventory_grid_attributes(row, &name, &mut ledger);
             if row.attr("s").is_some_and(|style| style != "0") {
@@ -3717,6 +3689,8 @@ pub(crate) fn import_xlsx_profile(
                 hidden_rows.insert(row_index);
             }
             if row_index <= skipped {
+                title =
+                    title.or_else(|| explicit_title(row, (&styles, &shared, date1904), row_index));
                 continue;
             }
             let retained_index = row_index - skipped;
@@ -3881,20 +3855,14 @@ pub(crate) fn import_xlsx_profile(
         }
         let retained_above = above - skipped;
         if above > 0 {
-            // The skipped rows are not imported, so their cell findings cannot block.
-            let mut excluded = BTreeSet::new();
-            for row in skipped + 1..=above {
-                for column in 0..width {
-                    excluded.insert(format!("{name}!{}{}", column_name(column), row));
-                }
-            }
-            ledger.retain(|finding| !excluded.contains(&finding.location));
+            exclude_layout_findings(&mut ledger, &name, skipped + 1..above + 1, width);
+            title = title.or_else(|| first_title(&rows[..retained_above]));
             rows.drain(..retained_above);
             ledger.push(finding(
                 FidelityCategory::LossyOnExport,
                 "rows_above_header_skipped",
                 &format!("{name}!1:{above}"),
-                "Rows above the header (title or blank rows) are not imported; export writes the header in row 1",
+                "One recognized title can be kept. Other content above the header remains in the original XLSX.",
                 false,
             ));
         }
@@ -3902,24 +3870,23 @@ pub(crate) fn import_xlsx_profile(
         let mut layout = SourceLayout {
             rows_above_header: u32::try_from(above)
                 .map_err(|_| InteropError::Invalid("Header offset exceeds the row bound".into()))?,
+            title,
             ..SourceLayout::default()
         };
         if !options.keep_summary_rows {
             if let Some((kept, cells)) = summary_row(&rows, above + 1) {
                 let source_row = above + 1 + rows.len();
-                // The excluded rows' findings describe cells that do not become data.
-                let mut excluded = BTreeSet::new();
-                for i in kept..rows.len() {
-                    for column in 0..width {
-                        excluded.insert(format!("{name}!{}{}", column_name(column), above + 2 + i));
-                    }
-                }
-                ledger.retain(|f| !excluded.contains(&f.location));
+                exclude_layout_findings(
+                    &mut ledger,
+                    &name,
+                    above + 2 + kept..source_row + 1,
+                    width,
+                );
                 ledger.push(finding(
-                    FidelityCategory::LossyOnExport,
+                    FidelityCategory::Converted,
                     "summary_row_excluded",
                     &format!("{name}!{source_row}"),
-                    "This row totals the column above it (SUM, AVERAGE or COUNT), so it is not imported as a data row. Tachiko shows column totals; export does not write this row. Choose keep_summary_rows to import it as data.",
+                    "This row becomes a live footer. Choose keep_summary_rows to import it as data instead.",
                     false,
                 ));
                 rows.truncate(kept);
@@ -4242,6 +4209,50 @@ fn xlsx_layout_row(
     Ok(cells)
 }
 
+// Explicit header selection excludes form cells from typed admission.
+fn explicit_title(
+    row: &Xml,
+    (styles, shared, date1904): (&[CellStyle], &[Result<String>], bool),
+    index: usize,
+) -> Option<SourceTitle> {
+    let cells = xlsx_layout_row(row, styles, shared, date1904).ok()?;
+    title_text(&cells).map(|text| SourceTitle {
+        row: u32::try_from(index).expect("source worksheet row bound"),
+        text,
+    })
+}
+
+fn first_title(rows: &[Vec<SourceCell>]) -> Option<SourceTitle> {
+    rows.iter().enumerate().find_map(|(index, cells)| {
+        title_text(cells).map(|text| SourceTitle {
+            row: u32::try_from(index + 1).expect("detected worksheet row bound"),
+            text,
+        })
+    })
+}
+
+fn exclude_layout_findings(
+    ledger: &mut Vec<FidelityFinding>,
+    name: &str,
+    rows: std::ops::Range<usize>,
+    width: usize,
+) {
+    let excluded: BTreeSet<_> = rows
+        .flat_map(|row| {
+            (0..width).map(move |column| format!("{name}!{}{}", column_name(column), row))
+        })
+        .collect();
+    ledger.retain(|finding| !excluded.contains(&finding.location));
+}
+
+fn title_text(row: &[SourceCell]) -> Option<String> {
+    let SourceValue::Text { value } = &row.first()?.value else {
+        return None;
+    };
+    (title_or_blank(row) && tachiko_workspace_engine::display_name_failures(value).is_empty())
+        .then(|| value.clone())
+}
+
 fn present(cell: &SourceCell) -> bool {
     cell.formula.is_some() || !matches!(cell.value, SourceValue::Empty)
 }
@@ -4392,7 +4403,7 @@ fn summary_cells(
     Some(cells)
 }
 
-fn column_aggregate(
+pub(super) fn column_aggregate(
     formula: &str,
     column: usize,
     header_row: usize,
@@ -4870,56 +4881,11 @@ pub(crate) fn whole_column_argument(
     numeric_columns: &[Vec<bool>],
     numeric: bool,
 ) -> Option<(usize, usize, usize, usize)> {
-    let mut cursor = skip_whitespace(argument, 0);
-    let mut named = None;
-    if argument[cursor..].starts_with('\'') {
-        cursor += 1;
-        let mut name = String::new();
-        loop {
-            let character = argument[cursor..].chars().next()?;
-            cursor += character.len_utf8();
-            if character != '\'' {
-                name.push(character);
-            } else if argument[cursor..].starts_with('\'') {
-                name.push('\'');
-                cursor += 1;
-            } else {
-                break;
-            }
-        }
-        if !argument[cursor..].starts_with('!') {
-            return None;
-        }
-        cursor += 1;
-        named = Some(name);
-    } else {
-        let start = cursor;
-        while let Some(character) = argument[cursor..].chars().next() {
-            if !(character.is_ascii_alphanumeric() || character == '_' || character == '.') {
-                break;
-            }
-            cursor += character.len_utf8();
-        }
-        if cursor > start && argument[cursor..].starts_with('!') {
-            named = Some(argument[start..cursor].to_owned());
-            cursor += 1;
-        } else {
-            cursor = start;
-        }
-    }
-    let span = cell_reference_span(&argument[cursor..])?;
-    let (start_column, start_row) = cell_reference(&argument[cursor..cursor + span])?;
-    cursor = skip_whitespace(argument, cursor + span);
-    if !argument[cursor..].starts_with(':') {
-        return None;
-    }
-    cursor = skip_whitespace(argument, cursor + 1);
-    let span = cell_reference_span(&argument[cursor..])?;
-    let (end_column, end_row) = cell_reference(&argument[cursor..cursor + span])?;
-    if !argument[skip_whitespace(argument, cursor + span)..].is_empty() {
-        return None;
-    }
-    let target = match named {
+    use super::interop_document::{qualified_a1_range, vertical_a1_range};
+    let (name, range) = qualified_a1_range(argument);
+    let (column, first_row, last_row) = vertical_a1_range(range)?;
+    let (start_row, end_row) = (first_row + 1, last_row + 1);
+    let target = match name {
         Some(name) => sheets
             .iter()
             .position(|sheet| sheet.name.eq_ignore_ascii_case(&name))?,
@@ -4928,13 +4894,11 @@ pub(crate) fn whole_column_argument(
     let sheet = sheets.get(target)?;
     let above = usize::try_from(sheet.layout.rows_above_header).ok()?;
     if sheet.rows.is_empty()
-        || !start_column.eq_ignore_ascii_case(&end_column)
         || (start_row != above + 1 && start_row != above + 2)
         || end_row != above + 1 + sheet.rows.len()
     {
         return None;
     }
-    let column = column_index(&start_column)?;
     (column < sheet.columns.len() && (!numeric || *numeric_columns.get(target)?.get(column)?))
         .then_some((target, column, start_row, end_row))
 }
@@ -4952,8 +4916,8 @@ fn numeric_column(rows: &[Vec<SourceCell>], column: usize) -> bool {
     })
 }
 
-/// Admission and translation each build this once after source row exclusions.
-/// No per-formula call scans the source rows again.
+/// Whole-column admission and translation build this inventory after
+/// source row exclusions.
 pub(crate) fn numeric_columns(sheets: &[SourceSheet]) -> Vec<Vec<bool>> {
     sheets
         .iter()
@@ -4972,9 +4936,8 @@ enum FormulaAdmission {
     Refused(Option<&'static str>),
 }
 
-/// Every SUM, AVERAGE or COUNT call, every conditional aggregate call, and
-/// every MIN/MAX call whose argument holds a range, must stay inside the
-/// translated profile.
+/// SUM, AVERAGE and COUNT, conditional aggregates, and MIN/MAX over
+/// ranges must stay inside the translated profile.
 #[allow(clippy::too_many_lines)] // Scan each admitted function family without evaluating formulas.
 fn formula_admission(
     formula: &str,
@@ -5022,8 +4985,6 @@ fn formula_admission(
                 name.as_str(),
                 "VLOOKUP" | "XLOOKUP" | "INDEX" | "MATCH" | "IFNA"
             );
-            // Excel's MIN/MAX of an all-blank range is 0 while a Tachiko column
-            // min/max fails, so a range MIN/MAX is never translated.
             if required || conditional || date || lookup || matches!(name.as_str(), "MIN" | "MAX") {
                 let call = skip_whitespace(formula, cursor);
                 if formula[call..].starts_with('(') {
@@ -5045,17 +5006,11 @@ fn formula_admission(
                         cursor = call + consumed;
                         continue;
                     }
-                    if !required {
-                        // A range directly inside MIN/MAX is refused; nested
-                        // calls such as MIN(SUM(B2:B9),1) are scanned in turn.
-                        if top_level_colon(argument) {
-                            return FormulaAdmission::Refused(None);
-                        }
+                    // Scan the arguments of scalar MIN/MAX in turn.
+                    if !required && !top_level_colon(argument) {
                         continue;
                     }
-                    if whole_column_argument(argument, current, sheets, numeric_columns, true)
-                        .is_none()
-                    {
+                    if !admitted_aggregate(argument, current, sheets, numeric_columns, required) {
                         return FormulaAdmission::Refused(None);
                     }
                     cursor = call + consumed;
@@ -5066,6 +5021,55 @@ fn formula_admission(
         }
     }
     FormulaAdmission::Admitted
+}
+
+fn admitted_aggregate(
+    argument: &str,
+    current: usize,
+    sheets: &[SourceSheet],
+    numeric_columns: &[Vec<bool>],
+    allows_whole_column: bool,
+) -> bool {
+    if allows_whole_column
+        && whole_column_argument(argument, current, sheets, numeric_columns, true).is_some()
+    {
+        return true;
+    }
+    let Some((column, first, last)) = positional_range_argument(argument, current, sheets) else {
+        return false;
+    };
+    let sheet = &sheets[current];
+    let rows = &sheet.rows
+        [(first as usize - 1).min(sheet.rows.len())..(last as usize).min(sheet.rows.len())];
+    numeric_column(rows, column)
+}
+
+pub(super) fn positional_range_argument(
+    argument: &str,
+    current: usize,
+    sheets: &[SourceSheet],
+) -> Option<(usize, u32, u32)> {
+    use super::interop_document::{qualified_a1_range, stored_a1_span, vertical_a1_range};
+    let (name, range) = qualified_a1_range(argument);
+    let source = &sheets[current];
+    let (column, first, last) = vertical_a1_range(range)?;
+    if name.is_some_and(|name| !source.name.eq_ignore_ascii_case(&name))
+        || column >= source.columns.len()
+        || last >= tachiko_workspace_engine::MAX_STORED_ROW as usize
+    {
+        return None;
+    }
+    if source
+        .layout
+        .summary_row
+        .as_ref()
+        .is_some_and(|row| last + 1 >= row.row as usize)
+    {
+        return None;
+    }
+    let header = source.layout.rows_above_header as usize + usize::from(source.has_header);
+    let (first, last) = stored_a1_span(first, last, header)?;
+    Some((column, first, last))
 }
 
 fn lookup_value_type(value: &SourceValue) -> Option<tachiko_workspace_engine::FieldType> {
@@ -5446,7 +5450,7 @@ fn refuse_foreign_aggregates(sheets: &mut [SourceSheet], ledger: &mut Vec<Fideli
     }
 }
 
-const ADMITTED_FORMULAS: &str = "Tachiko calculates numeric arithmetic, comparisons, binary MIN/MAX, IF, AND, OR, NOT, ROUND, ISBLANK, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX/MATCH over whole columns with numeric results (IFNA supplies a missing-key fallback)";
+const ADMITTED_FORMULAS: &str = "Tachiko calculates numeric arithmetic, comparisons, binary MIN/MAX, IF, AND, OR, NOT, ROUND, ISBLANK, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUM, AVERAGE, COUNT, MIN or MAX over a supported partial vertical range, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX/MATCH over whole columns with numeric results (IFNA supplies a missing-key fallback)";
 
 /// A formula Tachiko does not calculate keeps Excel's last calculated value as
 /// a plain value, with the original formula named in the finding. Without a
@@ -5752,16 +5756,22 @@ fn future_ooxml_formula(formula: &str, writing: bool) -> String {
 pub(crate) fn unsupported_formula_function(source: &str, column_aggregates: bool) -> bool {
     // Inventory function names only, without parsing or evaluating expression semantics.
     let mut token = String::new();
-    let mut quoted = false;
+    let mut quoted = None;
     let mut chars = source.char_indices().peekable();
     while let Some((index, c)) = chars.next() {
-        if c == '\'' {
-            quoted = !quoted;
-            token.clear();
-            continue;
-        }
-        if quoted {
-            continue;
+        match quoted {
+            Some(quote) => {
+                if c == quote {
+                    quoted = None;
+                }
+                continue;
+            }
+            None if matches!(c, '\'' | '"') => {
+                quoted = Some(c);
+                token.clear();
+                continue;
+            }
+            None => {}
         }
         if c.is_ascii_alphanumeric() || c == '_' || c == '.' {
             token.push(c);
@@ -5797,20 +5807,7 @@ pub(crate) fn unsupported_formula_function(source: &str, column_aggregates: bool
                     token.clear();
                     continue;
                 }
-                let date_call = matches!(name, "YEAR" | "MONTH" | "DAY" | "WEEKDAY" | "DAYS")
-                    .then(|| call_argument(&source[index..]))
-                    .flatten()
-                    .and_then(|(argument, consumed)| {
-                        split_arguments(argument).map(|parts| (parts, consumed))
-                    })
-                    .filter(|(parts, _)| {
-                        let date_count = if name == "DAYS" { 2 } else { 1 };
-                        parts
-                            .iter()
-                            .take(date_count)
-                            .any(|(_, part)| guarded_date_cell(part).is_some())
-                    });
-                if let Some((parts, consumed)) = date_call {
+                if let Some((parts, consumed)) = guarded_date_call(name, &source[index..]) {
                     let date_count = if name == "DAYS" { 2 } else { 1 };
                     for (part_index, (_, part)) in parts.iter().enumerate() {
                         if part_index < date_count && guarded_date_cell(part).is_some() {
@@ -5829,46 +5826,7 @@ pub(crate) fn unsupported_formula_function(source: &str, column_aggregates: bool
                     token.clear();
                     continue;
                 }
-                let allowed = matches!(
-                    name,
-                    "MIN"
-                        | "MAX"
-                        | "IF"
-                        | "AND"
-                        | "OR"
-                        | "NOT"
-                        | "IFERROR"
-                        | "YEAR"
-                        | "MONTH"
-                        | "DAY"
-                        | "WEEKDAY"
-                        | "DAYS"
-                        | "ABS"
-                        | "ROUNDUP"
-                        | "ROUNDDOWN"
-                        | "ROUND"
-                        | "ISBLANK"
-                        | "TRUE"
-                        | "FALSE"
-                        | "VLOOKUP"
-                        | "XLOOKUP"
-                        | "INDEX"
-                        | "MATCH"
-                        | "IFNA"
-                ) || (column_aggregates
-                    && matches!(
-                        name,
-                        "SUM"
-                            | "AVERAGE"
-                            | "COUNT"
-                            | "SUMIF"
-                            | "SUMIFS"
-                            | "AVERAGEIF"
-                            | "AVERAGEIFS"
-                            | "COUNTIF"
-                            | "COUNTIFS"
-                    ));
-                if !allowed {
+                if !known_formula_function(name, column_aggregates) {
                     return true;
                 }
             }
@@ -5877,8 +5835,9 @@ pub(crate) fn unsupported_formula_function(source: &str, column_aggregates: bool
             token.clear();
         }
     }
-    false
+    quoted == Some('"')
 }
+
 fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -6099,7 +6058,7 @@ pub(crate) fn validate_output_for_profile(
             }
             for c in row {
                 let format = checked_number_format(&c.style)?;
-                if c.formula.is_some() && format != NumberFormatKind::Number {
+                if c.formula.is_some() && !xlsx_cells::export_formula_format_supported(c, format) {
                     return fail("Formula requires a uniform numeric number format");
                 }
                 if matches!(c.value, SourceValue::Number { .. })
@@ -6321,57 +6280,8 @@ pub(crate) fn export_xlsx_for_profile<'a>(
         }
         let mut xml = format!("<worksheet xmlns=\"{MAIN}\">");
         write_grid_columns(s, &mut xml)?;
-        xml.push_str("<sheetData>");
-        let header = s
-            .columns
-            .iter()
-            .map(|c| SourceCell {
-                value: SourceValue::Text {
-                    value: c.name.clone(),
-                },
-                ..SourceCell::default()
-            })
-            .collect::<Vec<_>>();
-        let rows = if s.has_header {
-            std::iter::once(&header)
-                .chain(s.rows.iter())
-                .collect::<Vec<_>>()
-        } else {
-            s.rows.iter().collect::<Vec<_>>()
-        };
-        for (r, row) in rows.iter().enumerate() {
-            let hidden = r
-                .checked_sub(usize::from(s.has_header))
-                .is_some_and(|row| s.layout.hidden_rows.contains(&row));
-            xml.push_str(&format!(
-                "<row r=\"{}\"{}>",
-                r + 1,
-                grid_visibility::hidden_xml(hidden)
-            ));
-            for (col, c) in row.iter().enumerate() {
-                let address = format!("{}{}", column_name(col), r + 1);
-                let sid = if profile == OutputProfile::TextCapacity {
-                    0
-                } else {
-                    let key = serde_json::to_string(&output_style(
-                        c,
-                        s.columns
-                            .get(col)
-                            .and_then(|column| column.number_format.as_ref()),
-                    ))
-                    .map_err(|e| InteropError::Invalid(e.to_string()))?;
-                    style_keys.iter().position(|x| x == &key).unwrap_or(0)
-                };
-                let header = (profile == OutputProfile::TextCapacity && r == 0).then_some(col);
-                let error = errors.get(index).and_then(|sheet| sheet.get(&(r, col)));
-                let (kind, body) = xlsx_cells::content(c, profile, header, error.copied());
-                xml.push_str(&format!(
-                    "<c r=\"{address}\" s=\"{sid}\" t=\"{kind}\">{body}</c>"
-                ));
-            }
-            xml.push_str("</row>");
-        }
-        xml.push_str("</sheetData></worksheet>");
+        xlsx_cells::write_sheet_rows(&mut xml, s, profile, &style_keys, errors.get(index))?;
+        xml.push_str("</worksheet>");
         parts.insert(format!("xl/worksheets/sheet{n}.xml"), xml);
     }
     let calculation = if profile == OutputProfile::TextCapacity {
