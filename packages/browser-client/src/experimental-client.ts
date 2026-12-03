@@ -26,6 +26,8 @@ import type {
   DuplicateCollectionProjection,
   PasteCellInput,
   PositionalCellMove,
+  AutoSumProjection,
+  AutoSumSelection,
   CapacityProjection,
   ProjectInspectionProjection,
 } from "./runtime/protocol.ts";
@@ -49,6 +51,8 @@ export interface ExperimentalDesignerClient extends DesignerClient {
   renderA1Formula(input: RenderA1FormulaInput): Promise<A1Translation>;
   pasteCellsAt(expectedRevision: string, collection: string, row: number, column: number, rows: PasteCellInput[][]): Promise<PublicationProjection>;
   moveCellsAt(expectedRevision: string, collection: string, moves: PositionalCellMove[]): Promise<PublicationProjection>;
+  /** Write live totals just below the selection in one undoable revision. */
+  autoSum(expectedRevision: string, selection: AutoSumSelection): Promise<AutoSumProjection>;
   rangeToTable(expectedRevision: string, range: SelectionStatisticsRange, name: string, hasHeader: boolean): Promise<DuplicateCollectionProjection>;
   queryCapacity(expectedRevision?: string): Promise<CapacityProjection>;
   /** Classify raw input in one Auto scalar cell. */
@@ -216,6 +220,9 @@ export type {
   DuplicateCollectionProjection,
   PasteCellInput,
   PositionalCellMove,
+  AutoSumProjection,
+  AutoSumRefusalCode,
+  AutoSumSelection,
   AutoDateOrder,
   ScalarEditInput,
   TrackerCommand,
