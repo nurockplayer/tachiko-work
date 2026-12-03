@@ -2071,6 +2071,44 @@ fn typed_excel_formulas_survive_portable_save_reopen_and_xlsx_export() {
         Some(r#"IF((A2>=4),"Bulk","Retail")"#)
     );
     assert_eq!(cells[3].formula.as_deref(), Some(r#"TEXT(B2,"mmm yyyy")"#));
+
+    let mut host = DesignerHost::new();
+    let imported = host.spreadsheet(
+        &serde_json::to_vec(&json!({
+            "type": "import", "format": "xlsx", "csv_options": {"delimiter": ",", "header": true},
+            "selection": {"column_types": [["number", "date", "text", "text"]], "extra_columns": [[]]},
+            "occurrence_id": NEXT, "install": true,
+        }))
+        .unwrap(),
+        &bytes,
+    );
+    let reply: Json = serde_json::from_slice(&imported.reply).unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let table = &reply["response"]["payload"]["opened"]["table"];
+    let fields = table["rows"][0]["fields"].as_array().unwrap();
+    let columns: Vec<_> = table["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|column| &column["id"])
+        .collect();
+    let entity = &fields[0]["target"]["entity"];
+    for (column, expected) in [
+        (1, "DATE(2026,11,1)"),
+        (2, r#"IF(A2>=4,"Bulk","Retail")"#),
+        (3, r#"TEXT(B2,"mmm yyyy")"#),
+    ] {
+        let rendered = request_json(
+            &mut host,
+            &json!({
+                "type": "render_a1_formula", "expected_revision": "resident/0",
+                "collection_id": table["collection"]["id"], "row_entity_id": entity,
+                "target_field_id": columns[column],
+                "geometry": {"header_row": 1, "rows": [entity], "columns": columns},
+            }),
+        );
+        assert_eq!(rendered["response"]["payload"]["source"], expected);
+    }
 }
 
 fn request_json(host: &mut DesignerHost, input: &Json) -> Json {
