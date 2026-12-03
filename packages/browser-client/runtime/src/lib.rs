@@ -529,6 +529,8 @@ pub enum DesignerRequest {
         sort: Vec<ViewSortKey>,
         #[serde(default)]
         filters: Vec<ViewFilter>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keep_entities: Vec<String>,
     },
     RemoveTableRows {
         expected_revision: String,
@@ -960,8 +962,8 @@ fn is_default_text_order(order: &ViewTextOrder) -> bool {
 
 /// One AND-ed view filter. Text matching is case-insensitive and text-only;
 /// number and date columns use comparisons. Comparisons and set membership
-/// match only rows that hold a value of the filter's kind; `is_blank` finds the
-/// rest. Formula columns filter and sort by their calculated Number. The
+/// match only rows that hold a value of the filter's kind. Published Auto
+/// formula failures match `not_blank` and expose their error codes. The
 /// `display_*` filters compare the text the grid shows and work on every column
 /// kind, including Reference.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -997,14 +999,14 @@ pub enum ViewFilter {
         field: String,
         values: Vec<ScalarLiteral>,
     },
-    /// Trimmed, case-insensitive containment over the display text. A cell
-    /// with no display text has the text `""`, so an empty query matches it.
+    /// Trimmed, case-insensitive containment over the display text. An empty
+    /// query matches every displayed string, including blanks and error codes.
     DisplayContains {
         field: String,
         value: String,
     },
-    /// Exact display-text equality with no folding. A blank, failed,
-    /// unavailable or Reference cell has the text `""`.
+    /// Exact display-text equality with no folding. Blank, unavailable, and
+    /// Reference cells have the text `""`.
     DisplayIn {
         field: String,
         values: Vec<String>,
@@ -2828,8 +2830,8 @@ struct ViewPlan {
 /// One cell value as the view sees it: stored scalars plus a formula column's
 /// calculated Number. A stored reference is only a presence marker: value
 /// filters and sorting reject reference columns at plan time, while
-/// `is_blank` / `not_blank` can still see it. Failed or unavailable
-/// calculations are blank, matching `is_blank`.
+/// `is_blank` / `not_blank` can still see it. Published Auto failures carry
+/// their display code. Other failed or unavailable calculations are blank.
 #[derive(Clone, Debug, PartialEq)]
 enum ViewValue {
     Number(f64),
@@ -2837,36 +2839,32 @@ enum ViewValue {
     Boolean(bool),
     Date(Date),
     Reference,
-    Failure,
+    Failure(&'static str),
 }
 
 fn view_value(
     field: &tachiko_workspace_engine::resident_session::ResidentFieldProjection,
 ) -> Option<ViewValue> {
-    if let Some(value) = &field.stored_value {
-        match value {
-            Value::Number(number) => return Some(ViewValue::Number(number.get())),
-            Value::Text(text) => return Some(ViewValue::Text(text.clone())),
-            Value::Boolean(flag) => return Some(ViewValue::Boolean(*flag)),
-            Value::Date(date) => return Some(ViewValue::Date(*date)),
-            Value::Reference(_) => return Some(ViewValue::Reference),
-            // A formula field projection carries the expression separately and
-            // its calculation below; never read the expression as a value.
-            Value::Formula(_) => {}
-        }
-    }
-    match &field.calculated_value {
+    let stored = match &field.stored_value {
+        Some(Value::Number(number)) => Some(ViewValue::Number(number.get())),
+        Some(Value::Text(text)) => Some(ViewValue::Text(text.clone())),
+        Some(Value::Boolean(flag)) => Some(ViewValue::Boolean(*flag)),
+        Some(Value::Date(date)) => Some(ViewValue::Date(*date)),
+        Some(Value::Reference(_)) => Some(ViewValue::Reference),
+        // Read a formula's calculation below, never its expression.
+        Some(Value::Formula(_)) | None => None,
+    };
+    stored.or_else(|| match &field.calculated_value {
         Some(FormulaCalculationOutcome::Value(number)) => Some(ViewValue::Number(number.get())),
         Some(FormulaCalculationOutcome::Date(date)) => Some(ViewValue::Date(*date)),
         Some(FormulaCalculationOutcome::Text(text)) => Some(ViewValue::Text(text.clone())),
         Some(FormulaCalculationOutcome::Boolean(value)) => Some(ViewValue::Boolean(*value)),
-        Some(
-            FormulaCalculationOutcome::CellFailure(_)
-            | FormulaCalculationOutcome::Failure(_)
-            | FormulaCalculationOutcome::Unavailable,
-        )
+        Some(FormulaCalculationOutcome::CellFailure(failure)) => {
+            Some(ViewValue::Failure(failure.code.display()))
+        }
+        Some(FormulaCalculationOutcome::Failure(_) | FormulaCalculationOutcome::Unavailable)
         | None => None,
-    }
+    })
 }
 
 struct ViewPlanBuilder<'a> {
@@ -2904,7 +2902,6 @@ fn plan_view(
     spec: &CollectionSpec,
     collection: &str,
     view: &TableView,
-    stored_sort: bool,
 ) -> Result<ViewPlan, DesignerError> {
     let mut builder = ViewPlanBuilder {
         spec,
@@ -2914,11 +2911,8 @@ fn plan_view(
     let mut sort = Vec::with_capacity(view.sort.len());
     for key in &view.sort {
         let column = builder.column(&key.field)?;
-        // Reference values have no defined order, so refuse the key instead of
-        // silently ordering every row by its entity-id tie-break.
-        if ViewKind::of(&column.field_type).is_none()
-            && !(stored_sort && column.field_type == FieldType::Auto)
-        {
+        // Reference values have no defined sort order.
+        if matches!(column.field_type, FieldType::Reference { .. }) {
             return Err(DesignerError::InvalidView {
                 message: format!(
                     "view sorting does not support reference column '{}'",
@@ -3171,9 +3165,8 @@ fn compare_ordering(ordering: Ordering, op: ComparisonOperator) -> bool {
     }
 }
 
-/// Stable view order. Missing values sort last in both directions. Natural
-/// text byte ties break only after all requested keys tie, followed by ascending
-/// stored position, which is the order of [`CollectionSpec::entities`].
+/// Missing values sort last in both directions. Rows equal on every key
+/// keep their order in [`CollectionSpec::entities`].
 fn compare_view_rows(
     left: usize,
     right: usize,
@@ -3189,23 +3182,6 @@ fn compare_view_rows(
                 SortDirection::Asc => compare_view_values(left, right, key.text_order),
                 SortDirection::Desc => compare_view_values(right, left, key.text_order),
             },
-        };
-        if ordering != Ordering::Equal {
-            return ordering;
-        }
-    }
-    for key in sort
-        .iter()
-        .filter(|key| key.text_order == ViewTextOrder::Natural)
-    {
-        let (Some(ViewValue::Text(left)), Some(ViewValue::Text(right))) =
-            (&cells[left][key.ordinal], &cells[right][key.ordinal])
-        else {
-            continue;
-        };
-        let ordering = match key.direction {
-            SortDirection::Asc => left.as_bytes().cmp(right.as_bytes()),
-            SortDirection::Desc => right.as_bytes().cmp(left.as_bytes()),
         };
         if ordering != Ordering::Equal {
             return ordering;
@@ -3234,7 +3210,7 @@ const fn view_value_rank(value: &ViewValue) -> u8 {
         ViewValue::Date(_) => 1,
         ViewValue::Text(_) => 2,
         ViewValue::Boolean(_) => 3,
-        ViewValue::Failure => 4,
+        ViewValue::Failure(_) => 4,
         // Sorting rejects reference columns; kept for exhaustive ordering only.
         ViewValue::Reference => 5,
     }
@@ -4270,13 +4246,12 @@ impl DesignerRuntime {
                 &initializers,
             )?)),
             DesignerRequest::SortTable {
-                expected_revision,
+                expected_revision: revision,
                 collection,
                 sort,
                 filters,
-            } => self
-                .sort_table(&expected_revision, &collection, sort, filters)
-                .map(DesignerResponse::Published),
+                keep_entities,
+            } => self.sort_table(&revision, &collection, (sort, filters, keep_entities)),
             DesignerRequest::RemoveTableRows {
                 expected_revision,
                 collection,
@@ -5394,8 +5369,7 @@ impl DesignerRuntime {
         }
         #[cfg(test)]
         view_index_counters::record_build();
-        let order =
-            Arc::from(self.build_view_order(self.collection_spec(collection)?, view, false)?);
+        let order = Arc::from(self.build_view_order(self.collection_spec(collection)?, view)?);
         self.view_index.insert(ViewIndexEntry {
             revision,
             collection: collection.to_owned(),

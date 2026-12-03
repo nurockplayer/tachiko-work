@@ -27,6 +27,23 @@ const FIXTURES: [(&str, &[u8]); 4] = [
     ("19-hidden.xlsx", include_bytes!("fixtures/19-hidden.xlsx")),
 ];
 const FIRST_SHEET: &str = "xl/worksheets/sheet1.xml";
+const NOTES_AND_CHART: [(&[u8], &[&str]); 2] = [
+    (
+        include_bytes!("fixtures/20-notes-links.xlsx"),
+        &[
+            "xl/comments/comment1.xml",
+            "xl/drawings/commentsDrawing1.vml",
+        ],
+    ),
+    (
+        include_bytes!("fixtures/21-chart.xlsx"),
+        &[
+            "xl/drawings/drawing1.xml",
+            "xl/drawings/_rels/drawing1.xml.rels",
+            "xl/charts/chart1.xml",
+        ],
+    ),
+];
 
 fn ok(reply: &[u8]) -> Value {
     let wire: Value = serde_json::from_slice(reply).unwrap();
@@ -248,6 +265,60 @@ fn title_blocks_keep_the_live_total_and_source_layout() {
             xml(original, "xl/styles.xml"),
             xml(&output, "xl/styles.xml")
         );
+    }
+}
+
+#[test]
+fn xlsx_overwrite_keeps_note_and_chart_parts_byte_intact() {
+    for (original, _) in NOTES_AND_CHART {
+        let (column, text, saved) = edit_and_save(original);
+        let output = saved
+            .bytes
+            .as_ref()
+            .expect("Save in place returned no XLSX");
+        let before = parts(original);
+        let after = parts(output);
+        for (path, bytes) in before
+            .iter()
+            .filter(|(path, _)| path.as_str() != FIRST_SHEET)
+        {
+            assert_eq!(&after[path], bytes, "{path}");
+        }
+        let before_sheet = std::str::from_utf8(&before[FIRST_SHEET]).unwrap();
+        let after_sheet = std::str::from_utf8(&after[FIRST_SHEET]).unwrap();
+        assert_eq!(
+            before_sheet.split_once("</sheetData>").unwrap().1,
+            after_sheet.split_once("</sheetData>").unwrap().1
+        );
+        check_saved(original, column, text, saved);
+    }
+}
+
+#[test]
+fn prepare_xlsx_discloses_omitted_notes_and_chart_drawings() {
+    for (original, source_parts) in NOTES_AND_CHART {
+        let source = import_xlsx(original).unwrap();
+        let (mut host, opened, _) = open(original, &source.sheets, false);
+        let prepared = send(
+            &mut host,
+            &json!({
+                "type":"export", "expected_revision":"resident/0", "format":"xlsx",
+                "metadata":opened["metadata"], "collection":"sheet_1"
+            }),
+            &[],
+        );
+        let receipt = ok(&prepared.reply);
+        let ledger = receipt["ledger"].as_array().unwrap();
+        let output = parts(&prepared.bytes.unwrap());
+        for path in source_parts {
+            assert!(!output.contains_key(*path));
+            assert!(
+                ledger.iter().any(|finding| {
+                    finding["location"] == *path && finding["blocking"] == false
+                }),
+                "missing export disclosure for {path}"
+            );
+        }
     }
 }
 

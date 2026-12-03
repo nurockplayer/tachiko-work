@@ -24,7 +24,7 @@ body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::change_column
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::changed_cells	75
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::copy_formula	127
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::delete_table	86
-body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::dispatch	520
+body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::dispatch	519
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::duplicate_collection	92
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::edit_cells	86
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::export_project_with_metadata	64
@@ -68,7 +68,6 @@ branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::query_gro
 branches	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::working_value_edit_totals	24
 branches	packages/browser-client/runtime/src/lib.rs	build_duplicate_collection	18
 branches	packages/browser-client/runtime/src/lib.rs	column_fill_formulas	15
-branches	packages/browser-client/runtime/src/lib.rs	compare_view_rows	20
 branches	packages/browser-client/runtime/src/lib.rs	declaration_failure	21
 branches	packages/browser-client/runtime/src/lib.rs	decode_project_bundle_for	17
 branches	packages/browser-client/runtime/src/lib.rs	decode_project_files	15
@@ -82,13 +81,12 @@ branches	packages/browser-client/runtime/src/lib.rs	map_copy_references	18
 branches	packages/browser-client/runtime/src/lib.rs	native_table_row	21
 branches	packages/browser-client/runtime/src/lib.rs	plan_filter	15
 branches	packages/browser-client/runtime/src/lib.rs	process_wire_request	37
-branches	packages/browser-client/runtime/src/lib.rs	view_value	13
 depth	packages/browser-client/runtime/src/lib.rs	declaration_failure	5
 depth	packages/browser-client/runtime/src/lib.rs	ensure_cheap_entity_profile	4
 depth	packages/browser-client/runtime/src/lib.rs	fill_new_rows	5
 depth	packages/browser-client/runtime/src/lib.rs	native_table_row	4
 depth	packages/browser-client/runtime/src/lib.rs	process_wire_request	4
-file	packages/browser-client/runtime/src/lib.rs		13039
+file	packages/browser-client/runtime/src/lib.rs		13013
 inline-test	packages/browser-client/runtime/src/lib.rs	admission_counters[cfg(test)]	25
 inline-test	packages/browser-client/runtime/src/lib.rs	tests[cfg(test)]	2768
 inline-test	packages/browser-client/runtime/src/lib.rs	totals_cache_counters[cfg(test)]	27

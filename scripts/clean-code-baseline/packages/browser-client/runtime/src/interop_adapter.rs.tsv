@@ -14,7 +14,7 @@ body	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_compat
 body	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_xlsx_number_findings	80
 body	packages/browser-client/runtime/src/interop_adapter.rs	parse_styles	101
 body	packages/browser-client/runtime/src/interop_adapter.rs	parse_xml_profile	240
-body	packages/browser-client/runtime/src/interop_adapter.rs	root_inventory	88
+body	packages/browser-client/runtime/src/interop_adapter.rs	root_inventory	85
 body	packages/browser-client/runtime/src/interop_adapter.rs	unsupported_formula_function	83
 body	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_for_profile	141
 body	packages/browser-client/runtime/src/interop_adapter.rs	validate_text_capacity	81

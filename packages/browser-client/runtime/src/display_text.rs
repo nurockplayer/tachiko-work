@@ -44,8 +44,8 @@ const CURRENCY_SYMBOLS: [(&str, &str); 23] = [
 
 /// The text Sheet renders for one value, or `None` when the value has none.
 ///
-/// Blank, unavailable, failed and Reference values have no display text; the
-/// display filters treat that as the empty string.
+/// Published cell failures display their codes. Reference values have no
+/// display text, so display filters treat them as the empty string.
 pub(crate) fn display_text(
     value: &ViewValue,
     format: Option<&NumberFormat>,
@@ -56,7 +56,8 @@ pub(crate) fn display_text(
         ViewValue::Text(text) => Some(text.clone()),
         ViewValue::Boolean(flag) => Some(if *flag { "true" } else { "false" }.to_owned()),
         ViewValue::Date(date) => Some(format_date(*date, date_format)),
-        ViewValue::Reference | ViewValue::Failure => None,
+        ViewValue::Failure(code) => Some((*code).to_owned()),
+        ViewValue::Reference => None,
     }
 }
 
@@ -90,8 +91,7 @@ pub(crate) fn natural_cmp(left: &str, right: &str) -> Ordering {
     }
 }
 
-/// Natural comparison without the original-byte tie-break, so later view sort
-/// keys can resolve case and zero-padding ties first.
+/// Natural comparison that leaves case and zero-padding ties to later sort keys.
 pub(crate) fn natural_normalized_cmp(left: &str, right: &str) -> Ordering {
     natural_folded_cmp(&left.to_lowercase(), &right.to_lowercase())
 }

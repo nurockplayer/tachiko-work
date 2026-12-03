@@ -199,9 +199,9 @@ export type ScalarLiteral = number | string | boolean;
 
 /**
  * One AND-ed view filter. Comparisons and sets match only same-kind values;
- * blanks match `is_blank`. The `display_*` filters compare the text the grid
- * shows, on every column kind including Reference, where a blank, failed,
- * unavailable or Reference cell has the text `""`.
+ * blanks match `is_blank`. Published Auto formula failures match `not_blank`
+ * and display their error codes. The `display_*` filters compare display text
+ * on every column kind. Blank, unavailable, and Reference cells use `""`.
  */
 export type ViewFilter =
   | { kind: "text_equals"; field: string; value: string }
@@ -211,15 +211,17 @@ export type ViewFilter =
   | { kind: "is_blank"; field: string }
   | { kind: "not_blank"; field: string }
   | { kind: "in_set"; field: string; values: ScalarLiteral[] }
-  /** Trimmed, case-insensitive containment; an empty value matches blank cells. */
+  /** Trimmed, case-insensitive containment. An empty value matches every row. */
   | { kind: "display_contains"; field: string; value: string }
-  /** Exact display-text equality with no folding; `""` means blank. */
+  /** Exact display-text equality with no folding. `""` matches empty display text. */
   | { kind: "display_in"; field: string; values: string[] };
 
 /**
  * One sort key. `text_order` stays `bytes` (UTF-8) by default; `natural` orders
  * Text case-insensitively with digit runs compared as numbers, and has no
- * effect on other column kinds.
+ * effect on other column kinds. Blanks sort last in both directions. Auto
+ * formula errors sort after text and logical values ascending, and before
+ * them descending.
  */
 export type ViewSortKey = {
   field: string;
@@ -633,7 +635,7 @@ export type TrackerCommand =
   | { type: "append_row"; expected_revision: string; collection: string }
   | { type: "remove_rows"; expected_revision: string; entities: string[] }
   | { type: "insert_row"; expected_revision: string; collection: string; count?: number; position?: {before: string; after?: never} | {after: string; before?: never}; initializers: Array<{field: string; input: ScalarEditInput}> }
-  | { type: "sort_table"; expected_revision: string; collection: string; sort: ViewSortKey[]; filters?: ViewFilter[] }
+  | { type: "sort_table"; expected_revision: string; collection: string; sort: ViewSortKey[]; filters?: ViewFilter[]; keep_entities?: string[] }
   | { type: "remove_table_rows"; expected_revision: string; collection: string; entities: string[] }
   | { type: "add_column"; expected_revision: string; collection: string; name: string; field_type: string; required?: boolean; initializers?: Array<{entity: string; input: ScalarEditInput}> }
   | { type: "change_column_type"; expected_revision: string; collection: string; field: string; field_type: string }

@@ -2010,6 +2010,7 @@ pub(crate) fn import_csv_profile(
 }
 
 pub(crate) mod xlsx_cells;
+mod xlsx_source_parts;
 mod xml_tree;
 use xml_tree::{Xml, attach_xml, restore_xml_bindings};
 
@@ -2610,10 +2611,7 @@ fn root_inventory(
     ledger: &mut Vec<FidelityFinding>,
     working: bool,
 ) -> Result<()> {
-    let worksheet_relationships = worksheets
-        .keys()
-        .map(|path| worksheet_relationship_path(path))
-        .collect::<BTreeSet<_>>();
+    let mut source_parts = xlsx_source_parts::inventory(parts, worksheets.keys(), working)?;
     for (path, bytes) in parts {
         let lower = path.to_ascii_lowercase();
         let mut inventoried = false;
@@ -2649,8 +2647,8 @@ fn root_inventory(
                 | "xl/styles.xml"
                 | "xl/sharedStrings.xml"
         ) || worksheets.contains_key(path);
-        if worksheet_relationships.contains(path) {
-            ledger.push(worksheet_relationship_finding(path, bytes, working)?);
+        if let Some(source_only) = source_parts.remove(path) {
+            ledger.push(source_only);
             inventoried = true;
         }
         let presentation = lower.starts_with("docprops/")
@@ -2705,36 +2703,6 @@ fn external_relationship_count(xml: &Xml) -> usize {
         .into_iter()
         .filter(|node| node.ns.as_str() == REL && node.attr("TargetMode") == Some("External"))
         .count()
-}
-fn worksheet_relationship_path(path: &str) -> String {
-    path.rsplit_once('/').map_or_else(
-        || format!("_rels/{path}.rels"),
-        |(parent, name)| format!("{parent}/_rels/{name}.rels"),
-    )
-}
-fn worksheet_relationship_finding(
-    path: &str,
-    bytes: &[u8],
-    working: bool,
-) -> Result<FidelityFinding> {
-    let xml = parse_xml_profile(bytes, working)?;
-    if xml.name.as_str() != "Relationships"
-        || xml.ns.as_str() != REL
-        || xml.children.iter().any(|node| {
-            node.name.as_str() != "Relationship"
-                || node.ns.as_str() != REL
-                || !node.children.is_empty()
-        })
-    {
-        return fail("Invalid worksheet relationships part");
-    }
-    Ok(finding(
-        FidelityCategory::LossyOnExport,
-        "worksheet_relationships_not_exported",
-        path,
-        "Worksheet relationships remain source-only and are not emitted",
-        false,
-    ))
 }
 fn is_general_format(fmt: &str) -> bool {
     fmt.eq_ignore_ascii_case("General")
@@ -3428,7 +3396,7 @@ fn inventory_worksheet_children(xml: &Xml, sheet: &str, ledger: &mut Vec<Fidelit
                 "tableParts" => ("table_rules", false),
                 "mergeCells" => ("merged_cells", false),
                 "conditionalFormatting" => ("conditional_formats", false),
-                "drawing" => ("drawing", false),
+                "drawing" | "legacyDrawing" => ("drawing", false),
                 "extLst" => ("worksheet_extensions", false),
                 "sheetProtection" | "protectedRanges" => ("worksheet_protection", false),
                 "hyperlinks" => ("worksheet_hyperlinks", false),
