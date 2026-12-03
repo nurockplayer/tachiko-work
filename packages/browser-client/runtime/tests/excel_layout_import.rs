@@ -898,6 +898,41 @@ fn a_record_before_a_blank_row_is_not_skipped_as_title_metadata() {
 }
 
 #[test]
+fn a_partial_record_before_a_blank_row_stays_in_the_import() {
+    let bytes = export_xlsx(&SourceWorkbook {
+        sheets: vec![SourceSheet {
+            name: "People".into(),
+            has_header: false,
+            columns: ["A", "B", "C"]
+                .into_iter()
+                .map(|name| SourceColumn {
+                    name: name.into(),
+                    width: None,
+                    number_format: None,
+                })
+                .collect(),
+            rows: vec![
+                vec![text("Name"), SourceCell::default(), SourceCell::default()],
+                vec![text("Alice"), number(123.0), SourceCell::default()],
+                vec![SourceCell::default(); 3],
+                vec![text("Bob"), text("Active"), text("Sales")],
+            ],
+            layout: SourceLayout::default(),
+        }],
+        ledger: Vec::new(),
+    })
+    .unwrap();
+    let workbook = import_xlsx_with(&bytes, &ImportOptions::default()).unwrap();
+    let sheet = &workbook.sheets[0];
+    assert_eq!(sheet.layout.rows_above_header, 0);
+    assert_eq!(sheet.rows[0][0].value, text("Alice").value);
+    assert_eq!(sheet.rows[0][1].value, number(123.0).value);
+    assert!(workbook.ledger.iter().any(|finding| {
+        finding.code == "invalid_header" && finding.location == "People!B1" && finding.blocking
+    }));
+}
+
+#[test]
 fn a_column_holding_text_keeps_its_total_as_a_value() {
     // Review of #621: Excel's SUM skips the text "3" while a Number column
     // total would count it once converted, so neither shape binds.
