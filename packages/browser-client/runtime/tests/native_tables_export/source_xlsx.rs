@@ -11,7 +11,7 @@ use tachiko_designer_runtime::{
 };
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
-use super::OCCURRENCE;
+use super::{OCCURRENCE, xml};
 
 const BUDGET: &[u8] = include_bytes!("fixtures/10-department-budget.xlsx");
 const FIXTURES: [(&str, &[u8]); 4] = [
@@ -224,6 +224,47 @@ fn xlsx_overwrite_preserves_ordinary_source_packages() {
         let (column, text, saved) = edit_and_save(original);
         println!("{name}");
         check_saved(original, column, text, saved);
+    }
+}
+
+#[test]
+fn title_blocks_keep_the_live_total_and_source_layout() {
+    for original in [
+        include_bytes!("../excel_samples/11-見積書.xlsx").as_slice(),
+        include_bytes!("../excel_samples/12-請求書.xlsx").as_slice(),
+    ] {
+        let source = import_xlsx(original).unwrap();
+        let (mut host, opened, _) = open(original, &source.sheets, false);
+        let exported = send(
+            &mut host,
+            &json!({
+                "type":"export", "expected_revision":"resident/0", "format":"xlsx",
+                "metadata":opened["metadata"],
+                "collection":opened["opened"]["bootstrap"]["default_collection"],
+            }),
+            &[],
+        );
+        ok(&exported.reply);
+        assert!(
+            xml(&exported.bytes.unwrap(), FIRST_SHEET).contains("<f>SUM(E5:E6)</f><v>36000</v>")
+        );
+
+        let ids = &opened["metadata"]["sheets"][0];
+        let saved = edit_existing_and_save(&mut host, ids, 0, "Updated item");
+        ok(&saved.reply);
+        let output = saved.bytes.unwrap();
+        let before = xml(original, FIRST_SHEET);
+        let after = xml(&output, FIRST_SHEET);
+        let (before_title, before_item) = before.split_once(r#"<c r="A5""#).unwrap();
+        let (after_title, after_item) = after.split_once(r#"<c r="A5""#).unwrap();
+        assert_eq!(before_title, after_title);
+        let (edited, remainder) = after_item.split_once("</c>").unwrap();
+        assert!(edited.contains("Updated item"));
+        assert_eq!(remainder, before_item.split_once("</c>").unwrap().1);
+        assert_eq!(
+            xml(original, "xl/styles.xml"),
+            xml(&output, "xl/styles.xml")
+        );
     }
 }
 

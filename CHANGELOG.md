@@ -8,6 +8,8 @@ All notable changes to Tachiko Work are documented in this file.
   Work's browser kit. Values remain numeric day fractions and the formats save
   in `.roproj/v4`.
 
+- Open XLSX title blocks followed by a blank separator and a complete header,
+  including quotations and invoices with live totals (#814).
 - Open XLSX grids with legacy cell notes or embedded charts. Save in place
   preserves their original parts, and Prepare XLSX discloses their omission.
 
