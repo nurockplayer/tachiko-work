@@ -2067,7 +2067,11 @@ fn typed_excel_formulas_survive_portable_save_reopen_and_xlsx_export() {
     );
     assert!(sheet.contains("</f><v>Bulk</v>"), "{sheet}");
     assert!(sheet.contains("</f><v>Nov 2026</v>"), "{sheet}");
-    let imported = import_xlsx(&bytes).unwrap();
+    assert_imported_typed_formulas_render_as_a1(&bytes);
+}
+
+fn assert_imported_typed_formulas_render_as_a1(bytes: &[u8]) {
+    let imported = import_xlsx(bytes).unwrap();
     let cells = &imported.sheets[0].rows[0];
     assert_eq!(
         cells[2].formula.as_deref(),
