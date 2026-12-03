@@ -18,6 +18,27 @@ struct Corpus {
 }
 
 #[test]
+fn time_formats_render_day_fractions() {
+    for (pattern, value, display) in [
+        ("hh:mm", 0.375, "09:00"),
+        ("h:mm", 1.375, "9:00"),
+        ("hh:mm", 1439.75 / 1440.0, "00:00"),
+        ("hh:mm:ss", 32430.0 / 86400.0, "09:00:30"),
+        ("[h]:mm", 2415.0 / 1440.0, "40:15"),
+        ("[h]:mm", -90.0 / 1440.0, "-1:30"),
+        ("[h]:mm:ss", 144930.0 / 86400.0, "40:15:30"),
+    ] {
+        assert_eq!(
+            format_number(
+                value,
+                Some(&crate::number_format_tests::time_format(pattern))
+            ),
+            display
+        );
+    }
+}
+
+#[test]
 fn seven_date_formats_use_civil_components() {
     use tachiko_workspace_engine::DateFormat;
     let date = Date::new(2026, 11, 7).unwrap();

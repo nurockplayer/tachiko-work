@@ -6,6 +6,164 @@ use tachiko_workspace_engine::{NumberFormat, NumberFormatError, NumberFormatKind
 
 const OCCURRENCE: &str = "00000000-0000-4000-8000-000000000583";
 
+pub(super) fn time_format(pattern: &str) -> NumberFormat {
+    serde_json::from_value(serde_json::json!({
+        "decimals": 0, "kind": {"type": "time", "pattern": pattern}, "thousands_separator": false
+    }))
+    .unwrap()
+}
+
+#[test]
+fn time_formats_control_scalar_entry_at_column_and_cell_levels() {
+    let (mut runtime, collection, field) = fixture();
+    let revision = runtime.current_revision().to_owned();
+    runtime
+        .insert_row((None, 1), &revision, &collection, &[])
+        .unwrap();
+    let target = FieldTarget {
+        entity: runtime.query_table(&collection).unwrap().rows[0].id.clone(),
+        field: field.clone(),
+    };
+    let edit = |runtime: &mut DesignerRuntime, input: &str| {
+        runtime.handle(DesignerRequest::EditScalar {
+            expected_revision: runtime.current_revision().into(),
+            target: target.clone(),
+            input: ScalarEditInput::Number {
+                input: input.into(),
+            },
+        })
+    };
+    assert!(matches!(
+        edit(&mut runtime, "9:00"),
+        Err(DesignerError::InvalidNumberInput { .. })
+    ));
+    set(
+        &mut runtime,
+        &collection,
+        &field,
+        Some(time_format("hh:mm")),
+    )
+    .unwrap();
+    edit(&mut runtime, "9:00").unwrap();
+    assert_time_cell(&mut runtime, &collection, 0.375, "09:00");
+    runtime
+        .handle(DesignerRequest::SetCellStyle {
+            expected_revision: runtime.current_revision().into(),
+            collection: collection.clone(),
+            entities: vec![target.entity.clone()],
+            fields: vec![field.clone()],
+            changes: vec![super::CellStyleChange::NumberFormat {
+                format: time_format("[h]:mm:ss"),
+            }],
+        })
+        .unwrap();
+    edit(&mut runtime, "40:15:30").unwrap();
+    assert_time_cell(&mut runtime, &collection, 144930.0 / 86400.0, "40:15:30");
+    edit(&mut runtime, "9:00:30").unwrap();
+    assert_time_cell(&mut runtime, &collection, 32430.0 / 86400.0, "9:00:30");
+}
+
+fn assert_time_cell(runtime: &mut DesignerRuntime, collection: &str, value: f64, display: &str) {
+    let revision = runtime.current_revision().to_owned();
+    let window = runtime
+        .query_table_window(&revision, collection, &Default::default(), 0, 1, true)
+        .unwrap();
+    assert_eq!(
+        window.rows[0].fields[0].stored,
+        Some(super::StoredValueProjection::Number { value })
+    );
+    assert_eq!(window.rows[0].fields[0].display.as_deref(), Some(display));
+}
+
+#[test]
+fn time_formats_keep_a1_arithmetic_numeric() {
+    let columns = ["Label", "Start", "End", "Result"].map(|name| NewTableColumnInput {
+        name: name.into(),
+        field_type: "number".into(),
+        required: false,
+    });
+    let mut runtime = DesignerRuntime::new_table(OCCURRENCE, "Shifts", &columns).unwrap();
+    let collection = runtime.collection_specs.keys().next().unwrap().clone();
+    let spec = runtime.query_table(&collection).unwrap();
+    let ids = spec
+        .columns
+        .into_iter()
+        .map(|column| column.id)
+        .collect::<Vec<_>>();
+    let inputs: Vec<_> = ids[1..3]
+        .iter()
+        .zip(["9:00", "17:30"])
+        .map(|(field, input)| {
+            set(&mut runtime, &collection, field, Some(time_format("hh:mm"))).unwrap();
+            RowInitializer {
+                field: field.clone(),
+                input: ScalarEditInput::Number {
+                    input: input.into(),
+                },
+            }
+        })
+        .collect();
+    runtime
+        .insert_row(
+            (None, 1),
+            &runtime.current_revision().to_owned(),
+            &collection,
+            &inputs,
+        )
+        .unwrap();
+    let row = runtime.query_table(&collection).unwrap().rows[0].id.clone();
+    for (text, expected) in [("=C2-B2", 8.5 / 24.0), ("=(C2-B2)*24", 8.5)] {
+        assert_numeric_formula(&mut runtime, &collection, &ids, &row, (text, expected));
+    }
+}
+
+fn assert_numeric_formula(
+    runtime: &mut DesignerRuntime,
+    collection: &str,
+    columns: &[String],
+    row: &str,
+    (text, expected): (&str, f64),
+) {
+    let revision = runtime.current_revision().to_owned();
+    let target = FieldTarget {
+        entity: row.into(),
+        field: columns[3].clone(),
+    };
+    let translation = runtime
+        .translate_a1_formula(&super::TranslateA1FormulaInput {
+            expected_revision: revision.clone(),
+            collection_id: collection.into(),
+            row_entity_id: row.into(),
+            target_field_id: target.field.clone(),
+            text: text.into(),
+            geometry: super::A1GeometryInput {
+                header_row: 1,
+                rows: vec![row.into()],
+                columns: columns.to_vec(),
+                sheets: Default::default(),
+            },
+        })
+        .unwrap();
+    runtime
+        .update_formula(&revision, &target, &translation.source)
+        .unwrap();
+    let table = runtime.query_table(collection).unwrap();
+    let result = table.rows[0]
+        .fields
+        .iter()
+        .find(|field| field.target == target)
+        .unwrap();
+    let calculated = result
+        .calculated
+        .as_ref()
+        .and_then(super::CalculationProjection::number)
+        .unwrap();
+    assert!(
+        (calculated - expected).abs() < 1e-12,
+        "{text} yielded {calculated}"
+    );
+}
+
 fn format() -> NumberFormat {
     NumberFormat {
         decimals: 2,

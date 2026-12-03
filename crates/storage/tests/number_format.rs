@@ -105,6 +105,86 @@ fn absent_format_keeps_existing_direct_and_v3_bytes_exact() {
             .contains("date_format")
     );
     assert_eq!(encode_roproj_v3(&document).unwrap(), tree);
+    assert_eq!(
+        tachiko_storage::encode_roproj_current(&document, &Default::default()).unwrap(),
+        tree
+    );
+}
+
+#[test]
+fn time_formats_require_v4_and_roundtrip() {
+    use tachiko_semantic_core::{CellStyle, Entity, PresentationStore};
+    use tachiko_storage::encode_roproj_v3_with_presentation;
+
+    let mut doc = document();
+    let mut store = PresentationStore::default();
+    let clock = time_format("hh:mm");
+    let style = CellStyle {
+        number_format: Some(time_format("[h]:mm:ss")),
+        ..CellStyle::default()
+    };
+    let id = tachiko_storage::style_id(&style).unwrap();
+    doc.entities.insert(
+        "row".into(),
+        Entity {
+            id: "row".into(),
+            key: "row".into(),
+            schema: "s".into(),
+            rank: None,
+            fields: BTreeMap::new(),
+        },
+    );
+    store.cells.insert(("row".into(), "n".into()), id.clone());
+    store.styles.insert(id, style);
+    assert!(encode_roproj_v3_with_presentation(&doc, &store).is_err());
+    assert_time_tree(&doc, &store);
+    doc.schemas
+        .get_mut("s")
+        .unwrap()
+        .fields
+        .get_mut("n")
+        .unwrap()
+        .number_format = Some(clock);
+    assert!(encode_roproj_v3(&doc).is_err());
+    assert!(to_canonical_string(&doc).is_err());
+    assert_time_tree(&doc, &PresentationStore::default());
+    assert_time_tree(&doc, &store);
+}
+
+fn time_format(pattern: &str) -> NumberFormat {
+    serde_json::from_value(serde_json::json!({
+        "decimals": 0, "kind": {"type": "time", "pattern": pattern}, "thousands_separator": false
+    }))
+    .unwrap()
+}
+
+fn assert_time_tree(doc: &Document, store: &tachiko_semantic_core::PresentationStore) {
+    let tree = tachiko_storage::encode_roproj_current(doc, store).unwrap();
+    assert!(
+        str::from_utf8(tree.file("manifest.json").unwrap())
+            .unwrap()
+            .contains("\"format_version\": 4")
+    );
+    let files = |downgrade| {
+        tree.files()
+            .iter()
+            .map(|file| {
+                let bytes = if downgrade && file.path() == "manifest.json" {
+                    str::from_utf8(file.bytes())
+                        .unwrap()
+                        .replace("\"format_version\": 4", "\"format_version\": 3")
+                        .into_bytes()
+                } else {
+                    file.bytes().to_vec()
+                };
+                (file.path().to_owned(), bytes)
+            })
+            .collect()
+    };
+    let read = CanonicalRoProjectV3::try_from_current_files(files(false)).unwrap();
+    assert_eq!(tachiko_storage::decode_roproj_current(&read).unwrap(), *doc);
+    assert_eq!(read.presentation().unwrap(), *store);
+    assert!(CanonicalRoProjectV3::try_from_current_files(files(true)).is_err());
 }
 
 #[test]
