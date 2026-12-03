@@ -1,2 +1,0 @@
-rule	path	item	ceiling
-reason	packages/browser-client/runtime/src/capacity_fixtures.rs	capacity_document allow(clippy::too_many_lines)	1
