@@ -585,7 +585,17 @@ export type FailureCode =
   | "table_referenced"
   | "required_values_missing"
   | "capacity_exceeded"
+  | AutoSumRefusalCode
   | (string & {});
+
+export type AutoSumRefusalCode =
+  | "stale_revision"
+  | "auto_sum_cross_table"
+  | "auto_sum_non_contiguous"
+  | "auto_sum_invalid_selection"
+  | "auto_sum_unsupported_column"
+  | "auto_sum_destination_occupied"
+  | "capacity_exceeded";
 
 /**
  * Stable refusal codes for `updateFormula`. Each failure carries a human
@@ -621,6 +631,15 @@ export type CellStyleChange =
   | { kind: "border"; target: "top" | "right" | "bottom" | "left" | "outline" | "all"; value: boolean };
 
 export type PositionalCellMove = { from: FieldTarget; row: number; column: number };
+
+export type AutoSumSelection = {
+  collection: string;
+  fields: string[];
+  /** Each row carries its collection and its one-based stored position. */
+  rows: Array<{ collection: string; position: number }>;
+};
+
+export type AutoSumProjection = { publication: PublicationProjection; targets: FieldTarget[] };
 
 export type TrackerCommand =
   | { type: "promote_first_row_to_headers"; expected_revision: string; collection: string }
@@ -704,6 +723,7 @@ export type DesignerRequest =
   | { type: "new_blank_workbook"; occurrence_id: string; profile: "working_size" }
   | { type: "new_table"; occurrence_id: string; name: string; columns: NewTableColumnInput[]; profile?: "working_size" }
   | { type: "range_to_table"; expected_revision: string; range: SelectionStatisticsRange; name: string; has_header: boolean }
+  | (AutoSumSelection & { type: "auto_sum"; expected_revision: string })
   | { type: "duplicate_collection"; expected_revision: string; collection: string; name: string; column_names?: Record<string, string> }
   | { type: "duplicate_collection_at"; expected_revision: string; collection: string; name: string; column_names?: Record<string, string>; to_index: number }
   | { type: "delete_table"; expected_revision: string; collection: string }
@@ -822,6 +842,7 @@ export type DesignerResponse =
   | { type: "fields"; payload: FieldBatchProjection }
   | { type: "field_explanation"; payload: FieldExplanationProjection }
   | { type: "published"; payload: PublicationProjection }
+  | { type: "auto_sum"; payload: AutoSumProjection }
   | { type: "duplicated"; payload: DuplicateCollectionProjection }
   | { type: "project_exported"; payload: ProjectExportProjection }
   | { type: "canonical_tree_exported"; payload: ProjectExportProjection }

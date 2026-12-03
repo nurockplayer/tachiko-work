@@ -22,7 +22,11 @@ fn fixture(rows: usize, occupied: bool) -> DesignerHost {
             .map(|row| match row {
                 9 if occupied => vec![None, None, number(42.0)],
                 9 => vec![],
-                _ => vec![None, number(row as f64), number(10.0)],
+                _ => vec![
+                    None,
+                    number(f64::from(u32::try_from(row).unwrap())),
+                    number(10.0),
+                ],
             })
             .collect(),
     );
@@ -50,7 +54,8 @@ fn table(host: &mut DesignerHost, revision: &str) -> Json {
     request_json(
         host,
         &json!({
-            "type":"query_table", "collection":"items", "expected_revision":revision,
+            "type":"query_table_window", "collection":"items", "expected_revision":revision,
+            "start":0, "count":128,
         }),
     )["response"]["payload"]
         .clone()
@@ -68,13 +73,13 @@ fn assert_totals(host: &mut DesignerHost, revision: &str, targets: &Json, qty: f
     assert_eq!(fields[1]["calculated"]["value"].as_f64(), Some(80.0));
 }
 
-fn edit_qty(host: &mut DesignerHost, revision: &str) {
+fn edit_qty(host: &mut DesignerHost, revision: &str, value: &str) {
     request_json(
         host,
         &json!({
             "type":"edit_cells", "expected_revision":revision,
             "edits":[{"target":{"entity":"items-r001", "field":"qty"},
-                "input":{"kind":"number", "input":"20"}}],
+                "input":{"kind":"number", "input":value}}],
         }),
     );
 }
@@ -113,7 +118,7 @@ fn totals_render_recalculate_reopen_and_export() {
         let source = rendered["response"]["payload"]["source"].as_str().unwrap();
         assert_eq!(format!("={source}"), text);
     }
-    edit_qty(&mut host, "resident/1");
+    edit_qty(&mut host, "resident/1", "20");
     assert_totals(&mut host, "resident/2", targets, 54.0);
     let saved = host.export_portable_ro(b"resident/2");
     let bytes = saved
@@ -123,14 +128,7 @@ fn totals_render_recalculate_reopen_and_export() {
         serde_json::from_slice(&host.open_portable_ro(&bytes, NEXT.as_bytes())).unwrap();
     assert_eq!(opened["status"], "ok", "{opened}");
     assert_totals(&mut host, "resident/0", targets, 54.0);
-    request_json(
-        &mut host,
-        &json!({
-            "type":"edit_cells", "expected_revision":"resident/0",
-            "edits":[{"target":{"entity":"items-r001", "field":"qty"},
-                "input":{"kind":"number", "input":"30"}}],
-        }),
-    );
+    edit_qty(&mut host, "resident/0", "30");
     assert_totals(&mut host, "resident/1", targets, 64.0);
     let (reply, bytes) = export(&mut host, "resident/1", "items", "xlsx");
     assert_eq!(reply["status"], "ok", "{reply}");

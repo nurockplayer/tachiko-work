@@ -6,7 +6,10 @@
 mod insert_rows;
 mod move_cells;
 mod table_sort;
-pub use move_cells::{CellMove, PositionalCellMove};
+pub use {
+    auto_sum::{AutoSumProjection, AutoSumRefusal, AutoSumRow},
+    move_cells::{CellMove, PositionalCellMove},
+};
 #[cfg(test)]
 mod positional_insert_tests;
 mod row_removal;
@@ -30,6 +33,7 @@ mod authored_input_tests;
 #[cfg(test)]
 mod auto_field_tests;
 mod auto_input;
+mod auto_sum;
 mod blank_workbook;
 #[cfg(test)]
 mod blank_workbook_tests;
@@ -530,6 +534,12 @@ pub enum DesignerRequest {
         #[serde(default)]
         filters: Vec<ViewFilter>,
     },
+    AutoSum {
+        expected_revision: String,
+        collection: String,
+        fields: Vec<FieldId>,
+        rows: Vec<AutoSumRow>,
+    },
     RemoveTableRows {
         expected_revision: String,
         collection: String,
@@ -701,6 +711,7 @@ pub enum DesignerResponse {
     Fields(FieldBatchProjection),
     FieldExplanation(FieldExplanationProjection),
     Published(PublicationProjection),
+    AutoSum(AutoSumProjection),
     Duplicated(DuplicateCollectionProjection),
     CleanupPreview(CleanupPreview),
     A1Translation(A1Translation),
@@ -1969,6 +1980,8 @@ pub struct PortableRoVerification {
 
 #[derive(Debug, Error)]
 pub enum DesignerError {
+    #[error(transparent)]
+    AutoSum(#[from] AutoSumRefusal),
     #[error("A1 translation refused: {code:?}")]
     A1Translation {
         code: A1RefusalCode,
@@ -2173,18 +2186,22 @@ impl DesignerError {
 
     #[allow(clippy::too_many_lines)] // One exhaustive error-to-wire-code table; splitting it hides missing arms.
     fn generic_failure(&self) -> (&'static str, Option<String>, Vec<DiagnosticProjection>) {
+        use PatchLifecycleError::{CommandRejected, NoChange, Stale, ValidationFailed};
+
         let (code, diagnostics) = match self {
-            Self::A1Translation { code, .. } => (code.as_str(), Vec::new()),
+            Self::AutoSum(_)
+            | Self::A1Translation { .. }
+            | Self::InvalidView { .. }
+            | Self::UnknownViewField { .. }
+            | Self::UnknownEntity { .. } => (self.selection_failure_code(), Vec::new()),
             Self::TableAlreadyHasHeaders => ("table_already_has_headers", Vec::new()),
             Self::NoHeaderRow => ("no_header_row", Vec::new()),
             Self::HeaderFormulaUnavailable => ("header_formula_unavailable", Vec::new()),
             Self::CapacityExceeded(_) | Self::ImportCapacityExceeded { .. } => {
                 ("capacity_exceeded", Vec::new())
             }
-            Self::Lifecycle(PatchLifecycleError::Stale) | Self::StaleQuery { .. } => {
-                ("stale_revision", Vec::new())
-            }
-            Self::Lifecycle(PatchLifecycleError::ValidationFailed { report }) => {
+            Self::Lifecycle(Stale) | Self::StaleQuery { .. } => ("stale_revision", Vec::new()),
+            Self::Lifecycle(ValidationFailed { report }) => {
                 let diagnostics: Vec<_> = report
                     .diagnostics()
                     .iter()
@@ -2203,10 +2220,8 @@ impl DesignerError {
                 }
                 ("validation_failed", diagnostics)
             }
-            Self::Lifecycle(PatchLifecycleError::NoChange) => ("no_change", Vec::new()),
-            Self::Lifecycle(PatchLifecycleError::CommandRejected { .. }) => {
-                ("edit_rejected", Vec::new())
-            }
+            Self::Lifecycle(NoChange) => ("no_change", Vec::new()),
+            Self::Lifecycle(CommandRejected { .. }) => ("edit_rejected", Vec::new()),
             Self::RequiredValuesMissing {
                 schema,
                 field,
@@ -2269,14 +2284,22 @@ impl DesignerError {
             | Self::FieldQueryTooLarge { .. }
             | Self::ProjectionTooLarge { .. } => ("query_too_large", Vec::new()),
             Self::UseWindowQuery { .. } => ("use_window_query", Vec::new()),
-            Self::InvalidView { .. } => ("invalid_view", Vec::new()),
-            Self::UnknownViewField { .. } => ("unknown_view_field", Vec::new()),
-            Self::UnknownEntity { .. } => ("unknown_entity", Vec::new()),
             Self::Workspace(_) | Self::Lifecycle(_) | Self::MissingInvalidation => {
                 ("runtime_failure", Vec::new())
             }
         };
         (code, None, diagnostics)
+    }
+
+    fn selection_failure_code(&self) -> &'static str {
+        match self {
+            Self::AutoSum(reason) => reason.code(),
+            Self::A1Translation { code, .. } => code.as_str(),
+            Self::InvalidView { .. } => "invalid_view",
+            Self::UnknownViewField { .. } => "unknown_view_field",
+            Self::UnknownEntity { .. } => "unknown_entity",
+            _ => unreachable!("expected a table selection refusal"),
+        }
     }
 }
 
@@ -4257,33 +4280,10 @@ impl DesignerRuntime {
             } => Ok(DesignerResponse::Published(
                 self.remove_rows(&expected_revision, &entities)?,
             )),
-            DesignerRequest::InsertRow {
-                count,
-                position,
-                expected_revision,
-                collection,
-                initializers,
-            } => Ok(DesignerResponse::Published(self.insert_row(
-                (position.as_ref(), count.unwrap_or(1)),
-                &expected_revision,
-                &collection,
-                &initializers,
-            )?)),
-            DesignerRequest::SortTable {
-                expected_revision,
-                collection,
-                sort,
-                filters,
-            } => self
-                .sort_table(&expected_revision, &collection, sort, filters)
-                .map(DesignerResponse::Published),
-            DesignerRequest::RemoveTableRows {
-                expected_revision,
-                collection,
-                entities,
-            } => self
-                .remove_table_rows(&expected_revision, &collection, &entities)
-                .map(DesignerResponse::Published),
+            DesignerRequest::InsertRow { .. }
+            | DesignerRequest::SortTable { .. }
+            | DesignerRequest::AutoSum { .. }
+            | DesignerRequest::RemoveTableRows { .. } => self.dispatch_table_rows(request),
             DesignerRequest::Undo { expected_revision } => Ok(DesignerResponse::Published(
                 self.history_edit(&expected_revision, false)?,
             )),
