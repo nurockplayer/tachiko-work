@@ -1,8 +1,8 @@
 use serde_json::json;
 use tachiko_storage::{decode_portable_package_v1, decode_roproj_current};
 use tachiko_workspace_engine::{
-    CanonicalDirectFact, ConflictKind, FieldType, SEMANTIC_CONFLICT_V2, WorkspaceMergeOutcomeV2,
-    canonical_delta, merge_documents_v2,
+    CanonicalDirectFact, ConflictFacetV2, ConflictKind, FieldType, SEMANTIC_CONFLICT_V2,
+    WorkspaceMergeOutcomeV2, canonical_delta, merge_documents_v2,
 };
 
 use super::{
@@ -222,4 +222,42 @@ fn sort_delta_is_rank_only_and_conflicts_with_a_concurrent_range_edit() {
         assert_eq!(conflicts.len(), 1);
         assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
     }
+}
+
+#[test]
+fn divergent_stored_sorts_conflict_on_row_rank() {
+    let mut current = Some(runtime(quantities(5)));
+    checked(
+        &mut current,
+        json!({"type": "sort_table", "collection": "Items", "sort": [{"field": "name", "direction": "asc"}]}),
+    );
+    let base = saved_document(current.as_ref());
+    let mut ascending = Some(runtime(base.clone()));
+    let mut descending = Some(runtime(base.clone()));
+    let mut descending_sort = sort_request();
+    descending_sort["sort"][0]["direction"] = "desc".into();
+    checked(&mut ascending, sort_request());
+    checked(&mut descending, descending_sort);
+    assert_eq!(
+        rows(&mut ascending, &json!({})),
+        ["r2", "r4", "r5", "r3", "r1"]
+    );
+    assert_eq!(
+        rows(&mut descending, &json!({})),
+        ["r1", "r3", "r5", "r4", "r2"]
+    );
+
+    let left = saved_document(ascending.as_ref());
+    let right = saved_document(descending.as_ref());
+    let WorkspaceMergeOutcomeV2::Conflicted(conflicts) =
+        merge_documents_v2(SEMANTIC_CONFLICT_V2, &base, &left, &right).unwrap()
+    else {
+        panic!(
+            "divergent stored sorts must conflict when they assign unequal ranks to the same row"
+        );
+    };
+    assert!(conflicts.iter().any(|conflict| {
+        conflict.kind() == ConflictKind::ConcurrentChange
+            && conflict.facet() == ConflictFacetV2::Rank
+    }));
 }
