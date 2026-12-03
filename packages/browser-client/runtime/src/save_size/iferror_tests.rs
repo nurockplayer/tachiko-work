@@ -1,7 +1,8 @@
 use super::expression_bytes;
 use tachiko_storage::to_canonical_string;
 use tachiko_workspace_engine::{
-    Document, Entity, Expression, FieldConstraint, FieldDefinition, FieldType, Number, Schema, Value,
+    Document, Entity, Expression, FieldConstraint, FieldDefinition, FieldType, Number, Schema,
+    Value,
 };
 
 #[test]
@@ -47,8 +48,8 @@ fn iferror_size_matches_the_canonical_expression() {
     );
     let canonical: serde_json::Value =
         serde_json::from_str(&to_canonical_string(&document).unwrap()).unwrap();
-    let written = serde_json::to_vec(&canonical["entities"]["row"]["fields"]["result"]["value"])
-        .unwrap();
+    let written =
+        serde_json::to_vec(&canonical["entities"]["row"]["fields"]["result"]["value"]).unwrap();
     assert_eq!(
         expression_bytes(&expression),
         u64::try_from(written.len()).unwrap()
