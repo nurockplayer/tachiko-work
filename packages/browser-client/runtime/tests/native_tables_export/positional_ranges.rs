@@ -240,6 +240,40 @@ fn all_five_functions_round_trip_with_a_blank_in_the_span() {
 }
 
 #[test]
+fn empty_positional_extrema_export_zero_and_reimport_live() {
+    let source = workbook(
+        b"Item,Qty,Other\na,5,1\nb,,1\nc,,1\nd,,1\ne,,1\nf,,1\ng,,1\nh,,1\nMin,,1\nMax,,1\n",
+        &[
+            ("MIN(B2:B3)", SourceValue::Empty),
+            ("MAX(B2:B3)", SourceValue::Empty),
+        ],
+    );
+    let mut host = DesignerHost::new();
+    let imported = import(&mut host, &export_xlsx(&source).unwrap(), 1);
+    let table = &imported["opened"]["table"];
+    assert_formula(&mut host, table, 8, ("=MIN(B2:B3)", 5.0));
+    assert_formula(&mut host, table, 9, ("=MAX(B2:B3)", 5.0));
+
+    request_json(
+        &mut host,
+        &json!({
+            "type":"edit_cells", "expected_revision":"resident/0",
+            "edits":[{"target": table["rows"][0]["fields"][1]["target"], "input":{"kind":"clear"}}],
+        }),
+    );
+    let (reply, bytes) = export(&mut host, "resident/1", collection(&imported), "xlsx");
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let bytes = bytes.unwrap();
+    assert_export(&bytes, "B10", "<f>MIN(B2:B3)</f><v>0</v>");
+    assert_export(&bytes, "B11", "<f>MAX(B2:B3)</f><v>0</v>");
+
+    let reimported = import(&mut host, &bytes, 1);
+    let table = &reimported["opened"]["table"];
+    assert_formula(&mut host, table, 8, ("=MIN(B2:B3)", 0.0));
+    assert_formula(&mut host, table, 9, ("=MAX(B2:B3)", 0.0));
+}
+
+#[test]
 fn unsupported_range_shapes_keep_their_cache_and_existing_finding() {
     let mut host = DesignerHost::new();
     for formula in ["SUM(B2:C9)", "SUM('Other'!B2:B9)", "SUM(B1:B9)"] {
