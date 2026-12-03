@@ -10,7 +10,7 @@ use tachiko_workspace_engine::{
 
 use crate::interop_document::{
     A1ColumnMode, A1Geometry, ExportCell, ExportColumn, FormulaReferences, column_letters,
-    criterion_type, excel_extremum, export_expression, parse_a1_address, row_is_absolute,
+    criterion_type, excel_extremum, parse_a1_address, render_expression, row_is_absolute,
     translate_a1_with,
 };
 use crate::{
@@ -540,7 +540,7 @@ impl DesignerRuntime {
                 }
             }
         }
-        let source = export_expression(expression, &target, &addresses, &columns)
+        let source = render_expression(expression, &target, &addresses, &columns)
             .map_err(|_| refusal(A1RefusalCode::OutOfBounds))?;
         Ok(A1Translation {
             revision: self.current_revision().to_owned(),

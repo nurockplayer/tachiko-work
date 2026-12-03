@@ -11,7 +11,11 @@ use crate::interop_adapter::xlsx_cells::CachedErrors;
 mod formula_cells;
 mod source_cells;
 mod working_import;
-use formula_cells::{copy_non_reference_token, export_formula_cell, prepare_import_formula_maps};
+pub(crate) use formula_cells::render_expression;
+use formula_cells::{
+    FormulaOutput, copy_non_reference_token, direct_reference, export_formula_cell,
+    guarded_present, prepare_import_formula_maps,
+};
 pub(crate) use formula_cells::{export_calculated_scalar, formula_string_length};
 use serde::{Deserialize, Serialize};
 use source_cells::{import_formula_placeholder, import_scalar, source_value};
@@ -5132,35 +5136,8 @@ pub(crate) fn export_expression(
         owner,
         addresses,
         columns,
-        &std::collections::BTreeSet::new(),
+        &FormulaOutput::default(),
     )
-}
-
-/// The field a direct reference names, resolved against the formula's owner.
-fn direct_reference(argument: &Expression, owner: &FieldRef) -> Option<FieldRef> {
-    match argument {
-        Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
-            Some(reference.clone())
-        }
-        Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
-            Some(FieldRef::new(owner.entity.clone(), field.clone()))
-        }
-        _ => None,
-    }
-}
-
-/// The references known present in the else branch of `IF(condition, ...)`:
-/// those already known, plus the one `ISBLANK` tested.
-fn guarded_present(
-    condition: &Expression,
-    owner: &FieldRef,
-    present: &std::collections::BTreeSet<FieldRef>,
-) -> std::collections::BTreeSet<FieldRef> {
-    let mut present = present.clone();
-    if let Expression::IsBlank(argument) = condition {
-        present.extend(direct_reference(argument, owner));
-    }
-    present
 }
 
 #[allow(clippy::too_many_lines)] // One arm per closed-world expression node.
@@ -5169,7 +5146,7 @@ fn export_in(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
     match expression {
         Expression::Number(number) => Ok(number.get().to_string()),
@@ -5205,9 +5182,9 @@ fn export_in(
         } => {
             let (keys, key_type) = export_column_range(key_column, columns)?;
             let (results, _) = export_column_range(result_column, columns)?;
-            let mut key_text = export_in(key, owner, addresses, columns, present)?;
+            let mut key_text = export_in(key, owner, addresses, columns, output)?;
             let optional = direct_reference(key, owner)
-                .filter(|reference| !present.contains(reference))
+                .filter(|reference| !output.present.contains(reference))
                 .and_then(|reference| addresses.get(&reference))
                 .is_some_and(|cell| cell.optional);
             if optional {
@@ -5222,7 +5199,7 @@ fn export_in(
             if let Some(fallback) = if_missing {
                 Ok(format!(
                     "IFNA({lookup},{})",
-                    export_in(fallback, owner, addresses, columns, present)?
+                    export_in(fallback, owner, addresses, columns, output)?
                 ))
             } else {
                 Ok(lookup)
@@ -5231,28 +5208,28 @@ fn export_in(
         Expression::ColumnConditional {
             aggregate,
             criteria,
-        } => export_conditional(aggregate, criteria, owner, addresses, columns, present),
+        } => export_conditional(aggregate, criteria, owner, addresses, columns, output),
         Expression::Add { left, right } => {
-            export_binary(left, "+", right, owner, addresses, columns, present)
+            export_binary(left, "+", right, owner, addresses, columns, output)
         }
         Expression::Subtract { left, right } => {
-            export_binary(left, "-", right, owner, addresses, columns, present)
+            export_binary(left, "-", right, owner, addresses, columns, output)
         }
         Expression::Multiply { left, right } => {
-            export_binary(left, "*", right, owner, addresses, columns, present)
+            export_binary(left, "*", right, owner, addresses, columns, output)
         }
         Expression::Divide { left, right } => {
-            export_binary(left, "/", right, owner, addresses, columns, present)
+            export_binary(left, "/", right, owner, addresses, columns, output)
         }
         Expression::Minimum { left, right } => Ok(format!(
             "MIN({},{})",
-            export_extremum_argument(left, owner, addresses, columns, present)?,
-            export_extremum_argument(right, owner, addresses, columns, present)?
+            export_extremum_argument(left, owner, addresses, columns, output)?,
+            export_extremum_argument(right, owner, addresses, columns, output)?
         )),
         Expression::Maximum { left, right } => Ok(format!(
             "MAX({},{})",
-            export_extremum_argument(left, owner, addresses, columns, present)?,
-            export_extremum_argument(right, owner, addresses, columns, present)?
+            export_extremum_argument(left, owner, addresses, columns, output)?,
+            export_extremum_argument(right, owner, addresses, columns, output)?
         )),
         Expression::Compare {
             operator,
@@ -5265,54 +5242,41 @@ fn export_in(
             owner,
             addresses,
             columns,
-            present,
+            output,
         ),
-        Expression::If {
-            condition,
-            then_value,
-            else_value,
-        } => Ok(format!(
-            "IF({},{},{})",
-            export_in(condition, owner, addresses, columns, present)?,
-            export_in(then_value, owner, addresses, columns, present)?,
-            export_in(
-                else_value,
-                owner,
-                addresses,
-                columns,
-                &guarded_present(condition, owner, present)
-            )?
-        )),
+        expression @ Expression::If { .. } => {
+            formula_cells::export_if(expression, owner, addresses, columns, output)
+        }
         Expression::And(conditions) => {
-            export_function("AND", conditions, owner, addresses, columns, present)
+            export_function("AND", conditions, owner, addresses, columns, output)
         }
         Expression::Or(conditions) => {
-            export_function("OR", conditions, owner, addresses, columns, present)
+            export_function("OR", conditions, owner, addresses, columns, output)
         }
         Expression::Not(condition) => Ok(format!(
             "NOT({})",
-            export_in(condition, owner, addresses, columns, present)?
+            export_in(condition, owner, addresses, columns, output)?
         )),
         Expression::Round { value, digits } => Ok(format!(
             "ROUND({},{digits})",
-            export_in(value, owner, addresses, columns, present)?
+            export_in(value, owner, addresses, columns, output)?
         )),
         Expression::IfError { value, fallback } => Ok(format!(
             "IFERROR({},{})",
-            export_in(value, owner, addresses, columns, present)?,
-            export_in(fallback, owner, addresses, columns, present)?
+            export_in(value, owner, addresses, columns, output)?,
+            export_in(fallback, owner, addresses, columns, output)?
         )),
         Expression::Abs(value) => Ok(format!(
             "ABS({})",
-            export_in(value, owner, addresses, columns, present)?
+            export_in(value, owner, addresses, columns, output)?
         )),
         Expression::RoundUp { value, digits } => Ok(format!(
             "ROUNDUP({},{digits})",
-            export_in(value, owner, addresses, columns, present)?
+            export_in(value, owner, addresses, columns, output)?
         )),
         Expression::RoundDown { value, digits } => Ok(format!(
             "ROUNDDOWN({},{digits})",
-            export_in(value, owner, addresses, columns, present)?
+            export_in(value, owner, addresses, columns, output)?
         )),
         Expression::DatePart { .. }
         | Expression::Weekday { .. }
@@ -5322,7 +5286,7 @@ fn export_in(
         | Expression::DateConstructor(_)
         | Expression::RangeAggregate { .. }
         | Expression::IsBlank(_) => {
-            formula_cells::export_typed(expression, owner, addresses, columns, present)
+            formula_cells::export_typed(expression, owner, addresses, columns, output)
         }
     }
 }
@@ -5342,11 +5306,11 @@ fn export_date_argument(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
-    let exported = export_in(argument, owner, addresses, columns, present)?;
+    let exported = export_in(argument, owner, addresses, columns, output)?;
     let optional = direct_reference(argument, owner)
-        .filter(|reference| !present.contains(reference))
+        .filter(|reference| !output.present.contains(reference))
         .and_then(|reference| addresses.get(&reference))
         .is_some_and(|cell| cell.optional);
     Ok(if optional {
@@ -5364,11 +5328,13 @@ fn export_extremum_argument(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
-    let exported = export_in(argument, owner, addresses, columns, present)?;
+    let exported = export_in(argument, owner, addresses, columns, output)?;
     Ok(
-        match direct_reference(argument, owner).filter(|reference| !present.contains(reference)) {
+        match direct_reference(argument, owner)
+            .filter(|reference| !output.present.contains(reference))
+        {
             Some(_) => format!("({exported}+0)"),
             None => exported,
         },
@@ -5429,7 +5395,7 @@ fn export_conditional(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
     if criteria.is_empty() {
         return Err(tracker_error(
@@ -5456,7 +5422,7 @@ fn export_conditional(
             owner,
             addresses,
             columns,
-            present,
+            output,
         )?;
         arguments.push(range.to_owned());
         arguments.push(criterion);
@@ -5473,7 +5439,7 @@ fn export_criterion(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
     let cell_type = |reference: &FieldRef| {
         addresses
@@ -5511,7 +5477,7 @@ fn export_criterion(
         (ComparisonOperator::Equal, None) => Ok("\"\"".to_owned()),
         (ComparisonOperator::NotEqual, None) => Ok("\"<>\"".to_owned()),
         (ComparisonOperator::Equal, Some(value)) => {
-            export_in(value, owner, addresses, columns, present)
+            export_in(value, owner, addresses, columns, output)
         }
         (_, Some(Expression::Number(number))) => Ok(format!(
             "\"{}{}\"",
@@ -5530,11 +5496,11 @@ fn export_function(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
     let mut exported = Vec::with_capacity(arguments.len());
     for argument in arguments {
-        exported.push(export_in(argument, owner, addresses, columns, present)?);
+        exported.push(export_in(argument, owner, addresses, columns, output)?);
     }
     Ok(format!("{name}({})", exported.join(",")))
 }
@@ -5545,14 +5511,15 @@ fn export_binary(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
-    Ok(format!(
-        "({}{}{})",
-        export_in(left, owner, addresses, columns, present)?,
-        operator,
-        export_in(right, owner, addresses, columns, present)?
-    ))
+    let left_text = export_in(left, owner, addresses, columns, output)?;
+    let right_text = export_in(right, owner, addresses, columns, output)?;
+    Ok(if output.compact_binary {
+        formula_cells::compact_binary(left, operator, right, &left_text, &right_text)
+    } else {
+        format!("({left_text}{operator}{right_text})")
+    })
 }
 
 #[cfg(test)]

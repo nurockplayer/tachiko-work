@@ -11,6 +11,120 @@ use crate::FormulaCalculationOutcome;
 
 const DELETED_REFERENCE: &str = CellFailureCode::Reference.display();
 
+#[derive(Default)]
+pub(super) struct FormulaOutput {
+    pub(super) compact_binary: bool,
+    pub(super) present: BTreeSet<FieldRef>,
+}
+
+pub(crate) fn render_expression(
+    expression: &Expression,
+    owner: &FieldRef,
+    addresses: &BTreeMap<FieldRef, super::ExportCell>,
+    columns: &BTreeMap<super::ColumnRef, super::ExportColumn>,
+) -> Result<String, DesignerError> {
+    super::export_in(
+        expression,
+        owner,
+        addresses,
+        columns,
+        &FormulaOutput {
+            compact_binary: true,
+            ..FormulaOutput::default()
+        },
+    )
+}
+
+/// The field a direct reference names, resolved against the formula's owner.
+pub(super) fn direct_reference(argument: &Expression, owner: &FieldRef) -> Option<FieldRef> {
+    match argument {
+        Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
+            Some(reference.clone())
+        }
+        Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
+            Some(FieldRef::new(owner.entity.clone(), field.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// The references known present in the else branch of `IF(condition, ...)`.
+pub(super) fn guarded_present(
+    condition: &Expression,
+    owner: &FieldRef,
+    present: &BTreeSet<FieldRef>,
+) -> BTreeSet<FieldRef> {
+    let mut present = present.clone();
+    if let Expression::IsBlank(argument) = condition {
+        present.extend(direct_reference(argument, owner));
+    }
+    present
+}
+
+pub(super) fn export_if(
+    expression: &Expression,
+    owner: &FieldRef,
+    addresses: &BTreeMap<FieldRef, super::ExportCell>,
+    columns: &BTreeMap<super::ColumnRef, super::ExportColumn>,
+    output: &FormulaOutput,
+) -> Result<String, DesignerError> {
+    let Expression::If {
+        condition,
+        then_value,
+        else_value,
+    } = expression
+    else {
+        unreachable!("IF renderer called with a non-IF expression")
+    };
+    let guarded = FormulaOutput {
+        compact_binary: output.compact_binary,
+        present: guarded_present(condition, owner, &output.present),
+    };
+    Ok(format!(
+        "IF({},{},{})",
+        super::export_in(condition, owner, addresses, columns, output)?,
+        super::export_in(then_value, owner, addresses, columns, output)?,
+        super::export_in(else_value, owner, addresses, columns, &guarded)?,
+    ))
+}
+
+pub(super) fn compact_binary(
+    left: &Expression,
+    operator: &str,
+    right: &Expression,
+    left_text: &str,
+    right_text: &str,
+) -> String {
+    let precedence = match operator {
+        "*" | "/" => 3,
+        "+" | "-" => 2,
+        _ => 1,
+    };
+    let left_text = if binary_precedence(left) < precedence
+        || (precedence == 1 && binary_precedence(left) == 1)
+    {
+        format!("({left_text})")
+    } else {
+        left_text.to_owned()
+    };
+    // Equal-precedence operators parse left to right, so keep right-hand grouping.
+    let right_text = if binary_precedence(right) <= precedence {
+        format!("({right_text})")
+    } else {
+        right_text.to_owned()
+    };
+    format!("{left_text}{operator}{right_text}")
+}
+
+fn binary_precedence(expression: &Expression) -> u8 {
+    match expression {
+        Expression::Compare { .. } => 1,
+        Expression::Add { .. } | Expression::Subtract { .. } => 2,
+        Expression::Multiply { .. } | Expression::Divide { .. } => 3,
+        _ => 4,
+    }
+}
+
 pub(super) fn copy_non_reference_token(
     source: &str,
     ch: char,
@@ -205,13 +319,13 @@ pub(super) fn export_typed(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, super::ExportCell>,
     columns: &BTreeMap<super::ColumnRef, super::ExportColumn>,
-    present: &BTreeSet<FieldRef>,
+    output: &super::FormulaOutput,
 ) -> Result<String, DesignerError> {
     use super::{export_date_argument, export_function, export_in};
     match expression {
         Expression::IsBlank(reference) => Ok(format!(
             "ISBLANK({})",
-            export_in(reference, owner, addresses, columns, present)?
+            export_in(reference, owner, addresses, columns, output)?
         )),
         Expression::RangeAggregate {
             function,
@@ -227,13 +341,13 @@ pub(super) fn export_typed(
         Expression::DatePart { part, operand } => Ok(format!(
             "{}({})",
             part.as_str().to_ascii_uppercase(),
-            export_date_argument(operand, owner, addresses, columns, present)?
+            export_date_argument(operand, owner, addresses, columns, output)?
         )),
         Expression::Weekday {
             operand,
             return_type,
         } => {
-            let operand = export_date_argument(operand, owner, addresses, columns, present)?;
+            let operand = export_date_argument(operand, owner, addresses, columns, output)?;
             if *return_type == 1 {
                 Ok(format!("WEEKDAY({operand})"))
             } else {
@@ -242,13 +356,13 @@ pub(super) fn export_typed(
         }
         Expression::Days { end, start } => Ok(format!(
             "DAYS({},{})",
-            export_date_argument(end, owner, addresses, columns, present)?,
-            export_date_argument(start, owner, addresses, columns, present)?
+            export_date_argument(end, owner, addresses, columns, output)?,
+            export_date_argument(start, owner, addresses, columns, output)?
         )),
         Expression::TextLiteral(text) => Ok(excel_string_literal(text)),
         Expression::TextFormat { value, format } => Ok(format!(
             "TEXT({},{})",
-            export_in(value, owner, addresses, columns, present)?,
+            export_in(value, owner, addresses, columns, output)?,
             excel_string_literal(format),
         )),
         Expression::DateConstructor(arguments) => export_function(
@@ -257,7 +371,7 @@ pub(super) fn export_typed(
             owner,
             addresses,
             columns,
-            present,
+            output,
         ),
         _ => unreachable!("typed formula node"),
     }

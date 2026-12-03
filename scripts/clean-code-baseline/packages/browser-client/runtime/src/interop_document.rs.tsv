@@ -25,7 +25,7 @@ body	packages/browser-client/runtime/src/interop_document.rs	cleanup_commands	10
 body	packages/browser-client/runtime/src/interop_document.rs	current_import_metadata	122
 body	packages/browser-client/runtime/src/interop_document.rs	excel_extremum	75
 body	packages/browser-client/runtime/src/interop_document.rs	export_a1_maps	67
-body	packages/browser-client/runtime/src/interop_document.rs	export_in	154
+body	packages/browser-client/runtime/src/interop_document.rs	export_in	141
 body	packages/browser-client/runtime/src/interop_document.rs	finish_import	96
 body	packages/browser-client/runtime/src/interop_document.rs	import_formula_order	65
 body	packages/browser-client/runtime/src/interop_document.rs	import_workbook_document	131
@@ -71,7 +71,7 @@ depth	packages/browser-client/runtime/src/interop_document.rs	promote_import_pre
 depth	packages/browser-client/runtime/src/interop_document.rs	translate_a1_inner	8
 depth	packages/browser-client/runtime/src/interop_document.rs	validate_exact_import_metadata	5
 depth	packages/browser-client/runtime/src/interop_document.rs	validate_tracker_rows	4
-file	packages/browser-client/runtime/src/interop_document.rs		5435
+file	packages/browser-client/runtime/src/interop_document.rs		5402
 inline-test	packages/browser-client/runtime/src/interop_document.rs	extremum_tests[cfg(test)]	92
 inline-test	packages/browser-client/runtime/src/interop_document.rs	import_dependency_tests[cfg(test)]	315
 inline-test	packages/browser-client/runtime/src/interop_document.rs	import_id_tests[cfg(test)]	31
