@@ -1,0 +1,276 @@
+use super::{
+    DesignerHost, ImportOptions, Json, NEXT, OCCURRENCE, SourceValue, export, export_xlsx,
+    import_csv, request_json, xml,
+};
+use serde_json::json;
+
+fn workbook(data: &[u8], formulas: &[(&str, SourceValue)]) -> Vec<u8> {
+    let mut source = import_csv(data, &ImportOptions::default()).unwrap();
+    let sheet = &mut source.sheets[0];
+    for row in &mut sheet.rows {
+        if let SourceValue::Text { value } = &row[1].value {
+            row[1].value = SourceValue::Number {
+                value: value.parse().unwrap(),
+            };
+        }
+    }
+    for (row, (formula, cached)) in sheet.rows[8..].iter_mut().zip(formulas) {
+        row[1].formula = Some((*formula).into());
+        row[1].value = cached.clone();
+    }
+    export_xlsx(&source).unwrap()
+}
+
+fn import(host: &mut DesignerHost, bytes: &[u8]) -> Json {
+    let reply = host.spreadsheet(
+        &serde_json::to_vec(&json!({
+            "type":"import", "format":"xlsx", "install":true, "occurrence_id":OCCURRENCE,
+            "csv_options":{"delimiter":",", "header":true},
+            "selection":{"column_types":[["text","number","number"]], "extra_columns":[[]]},
+        }))
+        .unwrap(),
+        bytes,
+    );
+    let reply: Json = serde_json::from_slice(&reply.reply).unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    reply["response"]["payload"].clone()
+}
+
+fn collection(imported: &Json) -> &str {
+    imported["opened"]["bootstrap"]["default_collection"]
+        .as_str()
+        .unwrap()
+}
+
+fn assert_formula(host: &mut DesignerHost, table: &Json, row: usize, text: &str, value: f64) {
+    let fields = table["columns"].as_array().unwrap();
+    let rows = table["rows"].as_array().unwrap();
+    let target = &rows[row]["fields"][1]["target"];
+    assert_eq!(
+        rows[row]["fields"][1]["calculated"]["value"].as_f64(),
+        Some(value)
+    );
+    let rendered = request_json(
+        host,
+        &json!({
+            "type":"render_a1_formula", "expected_revision":"resident/0",
+            "collection_id":table["collection"]["id"], "row_entity_id":target["entity"],
+            "target_field_id":target["field"],
+            "geometry":{"header_row":1,
+                "rows": rows.iter().map(|row| &row["id"]).collect::<Vec<_>>(),
+                "columns": fields.iter().map(|field| &field["id"]).collect::<Vec<_>>(),
+            },
+        }),
+    );
+    assert_eq!(
+        format!(
+            "={}",
+            rendered["response"]["payload"]["source"].as_str().unwrap()
+        ),
+        text
+    );
+}
+
+fn assert_export(bytes: &[u8], address: &str, body: &str) {
+    let sheet = xml(bytes, "xl/worksheets/sheet1.xml");
+    let (_, cell) = sheet.split_once(&format!("<c r=\"{address}\"")).unwrap();
+    assert!(
+        cell.split_once("</c>").unwrap().0.contains(body),
+        "{address}: {sheet}"
+    );
+}
+
+fn edit_qty(host: &mut DesignerHost, revision: &str, target: &Json, value: &str) {
+    request_json(
+        host,
+        &json!({
+            "type":"edit_cells", "expected_revision":revision,
+            "edits":[{"target":target, "input":{"kind":"number","input":value}}],
+        }),
+    );
+}
+
+fn assert_value(host: &mut DesignerHost, revision: &str, target: &Json, value: f64) {
+    let reply = request_json(
+        host,
+        &json!({
+            "type":"query_fields", "expected_revision":revision, "fields":[target],
+        }),
+    );
+    assert_eq!(
+        reply["response"]["payload"]["fields"][0]["calculated"]["value"].as_f64(),
+        Some(value)
+    );
+}
+
+const DATA: &[u8] = b"Item,Qty,Other\na,1,1\nb,2,1\nc,3,1\nd,4,1\ne,5,1\nf,6,1\ng,7,1\nh,8,1\nResult,,1\nOutside,0,1\n";
+
+#[test]
+fn uncached_sum_tracks_edits_and_insertion_through_native_reopen_and_xlsx() {
+    let bytes = workbook(DATA, &[("SUM(B2:B9)", SourceValue::Empty)]);
+    assert_export(&bytes, "B10", "<f>SUM(B2:B9)</f>");
+    assert!(!xml(&bytes, "xl/worksheets/sheet1.xml").contains("<f>SUM(B2:B9)</f><v>"));
+    let mut host = DesignerHost::new();
+    let imported = import(&mut host, &bytes);
+    let table = &imported["opened"]["table"];
+    let rows = &table["rows"];
+    assert_formula(&mut host, table, 8, "=SUM(B2:B9)", 36.0);
+
+    let target = &rows[8]["fields"][1]["target"];
+    edit_qty(
+        &mut host,
+        "resident/0",
+        &rows[1]["fields"][1]["target"],
+        "20",
+    );
+    assert_value(&mut host, "resident/1", target, 54.0);
+    edit_qty(
+        &mut host,
+        "resident/1",
+        &rows[9]["fields"][1]["target"],
+        "100",
+    );
+    assert_value(&mut host, "resident/2", target, 54.0);
+    request_json(
+        &mut host,
+        &json!({
+            "type":"insert_row", "expected_revision":"resident/2", "collection":collection(&imported),
+            "position":{"before":rows[3]["id"]},
+            "initializers":[{"field":target["field"], "input":{"kind":"number","input":"7"}}],
+        }),
+    );
+    let saved = host.export_portable_ro(b"resident/3");
+    let saved = saved
+        .bytes
+        .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&saved.reply)));
+    assert!(xml(&saved, "package.json").contains("\"payload_format_version\": 4"));
+    let opened: Json =
+        serde_json::from_slice(&host.open_portable_ro(&saved, NEXT.as_bytes())).unwrap();
+    assert_eq!(opened["status"], "ok", "{opened}");
+    assert_formula(
+        &mut host,
+        &opened["response"]["payload"]["table"],
+        9,
+        "=SUM(B2:B10)",
+        61.0,
+    );
+
+    let (reply, bytes) = export(&mut host, "resident/0", collection(&imported), "xlsx");
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let bytes = bytes.unwrap();
+    assert_export(&bytes, "B11", "<f>SUM(B2:B10)</f><v>61</v>");
+    let reimported = import(&mut host, &bytes);
+    assert_formula(
+        &mut host,
+        &reimported["opened"]["table"],
+        9,
+        "=SUM(B2:B10)",
+        61.0,
+    );
+}
+
+#[test]
+fn untouched_and_sorted_imports_export_same_positions_with_current_cache() {
+    let mut host = DesignerHost::new();
+    let imported = import(
+        &mut host,
+        &workbook(DATA, &[("SUM(B2:B9)", SourceValue::Empty)]),
+    );
+    let collection = collection(&imported);
+    let reply = host.spreadsheet(
+        &serde_json::to_vec(&json!({
+            "type":"export", "format":"xlsx", "expected_revision":"resident/0",
+            "collection":collection, "metadata":imported["metadata"],
+        }))
+        .unwrap(),
+        &[],
+    );
+    let bytes = reply
+        .bytes
+        .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&reply.reply)));
+    assert_export(&bytes, "B10", "<f>SUM(B2:B9)</f><v>36</v>");
+
+    request_json(
+        &mut host,
+        &json!({
+            "type":"sort_table", "expected_revision":"resident/0", "collection":collection,
+            "sort":[{"field":imported["opened"]["table"]["columns"][1]["id"], "direction":"asc"}],
+        }),
+    );
+    let (reply, bytes) = export(&mut host, "resident/1", collection, "xlsx");
+    assert_eq!(reply["status"], "ok", "{reply}");
+    assert_export(&bytes.unwrap(), "B11", "<f>SUM(B2:B9)</f><v>28</v>");
+}
+
+#[test]
+fn all_five_functions_round_trip_with_a_blank_in_the_span() {
+    let functions = [
+        ("SUM", 35.0, "35"),
+        ("AVERAGE", 5.0, "5"),
+        ("COUNT", 7.0, "7"),
+        ("MIN", 1.0, "1"),
+        ("MAX", 9.0, "9"),
+    ];
+    let formulas =
+        functions.map(|(name, _, _)| (format!("{name}(B2:B9)"), SourceValue::Empty));
+    let formulas = formulas
+        .each_ref()
+        .map(|(formula, cached)| (formula.as_str(), cached.clone()));
+    let bytes = workbook(
+        b"Item,Qty,Other\na,1,1\nb,2,1\nc,3,1\nd,,1\ne,5,1\nf,7,1\ng,9,1\nh,8,1\nSum,,1\nMean,,1\nCount,,1\nMin,,1\nMax,,1\n",
+        &formulas,
+    );
+    let mut host = DesignerHost::new();
+    let imported = import(&mut host, &bytes);
+    let (reply, bytes) = export(&mut host, "resident/0", collection(&imported), "xlsx");
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let bytes = bytes.unwrap();
+    let reimported = import(&mut host, &bytes);
+    for (index, (formula, (_, value, cache))) in formulas.iter().zip(functions).enumerate() {
+        let formula = formula.0;
+        assert_export(
+            &bytes,
+            &format!("B{}", 10 + index),
+            &format!("<f>{formula}</f><v>{cache}</v>"),
+        );
+        assert_formula(
+            &mut host,
+            &reimported["opened"]["table"],
+            8 + index,
+            &format!("={formula}"),
+            value,
+        );
+    }
+}
+
+#[test]
+fn unsupported_range_shapes_keep_their_cache_and_existing_finding() {
+    let mut host = DesignerHost::new();
+    for formula in ["SUM(B2:C9)", "SUM('Other'!B2:B9)", "SUM(B1:B9)"] {
+        let imported = import(
+            &mut host,
+            &workbook(DATA, &[(formula, SourceValue::Number { value: 77.0 })]),
+        );
+        let table = &imported["opened"]["table"];
+        assert_eq!(
+            table["rows"][8]["fields"][1]["stored"]["value"].as_f64(),
+            Some(77.0)
+        );
+        assert!(
+            imported["ledger"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(
+                    |finding| finding["code"] == "unsupported_formula_kept_value"
+                        && finding["message"].as_str().unwrap().contains(formula)
+                ),
+            "{imported}"
+        );
+        let saved = host.export_portable_ro(b"resident/0");
+        let saved = saved
+            .bytes
+            .unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&saved.reply)));
+        assert!(xml(&saved, "package.json").contains("\"payload_format_version\": 3"));
+    }
+}

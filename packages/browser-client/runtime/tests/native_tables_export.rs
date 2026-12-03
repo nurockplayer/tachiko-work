@@ -23,6 +23,8 @@ use zip::ZipArchive;
 
 #[path = "native_tables_export/auto_formula_fidelity.rs"]
 mod auto_formula_fidelity;
+#[path = "native_tables_export/positional_ranges.rs"]
+mod positional_ranges;
 #[path = "native_tables_export/source_xlsx.rs"]
 mod source_xlsx;
 #[path = "native_tables_export/title_and_total.rs"]
