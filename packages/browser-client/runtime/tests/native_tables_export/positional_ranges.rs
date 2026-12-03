@@ -283,22 +283,13 @@ fn positional_sum_does_not_read_the_exported_presentation_footer() {
     let rows = table["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 3);
     let target = &rows[0]["fields"][2]["target"];
-    let translated = request_json(
-        &mut host,
-        &json!({
-            "type":"translate_a1_formula", "expected_revision":"resident/0",
-            "collection_id":collection(&imported), "row_entity_id":target["entity"],
-            "target_field_id":target["field"], "text":"SUM(B2:B10)",
-            "geometry":{"header_row":1,
-                "rows":rows.iter().map(|row| &row["id"]).collect::<Vec<_>>(),
-                "columns":table["columns"].as_array().unwrap().iter().map(|field| &field["id"]).collect::<Vec<_>>()},
-        }),
-    );
+    let schema = table["collection"]["key"].as_str().unwrap();
+    let qty = table["columns"][1]["key"].as_str().unwrap();
     request_json(
         &mut host,
         &json!({
             "type":"formula_update", "expected_revision":"resident/0", "target":target,
-            "source":translated["response"]["payload"]["source"],
+            "source":format!("[{schema}.{qty}:sum:1:9]"),
         }),
     );
     assert_value(&mut host, "resident/1", target, 6.0);
@@ -330,12 +321,14 @@ fn positional_extrema_stay_live_after_deletion_makes_the_range_exact() {
         let formula = format!("{name}(B2:B4)");
         let mut source = workbook(b"Item,Qty,Other\na,1,1\nb,2,1\nc,3,1\nd,4,1\n", &[]);
         source.sheets[0].rows[0][2].formula = Some(formula.clone());
+        source.sheets[0].rows[0][2].value = SourceValue::Empty;
         let mut host = DesignerHost::new();
         let imported = import(&mut host, &export_xlsx(&source).unwrap(), 1);
         request_json(
             &mut host,
             &json!({
-                "type":"remove_rows", "expected_revision":"resident/0",
+                "type":"remove_table_rows", "expected_revision":"resident/0",
+                "collection":imported["opened"]["table"]["collection"]["id"],
                 "entities":[imported["opened"]["table"]["rows"][3]["id"]],
             }),
         );
