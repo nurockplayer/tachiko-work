@@ -171,7 +171,7 @@ fn time_format(pattern: &str) -> NumberFormat {
 fn assert_time_tree(doc: &Document, store: &PresentationStore) {
     let tree = tachiko_storage::encode_roproj_current(doc, store).unwrap();
     assert!(
-        str::from_utf8(tree.file("manifest.json").unwrap())
+        std::str::from_utf8(tree.file("manifest.json").unwrap())
             .unwrap()
             .contains("\"format_version\": 4")
     );
@@ -180,7 +180,7 @@ fn assert_time_tree(doc: &Document, store: &PresentationStore) {
             .iter()
             .map(|file| {
                 let bytes = if downgrade && file.path() == "manifest.json" {
-                    str::from_utf8(file.bytes())
+                    std::str::from_utf8(file.bytes())
                         .unwrap()
                         .replace("\"format_version\": 4", "\"format_version\": 3")
                         .into_bytes()
