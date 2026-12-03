@@ -4256,8 +4256,7 @@ impl DesignerRuntime {
             } => Ok(DesignerResponse::Published(
                 self.remove_rows(&expected_revision, &entities)?,
             )),
-            DesignerRequest::InsertRow { .. }
-            | DesignerRequest::SortTable { .. }
+            DesignerRequest::InsertRow { .. } | DesignerRequest::SortTable { .. }
             | DesignerRequest::AutoSum { .. }
             | DesignerRequest::RemoveTableRows { .. } => self.dispatch_table_rows(request),
             DesignerRequest::Undo { expected_revision } => Ok(DesignerResponse::Published(
