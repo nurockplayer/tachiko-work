@@ -124,7 +124,7 @@ fn time_formats_keep_a1_arithmetic_numeric() {
         .insert_row((None, 1), &revision, &collection, &inputs)
         .unwrap();
     let row = runtime.query_table(&collection).unwrap().rows[0].id.clone();
-    for (text, expected) in [("=C2-B2", 8.5 / 24.0), ("=(C2-B2)*24", 8.5)] {
+    for (text, expected) in [("C2-B2", 8.5 / 24.0), ("(C2-B2)*24", 8.5)] {
         assert_numeric_formula(&mut runtime, &collection, &ids, &row, (text, expected));
     }
 }
