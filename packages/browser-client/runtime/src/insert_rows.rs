@@ -2,13 +2,64 @@ use std::collections::BTreeSet;
 
 use super::row_removal::{RowChange, rewrite_formulas};
 use super::{
-    CapacityLimit, CollectionSpec, DesignerError, DesignerRuntime, Entity, FieldId, FieldRef,
-    PublicationProjection, RowIds, RowInitializer, RowPosition, SchemaId, SemanticCommand,
-    auto_input, capacity, column_fill_formulas, fill_new_rows, has_scalar_row_authoring_shape,
-    is_native_table_spec, native_table_row, row_initializer_values, table_error, tracker_error,
+    CapacityLimit, CollectionSpec, DesignerError, DesignerRequest, DesignerResponse,
+    DesignerRuntime, Entity, FieldId, FieldRef, PublicationProjection, RowIds, RowInitializer,
+    RowPosition, SchemaId, SemanticCommand, auto_input, capacity, column_fill_formulas,
+    fill_new_rows, has_scalar_row_authoring_shape, is_native_table_spec, native_table_row,
+    row_initializer_values, table_error, tracker_error,
 };
 
 impl DesignerRuntime {
+    pub(super) fn dispatch_table_rows(
+        &mut self,
+        request: DesignerRequest,
+    ) -> Result<DesignerResponse, DesignerError> {
+        let publication = match request {
+            DesignerRequest::InsertRow {
+                count,
+                position,
+                expected_revision,
+                collection,
+                initializers,
+            } => self.insert_row(
+                (position.as_ref(), count.unwrap_or(1)),
+                &expected_revision,
+                &collection,
+                &initializers,
+            ),
+            DesignerRequest::SortTable {
+                expected_revision,
+                collection,
+                sort,
+                filters,
+                keep_entities,
+            } => {
+                return self.sort_table(
+                    &expected_revision,
+                    &collection,
+                    (sort, filters, keep_entities),
+                );
+            }
+            DesignerRequest::AutoSum {
+                expected_revision,
+                collection,
+                fields,
+                mut rows,
+            } => {
+                return self
+                    .auto_sum(&expected_revision, &collection, &fields, &mut rows)
+                    .map(DesignerResponse::AutoSum);
+            }
+            DesignerRequest::RemoveTableRows {
+                expected_revision,
+                collection,
+                entities,
+            } => self.remove_table_rows(&expected_revision, &collection, &entities),
+            _ => unreachable!("expected a stored table row operation"),
+        }?;
+        Ok(DesignerResponse::Published(publication))
+    }
+
     pub(super) fn insert_row(
         &mut self,
         (position, count): (Option<&RowPosition>, usize),

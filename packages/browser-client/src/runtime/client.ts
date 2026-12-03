@@ -6,6 +6,8 @@ import type {
   ScalarEditInput,
   PasteCellInput,
   PositionalCellMove,
+  AutoSumProjection,
+  AutoSumSelection,
   BootstrapProjection,
   ProjectInspectionProjection,
   CapacityProjection,
@@ -78,6 +80,7 @@ export interface DesignerClient {
   writeCellAt?(expectedRevision: string, collection: string, row: number, column: number, input: ScalarEditInput): Promise<PublicationProjection>;
   pasteCellsAt?(expectedRevision: string, collection: string, row: number, column: number, rows: PasteCellInput[][]): Promise<PublicationProjection>;
   moveCellsAt?(expectedRevision: string, collection: string, moves: PositionalCellMove[]): Promise<PublicationProjection>;
+  autoSum?(expectedRevision: string, selection: AutoSumSelection): Promise<AutoSumProjection>;
   newTable?(name: string, columns: NewTableColumnInput[]): Promise<OpenedProjection>;
   /** Create a table whose session profile is the working-size one. */
   newTableWorkingSize?(name: string, columns: NewTableColumnInput[]): Promise<OpenedWindowProjection>;

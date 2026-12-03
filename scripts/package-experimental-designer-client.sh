@@ -175,6 +175,7 @@ fs.writeFileSync(path.join(kitDir, "artifact-manifest.json"), `${JSON.stringify(
     "renderA1Formula",
     "pasteCellsAt",
     "moveCellsAt",
+    "autoSum",
     "rangeToTable",
     "createExperimentalDesignerClient",
     "projectTransferFromFiles",

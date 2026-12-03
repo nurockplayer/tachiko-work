@@ -12,6 +12,8 @@ import type {
   ScalarEditInput,
   PasteCellInput,
   PositionalCellMove,
+  AutoSumProjection,
+  AutoSumSelection,
   BootstrapProjection,
   ProjectInspectionProjection,
   CapacityProjection,
@@ -262,6 +264,10 @@ export class WorkerDesignerClient implements DesignerClient {
 
   async moveCellsAt(expectedRevision: string, collection: string, moves: PositionalCellMove[]): Promise<PublicationProjection> {
     return this.trackerCommand({type: "move_cells_at", expected_revision: expectedRevision, collection, moves});
+  }
+
+  async autoSum(expectedRevision: string, selection: AutoSumSelection): Promise<AutoSumProjection> {
+    return expectResponse("auto_sum", await this.#command({...selection, type: "auto_sum", expected_revision: expectedRevision}));
   }
 
   async newTable(name: string, columns: NewTableColumnInput[]): Promise<OpenedProjection> {
@@ -989,6 +995,7 @@ function expectResponse(
   type: "published",
   response: DesignerResponse,
 ): PublicationProjection;
+function expectResponse(type: "auto_sum", response: DesignerResponse): AutoSumProjection;
 function expectResponse(
   type: "duplicated",
   response: DesignerResponse,
@@ -1024,6 +1031,7 @@ function expectResponse(
     case "imported_window": validateTablePresence(response.payload.opened.window); break;
     case "fields": response.payload.fields.forEach(validateFieldPresence); break;
     case "published": validatePublication(response.payload); break;
+    case "auto_sum":
     case "duplicated":
     case "keyed_grouped_sum_published": validatePublication(response.payload.publication); break;
     case "field_explanation":
