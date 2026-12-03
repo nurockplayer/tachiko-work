@@ -163,10 +163,10 @@ fn one_undo_restores_existing_or_new_destination() {
     }
 }
 
-fn assert_refusal(host: &mut DesignerHost, request: Json, code: &str) -> Json {
+fn assert_refusal(host: &mut DesignerHost, request: &Json, code: &str) -> Json {
     let before = table(host, "resident/0");
     let reply: Json =
-        serde_json::from_slice(&host.request(&serde_json::to_vec(&request).unwrap())).unwrap();
+        serde_json::from_slice(&host.request(&serde_json::to_vec(request).unwrap())).unwrap();
     assert_eq!(reply["status"], "error", "{reply}");
     let error = &reply["error"];
     assert_eq!(error["code"], code, "{reply}");
@@ -180,24 +180,24 @@ fn refusals_leave_revision_and_grid_unchanged() {
     let mut host = fixture(9, true);
     let mut stale = sum_request(1..=8);
     stale["expected_revision"] = "resident/1".into();
-    assert_refusal(&mut host, stale, "stale_revision");
+    assert_refusal(&mut host, &stale, "stale_revision");
     let mut cross_table = sum_request(1..=8);
     cross_table["rows"][1] = json!({"collection":"other", "position":1});
-    assert_refusal(&mut host, cross_table, "auto_sum_cross_table");
-    assert_refusal(&mut host, sum_request([1, 3]), "auto_sum_non_contiguous");
+    assert_refusal(&mut host, &cross_table, "auto_sum_cross_table");
+    assert_refusal(&mut host, &sum_request([1, 3]), "auto_sum_non_contiguous");
     for field in ["item", "when"] {
         let mut request = sum_request(1..=8);
         request["fields"][1] = field.into();
-        assert_refusal(&mut host, request, "auto_sum_unsupported_column");
+        assert_refusal(&mut host, &request, "auto_sum_unsupported_column");
     }
     assert_refusal(
         &mut host,
-        sum_request(1..=8),
+        &sum_request(1..=8),
         "auto_sum_destination_occupied",
     );
 
     let mut full = fixture(128, false);
-    let capacity = assert_refusal(&mut full, sum_request(121..=128), "capacity_exceeded");
+    let capacity = assert_refusal(&mut full, &sum_request(121..=128), "capacity_exceeded");
     assert_eq!(capacity["limit"], "table_rows");
     assert_eq!(capacity["maximum"], 128);
     assert_eq!(capacity["attempted"], 129);
