@@ -94,6 +94,39 @@ fn edit_qty(runtime: &mut Option<DesignerRuntime>, row: &str, value: &str) {
 }
 
 #[test]
+fn empty_positional_ranges_follow_excel() {
+    let mut document = auto_total_document();
+    numbered_rows(&mut document, 4);
+    document
+        .schemas
+        .get_mut("Items")
+        .unwrap()
+        .fields
+        .get_mut("qty")
+        .unwrap()
+        .required = false;
+    for row in ["r1", "r2", "r3"] {
+        document.entities.get_mut(row).unwrap().fields.remove("qty");
+    }
+    let mut runtime = Some(runtime(document));
+    let stored = rows(&mut runtime, &json!({}));
+    for formula in ["MIN(B2:B4)", "MAX(B2:B4)", "SUM(B2:B4)", "COUNT(B2:B4)"] {
+        write_formula(
+            &mut runtime,
+            "r4",
+            &format!("={formula}"),
+            geometry(&stored),
+        );
+        assert_eq!(field_value(&mut runtime, "r4")["value"].as_f64(), Some(0.0));
+    }
+    write_formula(&mut runtime, "r4", "=AVERAGE(B2:B4)", geometry(&stored));
+    assert_eq!(
+        field_value(&mut runtime, "r4"),
+        json!({"status": "failure", "code": "division_by_zero", "message": "#DIV/0!"})
+    );
+}
+
+#[test]
 fn typed_range_publishes_and_renders_through_the_wire() {
     let mut document = fixture_document();
     numbered_rows(&mut document, 5);

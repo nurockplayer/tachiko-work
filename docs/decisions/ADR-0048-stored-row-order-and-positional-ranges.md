@@ -69,9 +69,16 @@ is there. A position past the end reads as blank and creates nothing, so
 
 - **Range aggregate:** a function (SUM, AVERAGE, COUNT, MIN or MAX) over one field
   from `first_row` to `last_row`, with `first_row <= last_row`. It follows ADR-0047's
-  range rules, and over a declared column the column's own rules.
+  range rules, and over a declared column the column's own rules except for empty
+  positional spans. An empty positional span, including an all-blank span, follows
+  Excel for both declared Number and Auto columns. SUM, COUNT, MIN and MAX return
+  `0`, and AVERAGE gives `division_by_zero` (`#DIV/0!`). Whole-column aggregates
+  keep their existing semantics, including `aggregate_empty` for AVERAGE, MIN and
+  MAX over an empty declared Number column. This scoped amendment is part of [#814].
 - **Position read:** one field at one row, for `=A5` where row 5 doesn't exist. Where
   row 5 does exist, `=A5` binds to the record, as today.
+
+[#814]: https://github.com/nurockplayer/tachiko-work/issues/814
 
 The translator takes the first that's exact: a same-row reference, a whole-column
 aggregate, `[entity.field]`, then these. A reference to a column that doesn't exist

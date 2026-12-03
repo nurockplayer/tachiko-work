@@ -45,6 +45,8 @@ rounding, percent, and blank forms below. The language contains:
 - same-row references in `[.field]` form (see
   [Same-row references](#same-row-references));
 - column aggregates `[schema.field:average]`, `:count`, `:min`, and `:max`;
+- positional range aggregates such as `[schema.field:min:1:3]` (see
+  [Positional range aggregates](#positional-range-aggregates));
 - column totals in `[schema.field:total]` form (see
   [Column totals](#column-totals));
 - binary `+`, `-`, `*`, and `/` with standard precedence;
@@ -142,6 +144,18 @@ smallest and largest present values. A failed or non-Number contributor causes
 `failed_dependencies`. The failure names the first failed contributor of each
 column, in entity order, not every one. Average, min, and max over no present
 values fail with `aggregate_empty`.
+
+### Positional range aggregates
+
+`[schema.field:min:1:3]` reads one field over inclusive, one-based stored row
+positions. A1 notation such as `MIN(B2:B4)` maps to these positions after
+accounting for the header. Positions beyond the last stored row read as blank.
+The supported functions are SUM, AVERAGE, COUNT, MIN and MAX.
+
+For both declared Number and Auto columns, an empty or all-blank positional
+range gives `0` for SUM, COUNT, MIN and MAX and `division_by_zero` (`#DIV/0!`)
+for AVERAGE. Whole-column AVERAGE, MIN and MAX over an empty declared Number
+column give `aggregate_empty`.
 
 ### Conditional aggregates
 
