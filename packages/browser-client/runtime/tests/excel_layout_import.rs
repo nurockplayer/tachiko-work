@@ -864,6 +864,40 @@ fn an_incomplete_header_is_not_taken_for_a_title() {
 }
 
 #[test]
+fn a_record_before_a_blank_row_is_not_skipped_as_title_metadata() {
+    let sheet = SourceSheet {
+        name: "People".into(),
+        has_header: false,
+        columns: ["A", "B"]
+            .into_iter()
+            .map(|name| SourceColumn {
+                name: name.into(),
+                width: None,
+                number_format: None,
+            })
+            .collect(),
+        rows: vec![
+            vec![text("Name"), SourceCell::default()],
+            vec![text("Alice"), number(123.0)],
+            vec![SourceCell::default(); 2],
+            vec![text("Bob"), text("Active")],
+            vec![text("Carol"), text("Pending")],
+        ],
+        layout: SourceLayout::default(),
+    };
+    let bytes = export_xlsx(&SourceWorkbook {
+        sheets: vec![sheet],
+        ledger: Vec::new(),
+    })
+    .unwrap();
+    let workbook = import_xlsx_with(&bytes, &ImportOptions::default()).unwrap();
+    assert_eq!(workbook.sheets[0].rows[0][0].value, text("Alice").value);
+    assert!(workbook.ledger.iter().any(|finding| {
+        finding.code == "invalid_header" && finding.location == "People!B1" && finding.blocking
+    }));
+}
+
+#[test]
 fn a_column_holding_text_keeps_its_total_as_a_value() {
     // Review of #621: Excel's SUM skips the text "3" while a Number column
     // total would count it once converted, so neither shape binds.
