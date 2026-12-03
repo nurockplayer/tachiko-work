@@ -987,7 +987,7 @@ fn export_spreadsheet(
     let receipt = SpreadsheetExportProjection {
         revision: revision.to_owned(),
         byte_length: bytes.len(),
-        ledger: workbook.ledger,
+        ledger: crate::spreadsheet_overwrite::prepared_ledger(runtime, format, workbook.ledger),
     };
     Ok(SpreadsheetResult::exported(runtime.profile, receipt, bytes))
 }
