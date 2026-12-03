@@ -8,6 +8,9 @@ All notable changes to Tachiko Work are documented in this file.
   Work's browser kit. Values remain numeric day fractions and the formats save
   in `.roproj/v4`.
 
+- Open XLSX grids with legacy cell notes or embedded charts. Save in place
+  preserves their original parts, and Prepare XLSX discloses their omission.
+
 - Sort the stored rows of a table by one or more columns and undo the sort in
   one step. A filtered sort leaves hidden rows in their original positions.
   Positional formulas recalculate over the same bounds in the new order.

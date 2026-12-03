@@ -2,15 +2,18 @@ use super::{
     DesignerError, DesignerRequest, DesignerResponse, DesignerRuntime, FieldTarget,
     NewTableColumnInput, RowInitializer, ScalarEditInput, open_project,
 };
-use tachiko_workspace_engine::{NumberFormat, NumberFormatError, NumberFormatKind};
+use tachiko_workspace_engine::{
+    NumberFormat, NumberFormatError, NumberFormatKind, TimeFormatPattern,
+};
 
 const OCCURRENCE: &str = "00000000-0000-4000-8000-000000000583";
 
-pub(super) fn time_format(pattern: &str) -> NumberFormat {
-    serde_json::from_value(serde_json::json!({
-        "decimals": 0, "kind": {"type": "time", "pattern": pattern}, "thousands_separator": false
-    }))
-    .unwrap()
+pub(super) fn time_format(pattern: TimeFormatPattern) -> NumberFormat {
+    NumberFormat {
+        decimals: 0,
+        kind: NumberFormatKind::Time { pattern },
+        thousands_separator: false,
+    }
 }
 
 #[test]
@@ -41,7 +44,7 @@ fn time_formats_control_scalar_entry_at_column_and_cell_levels() {
         &mut runtime,
         &collection,
         &field,
-        Some(time_format("hh:mm")),
+        Some(time_format(TimeFormatPattern::PaddedClockMinutes)),
     )
     .unwrap();
     edit(&mut runtime, "9:00").unwrap();
@@ -53,7 +56,7 @@ fn time_formats_control_scalar_entry_at_column_and_cell_levels() {
             entities: vec![target.entity.clone()],
             fields: vec![field.clone()],
             changes: vec![super::CellStyleChange::NumberFormat {
-                format: time_format("[h]:mm:ss"),
+                format: time_format(TimeFormatPattern::ElapsedSeconds),
             }],
         })
         .unwrap();
@@ -101,7 +104,13 @@ fn time_formats_keep_a1_arithmetic_numeric() {
         .iter()
         .zip(["9:00", "17:30"])
         .map(|(field, input)| {
-            set(&mut runtime, &collection, field, Some(time_format("hh:mm"))).unwrap();
+            set(
+                &mut runtime,
+                &collection,
+                field,
+                Some(time_format(TimeFormatPattern::PaddedClockMinutes)),
+            )
+            .unwrap();
             RowInitializer {
                 field: field.clone(),
                 input: ScalarEditInput::Number {
@@ -171,15 +180,15 @@ fn assert_numeric_formula(
 #[test]
 fn time_formats_refuse_unknown_wire_patterns() {
     let (runtime, collection, field) = fixture();
-    let request = serde_json::to_vec(&serde_json::json!({
-        "type": "set_column_number_format",
-        "expected_revision": runtime.current_revision(),
-        "collection": collection,
-        "field": field,
-        "number_format": {
-            "decimals": 0, "kind": {"type": "time", "pattern": "mm:ss"}, "thousands_separator": false
-        }
-    })).unwrap();
+    let mut request = serde_json::to_value(DesignerRequest::SetColumnNumberFormat {
+        expected_revision: runtime.current_revision().into(),
+        collection,
+        field,
+        number_format: Some(time_format(TimeFormatPattern::PaddedClockMinutes)),
+    })
+    .unwrap();
+    request["number_format"]["kind"]["pattern"] = "mm:ss".into();
+    let request = serde_json::to_vec(&request).unwrap();
     let reply = super::process_wire_request(&mut Some(runtime), &request);
     let super::DesignerWireReply::Error { error } = serde_json::from_slice(&reply).unwrap() else {
         panic!("an unknown time pattern must be refused");
