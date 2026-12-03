@@ -4275,23 +4275,23 @@ fn rows_above_header(rows: &[Vec<SourceCell>], width: usize) -> usize {
     if width < 2 {
         return 0;
     }
-    // The first complete Text row is the only candidate. Keep formula-bearing
-    // rows in normal admission so their findings are preserved.
+    // A full row could be a record. Stop there, or at any formula-bearing row.
     let Some(lead @ 1..) = rows
         .iter()
         .take(MAX_DETECTED_ROWS_ABOVE_HEADER + 1)
         .take_while(|row| row.iter().all(|cell| cell.formula.is_none()))
-        .position(|row| {
-            row.iter()
-                .all(|cell| matches!(&cell.value, SourceValue::Text { value } if !value.is_empty()))
-        })
+        .position(|row| row.iter().all(present))
     else {
         return 0;
     };
     let first = rows[..lead].iter().find(|row| row.iter().any(present));
-    // Metadata may follow the title, but a blank row must separate the block
-    // from the header to distinguish it from an incomplete header over a record.
-    if rows[lead - 1].iter().any(present) || first.is_some_and(|row| !title_or_blank(row)) {
+    let text_header = rows[lead]
+        .iter()
+        .all(|cell| matches!(&cell.value, SourceValue::Text { value } if !value.is_empty()));
+    if !text_header
+        || rows[lead - 1].iter().any(present)
+        || first.is_some_and(|row| !title_or_blank(row))
+    {
         return 0;
     }
     lead
