@@ -35,6 +35,7 @@ impl ExpressionV2 {
             | Expression::TextLiteral(_)
             | Expression::TextFormat { .. }
             | Expression::DateConstructor(_)
+            | Expression::RangeAggregate { .. }
             | Expression::DeletedReference {} => {
                 return invalid_representation(LOOKUP_EXPRESSION_REFUSAL.to_owned());
             }

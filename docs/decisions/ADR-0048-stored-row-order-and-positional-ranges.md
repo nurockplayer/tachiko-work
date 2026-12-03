@@ -169,11 +169,13 @@ cleanly and then fails on a declared field stays a validation failure.
 
 ### 8. Format
 
-`rank` follows `schema` and precedes `fields`, omitted when absent. Three Expression
-forms join v3, in the existing `op` and `args` form, as the
-[spec](../specs/roproj-format-v3.md#row-rank-and-positional-references--adr-0048)
-sets out. Older-representation writers refuse any of them, and refuse a ranked
-entity, under ADR-0046.
+`rank` follows `schema` and precedes `fields`, omitted when absent. The
+[v3 spec](../specs/roproj-format-v3.md#row-rank-and-positional-references--adr-0048)
+defines `deleted_reference`. The
+[v4 spec](../specs/roproj-format-v4.md) defines `range_aggregate` under ADR-0050.
+The position-read form remains pending. Writers for older representations
+refuse ranks and expression forms that their target cannot represent, under
+ADR-0046.
 
 ### 9. Fixtures this requires
 

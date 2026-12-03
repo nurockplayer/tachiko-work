@@ -373,6 +373,7 @@ pub enum ConflictKind {
     ConcurrentAddition,
     DeleteModify,
     ConcurrentChange,
+    PositionalOrderChange,
 }
 
 impl ConflictKind {
@@ -381,6 +382,7 @@ impl ConflictKind {
             Self::ConcurrentAddition => 0,
             Self::DeleteModify => 1,
             Self::ConcurrentChange => 2,
+            Self::PositionalOrderChange => 3,
         }
     }
 

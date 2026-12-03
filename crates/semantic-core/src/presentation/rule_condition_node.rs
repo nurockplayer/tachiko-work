@@ -24,7 +24,9 @@ pub(super) fn validate_rule_condition_node(
                 });
             }
         }
-        Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
+        Expression::ColumnTotal(column)
+        | Expression::ColumnAggregate { column, .. }
+        | Expression::RangeAggregate { column, .. } => {
             check_column(document, column)?;
         }
         Expression::Lookup {

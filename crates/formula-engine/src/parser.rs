@@ -1,6 +1,7 @@
 use tachiko_semantic_core::{
     ColumnAddress, ColumnAggregateFunction, ComparisonOperator, DatePartKind, FieldAddress,
-    FieldKey, MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, Number, is_valid_identifier,
+    FieldKey, MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, Number, RangeAggregateFunction,
+    is_valid_identifier,
 };
 use thiserror::Error;
 
@@ -55,6 +56,12 @@ pub enum UnboundExpression {
     ColumnAggregate {
         function: ColumnAggregateFunction,
         column: ColumnAddress,
+    },
+    RangeAggregate {
+        function: RangeAggregateFunction,
+        column: ColumnAddress,
+        first_row: u32,
+        last_row: u32,
     },
     ColumnConditional {
         aggregate: UnboundConditionalAggregate,
@@ -233,9 +240,7 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
             let anchored = matches!(expression, UnboundExpression::AnchoredSameRowReference(_));
             format!("[.{}{field}]", if anchored { "$" } else { "" })
         }
-        UnboundExpression::ColumnTotal(column) => {
-            format!("[{}.{}:total]", column.schema, column.field)
-        }
+        UnboundExpression::ColumnTotal(column) => format!("[{column}:total]"),
         UnboundExpression::ColumnAggregate { function, column } => {
             format!("[{}.{}:{}]", column.schema, column.field, function.suffix())
         }
@@ -318,8 +323,9 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
         | UnboundExpression::Days { .. }
         | UnboundExpression::TextLiteral(_)
         | UnboundExpression::TextFormat { .. }
-        | UnboundExpression::DateConstructor(_) => extended_call::format_typed(expression),
-        UnboundExpression::IsBlank(value) => format_unary("ISBLANK", value),
+        | UnboundExpression::DateConstructor(_)
+        | UnboundExpression::RangeAggregate { .. }
+        | UnboundExpression::IsBlank(_) => extended_call::format_typed(expression),
     }
 }
 
@@ -480,9 +486,7 @@ fn push_children<'expression>(
         | UnboundExpression::DatePart { operand: value, .. }
         | UnboundExpression::TextFormat { value, .. }
         | UnboundExpression::Abs(value)
-        | UnboundExpression::IsBlank(value) => {
-            stack.push((value, child_depth));
-        }
+        | UnboundExpression::IsBlank(value) => stack.push((value, child_depth)),
         UnboundExpression::Add { left, right }
         | UnboundExpression::Subtract { left, right }
         | UnboundExpression::Multiply { left, right }
@@ -513,12 +517,12 @@ fn push_children<'expression>(
             stack.extend([(right.as_ref(), child_depth), (left.as_ref(), child_depth)]);
         }
         UnboundExpression::ColumnConditional { criteria, .. } => {
-            stack.extend(criteria.iter().rev().filter_map(|criterion| {
-                criterion
-                    .value
-                    .as_deref()
-                    .map(|expression| (expression, child_depth))
-            }));
+            stack.extend(
+                criteria
+                    .iter()
+                    .rev()
+                    .filter_map(|criterion| Some((criterion.value.as_deref()?, child_depth))),
+            );
         }
         UnboundExpression::Number(_)
         | UnboundExpression::TextLiteral(_)
@@ -528,7 +532,8 @@ fn push_children<'expression>(
         | UnboundExpression::AnchoredReference(_)
         | UnboundExpression::AnchoredSameRowReference(_)
         | UnboundExpression::ColumnTotal(_)
-        | UnboundExpression::ColumnAggregate { .. } => {}
+        | UnboundExpression::ColumnAggregate { .. }
+        | UnboundExpression::RangeAggregate { .. } => {}
     }
 }
 
@@ -783,17 +788,7 @@ impl<'input> Parser<'input> {
 
         self.position = close + 1;
         self.record_node(start)?;
-        Ok(match suffix {
-            Suffix::Total => UnboundExpression::ColumnTotal(ColumnAddress::new(entity, field)),
-            Suffix::Aggregate(function) => UnboundExpression::ColumnAggregate {
-                function,
-                column: ColumnAddress::new(entity, field),
-            },
-            Suffix::Cell if anchored => {
-                UnboundExpression::AnchoredReference(FieldAddress::new(entity, field))
-            }
-            Suffix::Cell => UnboundExpression::Reference(FieldAddress::new(entity, field)),
-        })
+        Ok(suffix.expression(entity, field, anchored))
     }
 
     fn parse_parenthesized(&mut self) -> Result<UnboundExpression, FormulaParseError> {

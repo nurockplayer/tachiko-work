@@ -16,11 +16,11 @@ use crate::{
 };
 
 pub(crate) fn import_admitted_workbook_working_size(
-    workbook: SourceWorkbook,
+    workbook: Cow<'_, SourceWorkbook>,
     selection: &ImportSelection,
     occurrence_id: &str,
 ) -> Result<(DesignerRuntime, ImportedWindowProjection), DesignerError> {
-    candidate(Cow::Owned(workbook), selection, occurrence_id, true).map_err(import_capacity_refusal)
+    candidate(workbook, selection, occurrence_id, true).map_err(import_capacity_refusal)
 }
 
 pub(super) fn candidate(
