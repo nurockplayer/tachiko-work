@@ -899,6 +899,16 @@ fn a_record_before_a_blank_row_is_not_skipped_as_title_metadata() {
 
 #[test]
 fn a_partial_record_before_a_blank_row_stays_in_the_import() {
+    assert_partial_record_kept(number(123.0));
+}
+
+#[test]
+fn a_text_only_record_before_a_blank_row_stays_in_the_import() {
+    assert_partial_record_kept(SourceCell::default());
+}
+
+fn assert_partial_record_kept(detail: SourceCell) {
+    let expected_detail = detail.value.clone();
     let bytes = export_xlsx(&SourceWorkbook {
         sheets: vec![SourceSheet {
             name: "People".into(),
@@ -913,7 +923,7 @@ fn a_partial_record_before_a_blank_row_stays_in_the_import() {
                 .collect(),
             rows: vec![
                 vec![text("Name"), SourceCell::default(), SourceCell::default()],
-                vec![text("Alice"), number(123.0), SourceCell::default()],
+                vec![text("Alice"), detail, SourceCell::default()],
                 vec![SourceCell::default(); 3],
                 vec![text("Bob"), text("Active"), text("Sales")],
             ],
@@ -926,7 +936,7 @@ fn a_partial_record_before_a_blank_row_stays_in_the_import() {
     let sheet = &workbook.sheets[0];
     assert_eq!(sheet.layout.rows_above_header, 0);
     assert_eq!(sheet.rows[0][0].value, text("Alice").value);
-    assert_eq!(sheet.rows[0][1].value, number(123.0).value);
+    assert_eq!(sheet.rows[0][1].value, expected_detail);
     assert!(workbook.ledger.iter().any(|finding| {
         finding.code == "invalid_header" && finding.location == "People!B1" && finding.blocking
     }));
