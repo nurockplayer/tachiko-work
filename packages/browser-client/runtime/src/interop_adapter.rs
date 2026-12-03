@@ -860,22 +860,21 @@ pub(crate) fn native_tables_compatibility(
     Ok(NativeTablesCompatibility::default())
 }
 
-/// Strips the optional `:$COL$ROW` end of a whole-column reference.
-fn strip_column_range(source: &str) -> Option<&str> {
-    let Some(end) = source.strip_prefix(":$") else {
-        return Some(source);
-    };
-    let columns = end.bytes().take_while(u8::is_ascii_uppercase).count();
-    if columns == 0 {
-        return None;
-    }
-    let end = &end[columns..];
-    let row = end.strip_prefix('$')?;
+/// Consume an A1 coordinate, including optional anchors, without reading
+/// its row number as a numeric literal.
+fn strip_formula_cell(source: &str) -> Option<&str> {
+    let source = source.strip_prefix('$').unwrap_or(source);
+    let columns = source.bytes().take_while(u8::is_ascii_uppercase).count();
+    let row = &source[columns..];
+    let row = row.strip_prefix('$').unwrap_or(row);
     let digits = row.bytes().take_while(u8::is_ascii_digit).count();
-    if digits == 0 {
-        return None;
-    }
-    Some(&row[digits..])
+    (columns != 0 && digits != 0).then_some(&row[digits..])
+}
+
+fn strip_formula_range(source: &str) -> Option<&str> {
+    let rest = strip_formula_cell(source)?;
+    rest.strip_prefix(':')
+        .map_or(Some(rest), strip_formula_cell)
 }
 
 /// Inventory the closed formula wire grammar, independently of its cached
@@ -919,15 +918,7 @@ fn compatible_formula(
                 .first()
                 .is_some_and(u8::is_ascii_uppercase)
         {
-            remaining = remaining.strip_prefix('$').unwrap_or(remaining);
-            let columns = remaining.bytes().take_while(u8::is_ascii_uppercase).count();
-            remaining = &remaining[columns..];
-            remaining = remaining.strip_prefix('$').unwrap_or(remaining);
-            let rows = remaining.bytes().take_while(u8::is_ascii_digit).count();
-            if columns == 0 || rows == 0 {
-                return Err(refuse());
-            }
-            remaining = &remaining[rows..];
+            remaining = strip_formula_range(remaining).ok_or_else(refuse)?;
         } else if remaining.starts_with(['(', ')', '+', '-', '*', '/', ',', '=', '<', '>']) {
             remaining = &remaining[1..];
         } else {
@@ -963,8 +954,7 @@ fn compatible_formula(
     })
 }
 
-/// Consume one quoted, sheet-qualified A1 reference, including an
-/// optional whole-column range end in the same `$COL$ROW` shape.
+/// Consume one quoted, sheet-qualified A1 reference or range.
 fn strip_quoted_formula_reference<'a>(
     mut remaining: &'a str,
     location: &str,
@@ -996,19 +986,7 @@ fn strip_quoted_formula_reference<'a>(
         &format!("{location}/reference/sheet-name"),
     )?;
     remaining = remaining.strip_prefix('!').ok_or_else(refuse)?;
-    remaining = remaining.strip_prefix('$').unwrap_or(remaining);
-    let columns = remaining.bytes().take_while(u8::is_ascii_uppercase).count();
-    if columns == 0 {
-        return Err(refuse());
-    }
-    remaining = &remaining[columns..];
-    remaining = remaining.strip_prefix('$').unwrap_or(remaining);
-    let rows = remaining.bytes().take_while(u8::is_ascii_digit).count();
-    if rows == 0 {
-        return Err(refuse());
-    }
-    remaining = &remaining[rows..];
-    strip_column_range(remaining).ok_or_else(refuse)
+    strip_formula_range(remaining).ok_or_else(refuse)
 }
 
 /// Consume one written criterion string literal, doubled quotes included.
@@ -4903,56 +4881,11 @@ pub(crate) fn whole_column_argument(
     numeric_columns: &[Vec<bool>],
     numeric: bool,
 ) -> Option<(usize, usize, usize, usize)> {
-    let mut cursor = skip_whitespace(argument, 0);
-    let mut named = None;
-    if argument[cursor..].starts_with('\'') {
-        cursor += 1;
-        let mut name = String::new();
-        loop {
-            let character = argument[cursor..].chars().next()?;
-            cursor += character.len_utf8();
-            if character != '\'' {
-                name.push(character);
-            } else if argument[cursor..].starts_with('\'') {
-                name.push('\'');
-                cursor += 1;
-            } else {
-                break;
-            }
-        }
-        if !argument[cursor..].starts_with('!') {
-            return None;
-        }
-        cursor += 1;
-        named = Some(name);
-    } else {
-        let start = cursor;
-        while let Some(character) = argument[cursor..].chars().next() {
-            if !(character.is_ascii_alphanumeric() || character == '_' || character == '.') {
-                break;
-            }
-            cursor += character.len_utf8();
-        }
-        if cursor > start && argument[cursor..].starts_with('!') {
-            named = Some(argument[start..cursor].to_owned());
-            cursor += 1;
-        } else {
-            cursor = start;
-        }
-    }
-    let span = cell_reference_span(&argument[cursor..])?;
-    let (start_column, start_row) = cell_reference(&argument[cursor..cursor + span])?;
-    cursor = skip_whitespace(argument, cursor + span);
-    if !argument[cursor..].starts_with(':') {
-        return None;
-    }
-    cursor = skip_whitespace(argument, cursor + 1);
-    let span = cell_reference_span(&argument[cursor..])?;
-    let (end_column, end_row) = cell_reference(&argument[cursor..cursor + span])?;
-    if !argument[skip_whitespace(argument, cursor + span)..].is_empty() {
-        return None;
-    }
-    let target = match named {
+    use super::interop_document::{qualified_a1_range, vertical_a1_range};
+    let (name, range) = qualified_a1_range(argument);
+    let (column, first_row, last_row) = vertical_a1_range(range)?;
+    let (start_row, end_row) = (first_row + 1, last_row + 1);
+    let target = match name {
         Some(name) => sheets
             .iter()
             .position(|sheet| sheet.name.eq_ignore_ascii_case(&name))?,
@@ -4961,13 +4894,11 @@ pub(crate) fn whole_column_argument(
     let sheet = sheets.get(target)?;
     let above = usize::try_from(sheet.layout.rows_above_header).ok()?;
     if sheet.rows.is_empty()
-        || !start_column.eq_ignore_ascii_case(&end_column)
         || (start_row != above + 1 && start_row != above + 2)
         || end_row != above + 1 + sheet.rows.len()
     {
         return None;
     }
-    let column = column_index(&start_column)?;
     (column < sheet.columns.len() && (!numeric || *numeric_columns.get(target)?.get(column)?))
         .then_some((target, column, start_row, end_row))
 }
@@ -4985,8 +4916,8 @@ fn numeric_column(rows: &[Vec<SourceCell>], column: usize) -> bool {
     })
 }
 
-/// Admission and translation each build this once after source row exclusions.
-/// No per-formula call scans the source rows again.
+/// Whole-column admission and translation build this inventory after
+/// source row exclusions.
 pub(crate) fn numeric_columns(sheets: &[SourceSheet]) -> Vec<Vec<bool>> {
     sheets
         .iter()
@@ -5005,9 +4936,8 @@ enum FormulaAdmission {
     Refused(Option<&'static str>),
 }
 
-/// Every SUM, AVERAGE or COUNT call, every conditional aggregate call, and
-/// every MIN/MAX call whose argument holds a range, must stay inside the
-/// translated profile.
+/// SUM, AVERAGE and COUNT, conditional aggregates, and MIN/MAX over
+/// ranges must stay inside the translated profile.
 #[allow(clippy::too_many_lines)] // Scan each admitted function family without evaluating formulas.
 fn formula_admission(
     formula: &str,
@@ -5055,8 +4985,6 @@ fn formula_admission(
                 name.as_str(),
                 "VLOOKUP" | "XLOOKUP" | "INDEX" | "MATCH" | "IFNA"
             );
-            // Excel's MIN/MAX of an all-blank range is 0 while a Tachiko column
-            // min/max fails, so a range MIN/MAX is never translated.
             if required || conditional || date || lookup || matches!(name.as_str(), "MIN" | "MAX") {
                 let call = skip_whitespace(formula, cursor);
                 if formula[call..].starts_with('(') {
@@ -5078,17 +5006,11 @@ fn formula_admission(
                         cursor = call + consumed;
                         continue;
                     }
-                    if !required {
-                        // A range directly inside MIN/MAX is refused; nested
-                        // calls such as MIN(SUM(B2:B9),1) are scanned in turn.
-                        if top_level_colon(argument) {
-                            return FormulaAdmission::Refused(None);
-                        }
+                    // Scan the arguments of scalar MIN/MAX in turn.
+                    if !required && !top_level_colon(argument) {
                         continue;
                     }
-                    if whole_column_argument(argument, current, sheets, numeric_columns, true)
-                        .is_none()
-                    {
+                    if !admitted_aggregate(argument, current, sheets, numeric_columns, required) {
                         return FormulaAdmission::Refused(None);
                     }
                     cursor = call + consumed;
@@ -5099,6 +5021,55 @@ fn formula_admission(
         }
     }
     FormulaAdmission::Admitted
+}
+
+fn admitted_aggregate(
+    argument: &str,
+    current: usize,
+    sheets: &[SourceSheet],
+    numeric_columns: &[Vec<bool>],
+    allows_whole_column: bool,
+) -> bool {
+    if allows_whole_column
+        && whole_column_argument(argument, current, sheets, numeric_columns, true).is_some()
+    {
+        return true;
+    }
+    let Some((column, first, last)) = positional_range_argument(argument, current, sheets) else {
+        return false;
+    };
+    let sheet = &sheets[current];
+    let rows = &sheet.rows
+        [(first as usize - 1).min(sheet.rows.len())..(last as usize).min(sheet.rows.len())];
+    numeric_column(rows, column)
+}
+
+pub(super) fn positional_range_argument(
+    argument: &str,
+    current: usize,
+    sheets: &[SourceSheet],
+) -> Option<(usize, u32, u32)> {
+    use super::interop_document::{qualified_a1_range, stored_a1_span, vertical_a1_range};
+    let (name, range) = qualified_a1_range(argument);
+    let source = &sheets[current];
+    let (column, first, last) = vertical_a1_range(range)?;
+    if name.is_some_and(|name| !source.name.eq_ignore_ascii_case(&name))
+        || column >= source.columns.len()
+        || last >= tachiko_workspace_engine::MAX_STORED_ROW as usize
+    {
+        return None;
+    }
+    if source
+        .layout
+        .summary_row
+        .as_ref()
+        .is_some_and(|row| last + 1 >= row.row as usize)
+    {
+        return None;
+    }
+    let header = source.layout.rows_above_header as usize + usize::from(source.has_header);
+    let (first, last) = stored_a1_span(first, last, header)?;
+    Some((column, first, last))
 }
 
 fn lookup_value_type(value: &SourceValue) -> Option<tachiko_workspace_engine::FieldType> {
@@ -5479,7 +5450,7 @@ fn refuse_foreign_aggregates(sheets: &mut [SourceSheet], ledger: &mut Vec<Fideli
     }
 }
 
-const ADMITTED_FORMULAS: &str = "Tachiko calculates numeric arithmetic, comparisons, binary MIN/MAX, IF, AND, OR, NOT, ROUND, ISBLANK, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX/MATCH over whole columns with numeric results (IFNA supplies a missing-key fallback)";
+const ADMITTED_FORMULAS: &str = "Tachiko calculates numeric arithmetic, comparisons, binary MIN/MAX, IF, AND, OR, NOT, ROUND, ISBLANK, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUM, AVERAGE, COUNT, MIN or MAX over a supported partial vertical range, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX/MATCH over whole columns with numeric results (IFNA supplies a missing-key fallback)";
 
 /// A formula Tachiko does not calculate keeps Excel's last calculated value as
 /// a plain value, with the original formula named in the finding. Without a

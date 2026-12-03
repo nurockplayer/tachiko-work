@@ -1845,10 +1845,20 @@ fn formula_coordinate_translation_handles_unicode_quotes_scientific_literals_and
         exported.sheets[1].rows[0][0].value,
         SourceValue::Number { value: 20.0 }
     );
+
+    source.sheets[0].rows[0][2].formula = Some("SUM(A2:A3)".into());
+    let (runtime, imported) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
+    let exported = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    let result = &exported.sheets[0].rows[0][2];
+    assert_eq!(result.formula.as_deref(), Some("SUM(A2:A3)"));
+    assert_eq!(result.value, SourceValue::Number { value: 15.0 });
+
     for invalid in [
         "A1",
         "A10000",
-        "SUM(A2:A3)",
+        "SUM(A1:A3)",
         "'Missing'!A2",
         "'unfinished!A2",
     ] {

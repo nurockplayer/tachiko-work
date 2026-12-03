@@ -1,5 +1,5 @@
 use tachiko_formula_engine::{CellFailureCode, FormulaBindError};
-use tachiko_workspace_engine::WorkspaceError;
+use tachiko_workspace_engine::{ColumnAggregateFunction, WorkspaceError};
 
 use super::{
     A1Geometry, BTreeMap, BTreeSet, DesignerError, DesignerRuntime, Document, EntityId,
@@ -10,6 +10,7 @@ use super::{
 use crate::FormulaCalculationOutcome;
 
 const DELETED_REFERENCE: &str = CellFailureCode::Reference.display();
+const FOOTER_RANGE_VALUE_ONLY: &str = "positional_range_footer_value_only";
 
 #[derive(Default)]
 pub(super) struct FormulaOutput {
@@ -215,7 +216,7 @@ pub(super) fn prepare_import_formula_maps(
         }
     }
     // Guards wrap existing references. Column ranges still cover every row.
-    export_a1_maps(document, metadata, Some(&referenced), |_| 0)
+    export_a1_maps(document, metadata, Some(&referenced), None)
 }
 
 pub(super) type FormulaCell = (SourceValue, Option<String>, Option<CellFailureCode>);
@@ -253,12 +254,19 @@ pub(super) fn export_formula_cell(
     expression: &Expression,
     target: &FieldRef,
     maps: &ExportA1Maps,
-    (profile, values_only): (OutputProfile, bool),
+    (profile, values_only, ledger): (OutputProfile, bool, &mut Vec<FidelityFinding>),
 ) -> Result<FormulaCell, DesignerError> {
     let result = runtime.session.query_fields(std::slice::from_ref(target))?;
+    let rendered = (!values_only)
+        .then(|| export_expression(expression, target, &maps.0, &maps.1))
+        .transpose();
+    let footer_value_only = matches!(&rendered,
+        Err(DesignerError::ImportedSpreadsheetExport { finding })
+            if finding.code == FOOTER_RANGE_VALUE_ONLY);
     let (value, error) = match result.value()[0].calculated_value.as_ref() {
         Some(FormulaCalculationOutcome::CellFailure(failure))
-            if !values_only && failure.code == CellFailureCode::Reference =>
+            if !values_only
+                && (failure.code == CellFailureCode::Reference || footer_value_only) =>
         {
             (SourceValue::Empty, Some(failure.code))
         }
@@ -269,11 +277,17 @@ pub(super) fn export_formula_cell(
             None,
         ),
     };
-    if values_only {
-        return Ok((value, None, error));
-    }
-    let formula = export_expression(expression, target, &maps.0, &maps.1)?;
-    if formula.len() > MAX_PROFILE_STRING_BYTES {
+    let formula = match rendered {
+        Err(DesignerError::ImportedSpreadsheetExport { finding }) if footer_value_only => {
+            ledger.push(finding);
+            None
+        }
+        result => result?,
+    };
+    if let Some(formula) = formula
+        .as_ref()
+        .filter(|text| text.len() > MAX_PROFILE_STRING_BYTES)
+    {
         return Err(if profile == OutputProfile::WorkingSize {
             DesignerError::ProjectionTooLarge {
                 actual: formula.len(),
@@ -283,7 +297,7 @@ pub(super) fn export_formula_cell(
             tracker_error("export formula exceeds the bounded reimport authoring profile")
         });
     }
-    Ok((value, Some(formula), error))
+    Ok((value, formula, error))
 }
 
 fn excel_string_literal(value: &str) -> String {
@@ -327,16 +341,11 @@ pub(super) fn export_typed(
             "ISBLANK({})",
             export_in(reference, owner, addresses, columns, output)?
         )),
-        Expression::RangeAggregate {
-            function,
-            column,
-            first_row,
-            last_row,
-        } => render_positional_range(
-            function.suffix(),
-            columns.get(column),
-            *first_row,
-            *last_row,
+        Expression::RangeAggregate { .. } => render_positional_range(
+            expression,
+            addresses.get(owner),
+            columns,
+            output.compact_binary,
         ),
         Expression::DatePart { part, operand } => Ok(format!(
             "{}({})",
@@ -377,10 +386,79 @@ pub(super) fn export_typed(
     }
 }
 
+pub(crate) fn qualified_a1_range(argument: &str) -> (Option<String>, &str) {
+    let argument = argument.trim();
+    match argument.rsplit_once('!') {
+        Some((name, range)) => {
+            let name = name
+                .strip_prefix('\'')
+                .and_then(|name| name.strip_suffix('\''))
+                .unwrap_or(name);
+            (Some(name.replace("''", "'")), range)
+        }
+        None => (None, argument),
+    }
+}
+
+pub(crate) fn vertical_a1_range(range: &str) -> Option<(usize, usize, usize)> {
+    let (first, last) = range.split_once(':')?;
+    let (column, first) = super::parse_a1_address(first.trim()).ok()?;
+    let (last_column, last) = super::parse_a1_address(last.trim()).ok()?;
+    (column == last_column).then_some((column, first, last))
+}
+
+pub(crate) fn stored_a1_span(first: usize, last: usize, header: usize) -> Option<(u32, u32)> {
+    let position = |row: usize| u32::try_from(row.checked_sub(header)?.checked_add(1)?).ok();
+    let (first, last) = (position(first)?, position(last)?);
+    tachiko_workspace_engine::valid_row_span(first, last).then_some((first, last))
+}
+
+pub(crate) fn positional_aggregate_source(
+    address: &str,
+    function: tachiko_workspace_engine::RangeAggregateFunction,
+    (first, last): (u32, u32),
+) -> String {
+    let suffix = function.suffix();
+    format!("[{address}:{suffix}:{first}:{last}]")
+}
+
+pub(super) fn import_positional_aggregate(
+    geometry: &super::ImportA1Geometry<'_>,
+    (argument, current, aggregate): (
+        &str,
+        usize,
+        tachiko_workspace_engine::RangeAggregateFunction,
+    ),
+    document: &Document,
+    references: &mut super::FormulaReferences,
+) -> Result<String, DesignerError> {
+    let (column, first, last) =
+        crate::interop_adapter::positional_range_argument(argument, current, geometry.sources)
+            .ok_or_else(|| tracker_error("aggregate requires a supported vertical data range"))?;
+    let source = &geometry.sources[current];
+    let sheet = &geometry.metadata.sheets[current];
+    let schema = &document.schemas[sheet.schema_id.as_str()];
+    let field = &schema.fields[sheet.columns[column].field_id.as_str()];
+    // The import ordering pass only needs dependencies that are themselves formulas.
+    let rows = sheet.rows.iter().zip(&source.rows);
+    for (row, cells) in rows.take(last as usize).skip(first as usize - 1) {
+        if cells.get(column).is_some_and(|cell| cell.formula.is_some()) {
+            references
+                .cells
+                .insert(FieldRef::new(row.entity_id.clone(), field.id.clone()));
+        }
+    }
+    let address = format!("{}.{}", schema.key, field.key);
+    Ok(positional_aggregate_source(
+        &address,
+        aggregate,
+        (first, last),
+    ))
+}
+
 pub(super) fn aggregate_call<'a>(
     name: &str,
     source: &'a str,
-    range_extrema: bool,
 ) -> Result<
     Option<(
         tachiko_workspace_engine::RangeAggregateFunction,
@@ -394,7 +472,7 @@ pub(super) fn aggregate_call<'a>(
         return Ok(None);
     };
     let extremum = matches!(function, Function::Min | Function::Max);
-    if !source.starts_with('(') || (extremum && !range_extrema) {
+    if !source.starts_with('(') {
         return Ok(None);
     }
     let (argument, consumed) = super::call_argument(source)
@@ -413,38 +491,78 @@ fn a1_range_argument(argument: &str) -> bool {
 }
 
 fn render_positional_range(
-    function: &str,
-    mapping: Option<&super::ExportColumn>,
-    first: u32,
-    last: u32,
+    expression: &Expression,
+    owner: Option<&super::ExportCell>,
+    columns: &BTreeMap<super::ColumnRef, ExportColumn>,
+    editable: bool,
 ) -> Result<String, DesignerError> {
-    let (prefix, letters, header) = mapping
-        .and_then(|column| column.a1.as_ref())
+    let Expression::RangeAggregate {
+        function,
+        column,
+        first_row,
+        last_row,
+    } = expression
+    else {
+        unreachable!("positional range renderer called with a different formula")
+    };
+    if !editable && owner.map(|cell| cell.collection.as_str()) != Some(column.schema.as_str()) {
+        return Err(tracker_error(
+            "XLSX positional ranges must read the same worksheet",
+        ));
+    }
+    let column = columns
+        .get(column)
         .ok_or_else(|| tracker_error("positional range is outside the export mapping"))?;
+    let (prefix, letters, header) = &column.a1;
+    let first = *header + *first_row as usize;
+    let mut last = *header + *last_row as usize;
+    if !editable && last > tachiko_workspace_engine::MAX_STORED_ROW as usize {
+        return Err(tracker_error("positional range exceeds the XLSX row limit"));
+    }
+    if let Some(footer) = column
+        .footer_row
+        .filter(|row| !editable && (first..=last).contains(row))
+    {
+        if first == footer {
+            return Err(DesignerError::ImportedSpreadsheetExport {
+                finding: FidelityFinding {
+                    category: FidelityCategory::LossyOnExport,
+                    code: FOOTER_RANGE_VALUE_ONLY.into(),
+                    location: owner.expect("XLSX positional range has a mapped owner").absolute(),
+                    message: "The range starts on an exported presentation footer and contains no data rows. The formula exports as its Work result.".into(),
+                    blocking: false,
+                },
+            });
+        }
+        last = footer - 1;
+    }
+    let prefix = if editable { prefix.as_str() } else { "" };
     Ok(format!(
-        "{}({prefix}{letters}{}:{letters}{})",
-        function.to_ascii_uppercase(),
-        *header + first as usize,
-        *header + last as usize
+        "{}({prefix}{letters}{first}:{letters}{last})",
+        function.suffix().to_ascii_uppercase(),
     ))
 }
 
-pub(super) fn a1_extremum_name(
-    function: tachiko_workspace_engine::ColumnAggregateFunction,
-    mapping: Option<&super::ExportColumn>,
-) -> Result<&'static str, DesignerError> {
-    if mapping.is_none_or(|column| column.a1.is_none()) {
-        return Err(tracker_error(
-            "column minimum and maximum are outside the export mapping",
-        ));
-    }
-    Ok(
-        if function == tachiko_workspace_engine::ColumnAggregateFunction::Minimum {
-            "MIN"
-        } else {
-            "MAX"
-        },
-    )
+pub(super) fn export_column_aggregate(
+    function: ColumnAggregateFunction,
+    column: &super::ColumnRef,
+    columns: &BTreeMap<super::ColumnRef, ExportColumn>,
+    editable: bool,
+) -> Result<String, DesignerError> {
+    let name = match function {
+        ColumnAggregateFunction::Average => "AVERAGE",
+        ColumnAggregateFunction::Count => "COUNT",
+        // Excel's range MIN/MAX is 0 over an all-blank column where Tachiko's
+        // fails, and import refuses it, so neither exports.
+        ColumnAggregateFunction::Minimum if editable => "MIN",
+        ColumnAggregateFunction::Maximum if editable => "MAX",
+        ColumnAggregateFunction::Minimum | ColumnAggregateFunction::Maximum => {
+            return Err(tracker_error(
+                "column minimum and maximum are outside the export mapping",
+            ));
+        }
+    };
+    super::export_column(name, column, columns)
 }
 
 /// One exported column's whole range, with the declared type a conditional
@@ -453,25 +571,22 @@ pub(super) fn a1_extremum_name(
 pub(crate) struct ExportColumn {
     pub(super) range: String,
     pub(super) field_type: Option<FieldType>,
-    a1: Option<(String, String, usize)>,
+    a1: (String, String, usize),
+    footer_row: Option<usize>,
 }
 
 impl ExportColumn {
-    pub(crate) fn new(range: String, field_type: Option<FieldType>) -> Self {
-        Self {
-            range,
-            field_type,
-            a1: None,
-        }
-    }
-
     pub(crate) fn for_grid(
-        prefix: &str,
+        quoted_sheet: &str,
         letters: &str,
-        header_row: usize,
-        whole_rows: usize,
-        field_type: super::FieldType,
+        (header_row, whole_rows): (usize, usize),
+        field_type: Option<FieldType>,
     ) -> Self {
+        let prefix = if quoted_sheet.is_empty() {
+            String::new()
+        } else {
+            format!("'{quoted_sheet}'!")
+        };
         let range = if whole_rows == 0 {
             String::new()
         } else {
@@ -483,8 +598,14 @@ impl ExportColumn {
         };
         Self {
             range,
-            field_type: Some(field_type),
-            a1: Some((prefix.to_owned(), letters.to_owned(), header_row)),
+            field_type,
+            a1: (prefix, letters.to_owned(), header_row),
+            footer_row: None,
         }
+    }
+
+    pub(crate) fn with_footer(mut self, data_rows: usize, has_footer: bool) -> Self {
+        self.footer_row = has_footer.then_some(self.a1.2 + data_rows + 1);
+        self
     }
 }

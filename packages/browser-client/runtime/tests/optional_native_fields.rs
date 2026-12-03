@@ -115,19 +115,27 @@ impl Journey {
     }
 }
 
-#[test]
-#[allow(clippy::too_many_lines)] // A sequential native/WASM transcript also proves action-sized history.
-fn wire_journey_preserves_sparse_values_and_atomic_history() {
-    let mut j = Journey::fixture();
-    let t = j.table();
-    let label = &t["columns"][0]["id"];
-    let note = &t["columns"][1]["id"];
-    let amount = &t["columns"][2]["id"];
+#[derive(Clone, Copy)]
+struct SparseFields<'a> {
+    label: &'a Value,
+    note: &'a Value,
+    amount: &'a Value,
+}
+
+fn initialize_row(j: &mut Journey, t: &Value, label: &Value) -> Value {
     assert_eq!(t["columns"][0]["required"], true);
     assert_eq!(t["columns"][1]["required"], false);
     j.refused(json!({"type":"insert_row","collection":"items","initializers":[]}));
     j.round_trip(json!({"type":"insert_row","collection":"items","initializers":[{"field":label,"input":{"kind":"text","value":"first"}}]}));
-    let row = j.table()["rows"][0]["id"].clone();
+    j.table()["rows"][0]["id"].clone()
+}
+
+fn check_sparse_edits(j: &mut Journey, row: &Value, fields: SparseFields<'_>) {
+    let SparseFields {
+        label,
+        note,
+        amount,
+    } = fields;
     let target = |field: &Value| json!({"entity":row,"field":field});
     let table = j.table();
     assert_eq!(table["native_table_profile"], true);
@@ -166,6 +174,14 @@ fn wire_journey_preserves_sparse_values_and_atomic_history() {
     j.round_trip(json!({"type":"set_column_requiredness","collection":"items","field":amount,"required":false}));
     j.refused(json!({"type":"set_column_requiredness","collection":"items","field":amount,"required":false}));
     j.refused(json!({"type":"set_column_requiredness","collection":"items","field":amount,"required":true,"expected_revision":"resident/0"}));
+}
+
+fn check_sparse_pastes(j: &mut Journey, row: &Value, fields: SparseFields<'_>) {
+    let SparseFields {
+        label,
+        note,
+        amount,
+    } = fields;
     j.round_trip(json!({"type":"paste_cells","collection":"items","start_entity":row,"start_field":note,"rows":[["",{"kind":"clear"}]]}));
     assert_eq!(j.table()["rows"][0]["fields"][1]["stored"]["value"], "");
     assert_eq!(j.table()["rows"][0]["blank_fields"], json!([amount]));
@@ -173,6 +189,9 @@ fn wire_journey_preserves_sparse_values_and_atomic_history() {
     j.round_trip(json!({"type":"paste_cells","collection":"items","start_entity":null,"start_field":label,"rows":[["second"]]}));
     let rows = j.table()["rows"].as_array().unwrap().clone();
     assert_eq!(rows[1]["blank_fields"], json!([note, amount]));
+}
+
+fn check_optional_column_initializers(j: &mut Journey, row: &Value) {
     j.round_trip(json!({"type":"add_column","collection":"items","name":"extra","field_type":"text","required":false}));
     j.round_trip(json!({"type":"add_column","collection":"items","name":"partial","field_type":"number","required":false,"initializers":[{"entity":row,"input":{"kind":"number","input":"7"}}]}));
     let table = j.table();
@@ -213,6 +232,9 @@ fn wire_journey_preserves_sparse_values_and_atomic_history() {
         .clone();
     j.round_trip(json!({"type":"remove_column","collection":"items","field":partial}));
     j.refused(json!({"type":"add_column","collection":"items","name":"required_missing","field_type":"text","initializers":[]}));
+}
+
+fn check_optional_date_and_boolean_columns(j: &mut Journey) {
     // Optional Date and Yes/No columns start blank like Text and Number (#598).
     for kind in ["boolean", "date"] {
         j.round_trip(json!({"type":"add_column","collection":"items","name":format!("optional_{kind}"),"field_type":kind,"required":false}));
@@ -230,7 +252,23 @@ fn wire_journey_preserves_sparse_values_and_atomic_history() {
         }
         j.round_trip(json!({"type":"remove_column","collection":"items","field":added}));
     }
-    j.refused(json!({"type":"paste_cells","collection":"items","start_entity":null,"start_field":note,"rows":[["missing required label"]]}));
+}
+
+#[test]
+fn wire_journey_preserves_sparse_values_and_atomic_history() {
+    let mut j = Journey::fixture();
+    let table = j.table();
+    let fields = SparseFields {
+        label: &table["columns"][0]["id"],
+        note: &table["columns"][1]["id"],
+        amount: &table["columns"][2]["id"],
+    };
+    let row = initialize_row(&mut j, &table, fields.label);
+    check_sparse_edits(&mut j, &row, fields);
+    check_sparse_pastes(&mut j, &row, fields);
+    check_optional_column_initializers(&mut j, &row);
+    check_optional_date_and_boolean_columns(&mut j);
+    j.refused(json!({"type":"paste_cells","collection":"items","start_entity":null,"start_field":fields.note,"rows":[["missing required label"]]}));
     // The actual WASM ABI replays these exact requests against native replies.
     if let Ok(path) = std::env::var("TACHIKO_OPTIONAL_TRANSCRIPT") {
         std::fs::write(path, serde_json::to_vec(&j.transcript).unwrap()).unwrap();
