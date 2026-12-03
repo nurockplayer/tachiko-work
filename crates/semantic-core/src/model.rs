@@ -1,4 +1,8 @@
 mod expression_children;
+mod range_aggregate;
+pub use range_aggregate::{
+    MAX_STORED_ROW, RangeAggregateFunction, compare_row_order, valid_row_span,
+};
 mod typed_expression;
 
 use std::{
@@ -735,18 +739,6 @@ impl<'de> Deserialize<'de> for RowRank {
     }
 }
 
-/// Rank-present first, then unsigned rank bytes, then stable entity identity.
-#[must_use]
-pub fn compare_row_order(left: &Entity, right: &Entity) -> Ordering {
-    match (&left.rank, &right.rank) {
-        (Some(left), Some(right)) => left.as_str().as_bytes().cmp(right.as_str().as_bytes()),
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
-    }
-    .then_with(|| left.id.cmp(&right.id))
-}
-
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entity {
@@ -861,6 +853,12 @@ pub enum Expression {
     ColumnAggregate {
         function: ColumnAggregateFunction,
         column: ColumnRef,
+    },
+    RangeAggregate {
+        function: RangeAggregateFunction,
+        column: ColumnRef,
+        first_row: u32,
+        last_row: u32,
     },
     // SUMIF(S), AVERAGEIF(S) and COUNTIF(S): one aggregate over the rows whose
     // columns satisfy every criterion. The node names schemas and fields, so

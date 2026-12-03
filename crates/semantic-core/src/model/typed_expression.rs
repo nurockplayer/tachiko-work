@@ -131,6 +131,7 @@ impl Expression {
         numeric: impl Fn(&Self) -> bool,
     ) -> Option<FormulaExpressionType> {
         match self {
+            Self::RangeAggregate { function, .. } => Some(range_aggregate_type(*function)),
             Self::Number(_) | Self::ColumnTotal(_) | Self::ColumnAggregate { .. } => Some(Number),
             Self::Lookup {
                 key, if_missing, ..
@@ -152,6 +153,13 @@ impl Expression {
             }
             _ => unreachable!("cell operation node"),
         }
+    }
+}
+
+fn range_aggregate_type(function: super::RangeAggregateFunction) -> FormulaExpressionType {
+    match function {
+        super::RangeAggregateFunction::Min | super::RangeAggregateFunction::Max => Any,
+        _ => Number,
     }
 }
 

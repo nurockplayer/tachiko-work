@@ -231,3 +231,35 @@ pub(super) fn add_subtract(
         _ => Err(CalculationFailure::TypeMismatch),
     }
 }
+
+impl<V: crate::ValueStore> super::Evaluation<'_, V> {
+    pub(super) fn calculated_typed(
+        &mut self,
+        expression: &tachiko_semantic_core::Expression,
+    ) -> Result<crate::CalculatedValue, crate::CalculationFailure> {
+        use tachiko_semantic_core::Expression;
+        match expression {
+            Expression::TextLiteral(text) => Ok(CalculatedValue::Text(text.clone())),
+            Expression::TextFormat {
+                value,
+                format: pattern,
+            } => format(&self.calculated(value)?, pattern).map(CalculatedValue::Text),
+            Expression::DateConstructor(arguments) => {
+                let [year, month, day] = arguments.as_ref();
+                date(
+                    self.number(year)?.get(),
+                    self.number(month)?.get(),
+                    self.number(day)?.get(),
+                )
+                .map(CalculatedValue::Date)
+            }
+            Expression::RangeAggregate {
+                function,
+                column,
+                first_row,
+                last_row,
+            } => self.range_aggregate(*function, column, *first_row, *last_row),
+            _ => unreachable!("typed value expression"),
+        }
+    }
+}

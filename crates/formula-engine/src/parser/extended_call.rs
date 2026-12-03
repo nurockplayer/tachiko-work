@@ -89,6 +89,7 @@ pub(super) fn rounding(name: &str, arguments: &mut Vec<UnboundExpression>) -> Un
 pub(super) fn format_typed(expression: &UnboundExpression) -> String {
     use super::{format_function, format_string_literal, format_unbound_expression};
     match expression {
+        UnboundExpression::IsBlank(value) => super::format_unary("ISBLANK", value),
         UnboundExpression::DatePart { part, operand } => format!(
             "{}({})",
             part.as_str().to_ascii_uppercase(),
@@ -105,6 +106,14 @@ pub(super) fn format_typed(expression: &UnboundExpression) -> String {
             ),
             None => format!("WEEKDAY({})", format_unbound_expression(operand)),
         },
+        UnboundExpression::RangeAggregate {
+            function,
+            column,
+            first_row,
+            last_row,
+        } => {
+            format!("[{column}:{}:{first_row}:{last_row}]", function.suffix())
+        }
         UnboundExpression::TextLiteral(text) => format_string_literal(text),
         UnboundExpression::TextFormat { value, format } => format!(
             "TEXT({}, {})",

@@ -194,7 +194,7 @@ fn fixture(rows: usize, columns: usize, mixed: bool) -> (Vec<u8>, ImportSelectio
         .map(|t| match t {
             ImportFieldType::Number => "number".into(),
             ImportFieldType::Text => "text".into(),
-            ImportFieldType::Boolean | ImportFieldType::Date => {
+            ImportFieldType::Boolean | ImportFieldType::Date | ImportFieldType::Auto => {
                 unreachable!("fixture selects only Text and Number")
             }
         })
@@ -228,7 +228,7 @@ fn fixture(rows: usize, columns: usize, mixed: bool) -> (Vec<u8>, ImportSelectio
                             format!("000{r:05}_{c}")
                         },
                     },
-                    ImportFieldType::Boolean | ImportFieldType::Date => {
+                    ImportFieldType::Boolean | ImportFieldType::Date | ImportFieldType::Auto => {
                         unreachable!("fixture selects only Text and Number")
                     }
                 })
@@ -458,14 +458,10 @@ fn ordinary_native_65_to_64_preserves_history() {
     assert_eq!(table(runtime, &collection).rows.len(), 64);
 }
 
-#[test]
-#[allow(clippy::too_many_lines)] // One full atomic-refusal and retained-history acceptance trace.
-fn native_required_mixed_65_to_64_refusal_preserves_resident_and_history() {
+fn open_oversized_required_mixed_document(resident: &mut Option<DesignerRuntime>) -> String {
     let bytes = to_canonical_string(&native_required_mixed_document(65, 1_200)).unwrap();
-    let mut resident = None;
-    let opened =
-        tachiko_designer_runtime::open_local_document(&mut resident, bytes.as_bytes(), FRESH)
-            .expect("native required mixed 65-row source must be admitted");
+    let opened = tachiko_designer_runtime::open_local_document(resident, bytes.as_bytes(), FRESH)
+        .expect("native required mixed 65-row source must be admitted");
     assert_eq!(opened.table.rows.len(), 65);
     let collection = opened.bootstrap.default_collection.clone();
     let opened_wire = serde_json::to_vec(&json!({
@@ -477,7 +473,13 @@ fn native_required_mixed_65_to_64_refusal_preserves_resident_and_history() {
         opened_wire.len() > 65_536,
         "native candidate must exercise actual complete Opened capacity"
     );
+    collection
+}
 
+#[test]
+fn native_required_mixed_65_to_64_refusal_preserves_resident_and_history() {
+    let mut resident = None;
+    let collection = open_oversized_required_mixed_document(&mut resident);
     let runtime = resident.as_mut().unwrap();
     let original = table(runtime, &collection);
     let target = original.rows[0]
@@ -534,6 +536,10 @@ fn native_required_mixed_65_to_64_refusal_preserves_resident_and_history() {
         saved_before
     );
 
+    assert_required_mixed_history_replay(runtime, &collection);
+}
+
+fn assert_required_mixed_history_replay(runtime: &mut DesignerRuntime, collection: &str) {
     for (redo, expected_text) in [
         (true, "history-two"),
         (false, "history-one"),
@@ -553,7 +559,7 @@ fn native_required_mixed_65_to_64_refusal_preserves_resident_and_history() {
         };
         publish(runtime, request);
         assert!(matches!(
-            &table(runtime, &collection).rows[0]
+            &table(runtime, collection).rows[0]
                 .fields
                 .iter()
                 .find(|field| field.target.field == "text")

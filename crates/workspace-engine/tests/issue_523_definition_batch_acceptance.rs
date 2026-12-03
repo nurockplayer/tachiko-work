@@ -937,21 +937,16 @@ fn named_nameless_and_admitted_constrained_definition_lifecycles_match() {
     }
 }
 
-#[test]
-#[allow(clippy::too_many_lines)] // One occurrence proves refusals preserve state and Approval boundaries.
-fn v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic() {
-    let mut d = fixture();
-    d.schemas.get_mut("products").unwrap().display_name = Some("Products".into());
-    let mut session = ResidentWorkspaceSession::new("document-occurrence".into(), d.clone());
-    let mut lifecycle = setup(true, false);
-    lifecycle
-        .register_principal("stranger".into(), PrincipalKind::Human)
-        .unwrap();
-    let snap = session.export_snapshot();
+fn assert_v2_admission_refusals(
+    lifecycle: &mut PatchLifecycle,
+    session: &ResidentWorkspaceSession,
+    snap: &ResidentSnapshot,
+    document: &Document,
+) {
     for (label, actor, command) in [
-        ("unauthorized", "stranger", upsert(&d, true)),
+        ("unauthorized", "stranger", upsert(document, true)),
         ("invalid", "editor", {
-            let mut definition = d.keyed_grouped_sum_definitions[&"summary".into()].clone();
+            let mut definition = document.keyed_grouped_sum_definitions[&"summary".into()].clone();
             definition.products.price_field = "category".into();
             SemanticCommand::UpsertKeyedGroupedSumDefinition { definition }
         }),
@@ -969,10 +964,17 @@ fn v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic(
             TrustedInstant::new(1),
         );
         assert!(result.is_err(), "{label}");
-        assert_eq!(session.export_snapshot(), snap);
+        assert_eq!(&session.export_snapshot(), snap);
         assert_eq!(lifecycle.execution_receipts_v2(), []);
     }
-    let id = ProposalId::from("delegated");
+}
+
+fn preview_delegated_v2_definition(
+    lifecycle: &mut PatchLifecycle,
+    snap: &ResidentSnapshot,
+    id: &ProposalId,
+    command: SemanticCommand,
+) {
     lifecycle
         .propose(
             snap.document_scope(),
@@ -981,7 +983,7 @@ fn v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic(
             ProposalRequest::new(
                 id.clone(),
                 snap.revision().clone(),
-                SemanticPatchBody::command(upsert(&d, true)),
+                SemanticPatchBody::command(command),
                 "agent".into(),
             ),
             TrustedInstant::new(1),
@@ -992,34 +994,29 @@ fn v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic(
             snap.document_scope(),
             snap.document(),
             snap.revision(),
-            &id,
+            id,
             &"agent".into(),
             TrustedInstant::new(2),
         )
         .unwrap();
-    let result = lifecycle.execute_v2(
-        &id,
-        None,
-        &"agent".into(),
-        &mut session.publication_authority(&mut Clock),
-        TrustedInstant::new(3),
-    );
-    assert!(
-        matches!(result, Err(PatchLifecycleError::AuthorizationDenied)),
-        "{result:?}"
-    );
-    assert_eq!(session.export_snapshot(), snap);
+}
+
+fn approve_delegated_v2_definition(
+    lifecycle: &mut PatchLifecycle,
+    snap: &ResidentSnapshot,
+    id: &ProposalId,
+) -> Approval {
     lifecycle
         .preview_v2(
             snap.document_scope(),
             snap.document(),
             snap.revision(),
-            &id,
+            id,
             &"editor".into(),
             TrustedInstant::new(3),
         )
         .unwrap();
-    let approval = lifecycle
+    lifecycle
         .approve(
             snap.document_scope(),
             snap.document(),
@@ -1033,7 +1030,36 @@ fn v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic(
             ),
             TrustedInstant::new(4),
         )
+        .unwrap()
+}
+
+#[test]
+fn v2_definition_invalid_unauthorized_approval_and_stale_refusals_remain_atomic() {
+    let mut d = fixture();
+    d.schemas.get_mut("products").unwrap().display_name = Some("Products".into());
+    let mut session = ResidentWorkspaceSession::new("document-occurrence".into(), d.clone());
+    let mut lifecycle = setup(true, false);
+    lifecycle
+        .register_principal("stranger".into(), PrincipalKind::Human)
         .unwrap();
+    let snap = session.export_snapshot();
+    assert_v2_admission_refusals(&mut lifecycle, &session, &snap, &d);
+
+    let id = ProposalId::from("delegated");
+    preview_delegated_v2_definition(&mut lifecycle, &snap, &id, upsert(&d, true));
+    let result = lifecycle.execute_v2(
+        &id,
+        None,
+        &"agent".into(),
+        &mut session.publication_authority(&mut Clock),
+        TrustedInstant::new(3),
+    );
+    assert!(
+        matches!(result, Err(PatchLifecycleError::AuthorizationDenied)),
+        "{result:?}"
+    );
+    assert_eq!(session.export_snapshot(), snap);
+    let approval = approve_delegated_v2_definition(&mut lifecycle, &snap, &id);
     publish_v2(&mut lifecycle, &mut session, "intervening", price(), false);
     let current = session.export_snapshot();
     let result = lifecycle.execute_v2(

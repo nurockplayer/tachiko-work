@@ -1,5 +1,4 @@
 rule	path	item	ceiling
-reason	packages/browser-client/runtime/tests/v3_project_acceptance.rs	assert_opened_fixture allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/tests/v3_project_acceptance.rs	exact_full_catalogue_opened_projection_boundary_and_plus_one allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/tests/v3_project_acceptance.rs	independent_opened_projection allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/tests/v3_project_acceptance.rs	roundtrip allow(clippy::too_many_lines)	1

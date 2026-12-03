@@ -112,7 +112,13 @@ pub(super) fn project_columns(
 ) -> Result<BTreeMap<ColumnRef, ColumnAddress>, CanonicalAuthoringProjectionError> {
     let mut columns = BTreeMap::new();
     let mut unresolved_columns = BTreeSet::new();
-    let column_totals = extract_column_totals(expression);
+    let mut column_totals = extract_column_totals(expression);
+    column_totals.extend(
+        expression
+            .range_uses()
+            .into_iter()
+            .map(|(column, _, _, _)| column.clone()),
+    );
     let numeric_columns = if column_totals.is_empty() {
         BTreeSet::new()
     } else {

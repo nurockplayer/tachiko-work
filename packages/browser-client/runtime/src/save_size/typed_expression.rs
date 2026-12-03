@@ -5,6 +5,12 @@ use super::{
 
 pub(super) fn bytes(expression: &Expression) -> u64 {
     match expression {
+        Expression::RangeAggregate {
+            function,
+            column,
+            first_row,
+            last_row,
+        } => range_bytes(function.suffix(), column, *first_row, *last_row),
         Expression::TextLiteral(text) => total([
             2,
             compact_string("op", "text_literal", true),
@@ -25,16 +31,7 @@ pub(super) fn bytes(expression: &Expression) -> u64 {
             compact_prefix("args"),
             total(arguments.each_ref().map(expression_bytes)),
         ]),
-        Expression::DatePart { part, operand } => total([
-            1,
-            compact_string("op", "date_part", true),
-            compact_prefix("args"),
-            1,
-            compact_string("part", part.as_str(), true),
-            compact_prefix("operand"),
-            expression_bytes(operand),
-            2,
-        ]),
+        Expression::DatePart { part, operand } => date_part_bytes(part.as_str(), operand),
         Expression::Weekday {
             operand,
             return_type,
@@ -50,6 +47,13 @@ pub(super) fn bytes(expression: &Expression) -> u64 {
             compact_prefix("start"),
             expression_bytes(start),
             2,
+        ]),
+        Expression::IsBlank(value) => total([
+            1,
+            compact_string("op", "is_blank", true),
+            compact_prefix("args"),
+            expression_bytes(value),
+            1,
         ]),
         _ => unreachable!("typed formula node"),
     }
@@ -69,6 +73,37 @@ fn weekday_bytes(operand: &Expression, return_type: u8) -> u64 {
             number_text_bytes(f64::from(return_type)),
             false,
         ),
+        2,
+    ])
+}
+
+fn range_bytes(function: &str, column: &super::ColumnRef, first_row: u32, last_row: u32) -> u64 {
+    total([
+        1,
+        compact_string("op", "range_aggregate", true),
+        compact_prefix("args"),
+        1,
+        compact_string("function", function, true),
+        compact_string("schema", column.schema.as_str(), true),
+        compact_string("field", column.field.as_str(), true),
+        compact_prefix("first_row"),
+        u64::from(first_row.checked_ilog10().unwrap_or(0) + 1),
+        1,
+        compact_prefix("last_row"),
+        u64::from(last_row.checked_ilog10().unwrap_or(0) + 1),
+        2,
+    ])
+}
+
+fn date_part_bytes(part: &str, operand: &Expression) -> u64 {
+    total([
+        1,
+        compact_string("op", "date_part", true),
+        compact_prefix("args"),
+        1,
+        compact_string("part", part, true),
+        compact_prefix("operand"),
+        expression_bytes(operand),
         2,
     ])
 }
