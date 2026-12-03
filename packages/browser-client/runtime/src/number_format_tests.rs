@@ -61,7 +61,7 @@ fn time_formats_control_scalar_entry_at_column_and_cell_levels() {
         })
         .unwrap();
     edit(&mut runtime, "40:15:30").unwrap();
-    assert_time_cell(&mut runtime, &collection, 144930.0 / 86400.0, "40:15:30");
+    assert_time_cell(&mut runtime, &collection, 144_930.0 / 86400.0, "40:15:30");
     edit(&mut runtime, "9:00:30").unwrap();
     assert_time_cell(&mut runtime, &collection, 32430.0 / 86400.0, "9:00:30");
 }

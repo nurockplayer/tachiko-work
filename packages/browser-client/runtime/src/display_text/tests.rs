@@ -30,7 +30,7 @@ fn time_formats_render_day_fractions() {
         (ClockSeconds, 32430.0 / 86400.0, "09:00:30"),
         (ElapsedMinutes, 2415.0 / 1440.0, "40:15"),
         (ElapsedMinutes, -90.0 / 1440.0, "-1:30"),
-        (ElapsedSeconds, 144930.0 / 86400.0, "40:15:30"),
+        (ElapsedSeconds, 144_930.0 / 86400.0, "40:15:30"),
     ] {
         assert_eq!(
             format_number(
