@@ -14,7 +14,7 @@ body	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_compat
 body	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_xlsx_number_findings	80
 body	packages/browser-client/runtime/src/interop_adapter.rs	parse_styles	101
 body	packages/browser-client/runtime/src/interop_adapter.rs	parse_xml_profile	240
-body	packages/browser-client/runtime/src/interop_adapter.rs	root_inventory	88
+body	packages/browser-client/runtime/src/interop_adapter.rs	root_inventory	85
 body	packages/browser-client/runtime/src/interop_adapter.rs	unsupported_formula_function	83
 body	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_for_profile	141
 body	packages/browser-client/runtime/src/interop_adapter.rs	validate_text_capacity	81
@@ -83,7 +83,7 @@ depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_capacity_s
 depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_for_profile	5
 depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_text_capacity	5
 depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_xlsx_compatibility	4
-file	packages/browser-client/runtime/src/interop_adapter.rs		6384
+file	packages/browser-client/runtime/src/interop_adapter.rs		6352
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	capacity_proof_tests[cfg(test)]	309
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	column_number_format_inference_tests[cfg(test)]	47
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	future_ooxml_tests[cfg(test)]	43
