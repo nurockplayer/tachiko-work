@@ -2,8 +2,8 @@
 //!
 //! Text sorts by UTF-8 bytes by default. `natural` follows Sheet's list order:
 //! case-insensitive, with runs of ASCII digits compared as numbers and every
-//! other character by code point. Blanks stay last in both directions and the
-//! entity-ID tie-break is unchanged.
+//! other character by code point. Blanks stay last and equal keys preserve
+//! stored order in both directions.
 
 use std::collections::BTreeMap;
 
@@ -271,7 +271,7 @@ fn window_locate_and_two_keys_agree_on_natural_order() {
 }
 
 #[test]
-fn normalized_ties_use_secondary_numbers_before_bytes_and_entity_ids() {
+fn normalized_ties_use_secondary_numbers_then_keep_stored_order() {
     for (first, second) in [("Item02", "Item2"), ("Apple", "apple")] {
         let mut document = natural_document();
         document.entities = [
@@ -291,41 +291,23 @@ fn normalized_ties_use_secondary_numbers_before_bytes_and_entity_ids() {
         .collect();
         let mut runtime = DesignerRuntime::from_document(document, NATURAL)
             .expect("the normalized-tie fixture is admitted");
-        for (primary, secondary, expected) in [
-            (
-                SortDirection::Asc,
-                SortDirection::Asc,
-                ["e03", "e05", "e02", "e01", "e04"],
-            ),
-            (
-                SortDirection::Desc,
-                SortDirection::Asc,
-                ["e02", "e03", "e05", "e04", "e01"],
-            ),
-            (
-                SortDirection::Asc,
-                SortDirection::Desc,
-                ["e01", "e04", "e03", "e05", "e02"],
-            ),
-            (
-                SortDirection::Desc,
-                SortDirection::Desc,
-                ["e04", "e01", "e02", "e03", "e05"],
-            ),
-        ] {
-            let mut view = sorted("f01_name", primary, ViewTextOrder::Natural);
-            view.sort.push(ViewSortKey {
-                field: "f02_amount".to_owned(),
-                direction: secondary,
-                text_order: ViewTextOrder::Bytes,
-            });
-            // Different amounts override byte order; equal amounts use bytes,
-            // and e03/e05 still tie exactly and keep ascending entity IDs.
-            assert_eq!(
-                order(&mut runtime, view),
-                ids(&expected),
-                "{first}/{second}, primary {primary:?}, secondary {secondary:?}"
-            );
+        for primary in [SortDirection::Asc, SortDirection::Desc] {
+            for (secondary, expected) in [
+                (SortDirection::Asc, ["e02", "e03", "e05", "e01", "e04"]),
+                (SortDirection::Desc, ["e01", "e04", "e02", "e03", "e05"]),
+            ] {
+                let mut view = sorted("f01_name", primary, ViewTextOrder::Natural);
+                view.sort.push(ViewSortKey {
+                    field: "f02_amount".to_owned(),
+                    direction: secondary,
+                    text_order: ViewTextOrder::Bytes,
+                });
+                assert_eq!(
+                    order(&mut runtime, view),
+                    ids(&expected),
+                    "{first}/{second}, primary {primary:?}, secondary {secondary:?}"
+                );
+            }
         }
     }
 }

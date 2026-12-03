@@ -1,8 +1,8 @@
 use serde_json::json;
 use tachiko_storage::{decode_portable_package_v1, decode_roproj_current};
 use tachiko_workspace_engine::{
-    CanonicalDirectFact, ConflictFacetV2, ConflictKind, Expression, FieldType, SEMANTIC_CONFLICT_V2,
-    WorkspaceMergeOutcomeV2, canonical_delta, merge_documents_v2,
+    CanonicalDirectFact, ConflictFacetV2, ConflictKind, Expression, FieldType,
+    SEMANTIC_CONFLICT_V2, WorkspaceMergeOutcomeV2, canonical_delta, merge_documents_v2,
 };
 
 use super::{
@@ -123,7 +123,12 @@ fn sort_1204_keeps_case_ties_in_both_directions_with_blanks_last() {
         .get_mut("name")
         .unwrap()
         .required = false;
-    document.entities.get_mut("r1").unwrap().fields.remove("name");
+    document
+        .entities
+        .get_mut("r1")
+        .unwrap()
+        .fields
+        .remove("name");
     for (id, text) in [("r2", "apple"), ("r3", "Apple"), ("r4", "banana")] {
         document
             .entities
@@ -169,7 +174,12 @@ fn sort_by_qty_when_total_displays(display: &str) -> Vec<String> {
         );
     }
     for id in ["r3", "r5"] {
-        document.entities.get_mut(id).unwrap().fields.remove("total");
+        document
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .fields
+            .remove("total");
     }
     let mut current = Some(runtime(document));
     let mut sort = sort_request();
@@ -213,6 +223,30 @@ fn sort_1204_keeps_the_same_nonmatching_rows_in_scope_as_the_query() {
     assert_eq!(
         rows(&mut current, &json!({})),
         ["r2", "r4", "r3", "r1", "r5"]
+    );
+}
+
+#[test]
+fn sort_1204_enforces_the_query_keep_entities_limit() {
+    let mut current = Some(runtime(quantities(5)));
+    let mut sort = sort_request();
+    let keep = json!(vec!["r1"; 257]);
+    let before = revision(current.as_ref());
+    let query = call(
+        &mut current,
+        &json!({
+            "type": "query_table_window", "collection": "Items", "start": 0, "count": 16,
+            "view": {"keep_entities": keep}, "expected_revision": before,
+        }),
+    );
+    sort["keep_entities"] = keep;
+    sort["expected_revision"] = before.into();
+    let sorted = call(&mut current, &sort);
+    assert_eq!(query["status"], "error", "{query}");
+    assert_eq!(sorted, query);
+    assert_eq!(
+        rows(&mut current, &json!({})),
+        ["r1", "r2", "r3", "r4", "r5"]
     );
 }
 

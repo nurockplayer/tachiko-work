@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    CollectionSpec, DesignerError, DesignerRuntime, EntityId, FieldRef, FormulaCalculationOutcome,
-    PublicationProjection, TableView, ViewFilter, ViewPlan, ViewSortKey, ViewValue,
-    compare_view_rows, plan_view, predicate_matches, view_value,
+    CollectionSpec, DesignerError, DesignerResponse, DesignerRuntime, EntityId, FieldRef,
+    TableView, ViewFilter, ViewPlan, ViewSortKey, ViewValue, compare_view_rows, plan_view,
+    predicate_matches, validate_view_bounds, view_value,
 };
 use crate::auto_input;
 
@@ -12,9 +12,8 @@ impl DesignerRuntime {
         &mut self,
         expected_revision: &str,
         collection: &str,
-        sort: Vec<ViewSortKey>,
-        filters: Vec<ViewFilter>,
-    ) -> Result<PublicationProjection, DesignerError> {
+        (sort, filters, keep_entities): (Vec<ViewSortKey>, Vec<ViewFilter>, Vec<String>),
+    ) -> Result<DesignerResponse, DesignerError> {
         self.check_revision(expected_revision)?;
         if sort.is_empty() {
             return Err(DesignerError::InvalidView {
@@ -25,8 +24,9 @@ impl DesignerRuntime {
         let view = TableView {
             sort,
             filters,
-            ..TableView::default()
+            keep_entities,
         };
+        validate_view_bounds(&view)?;
         let sorted = self.build_view_order(spec, &view, true)?;
         let mut slots = sorted.clone();
         slots.sort_unstable();
@@ -41,6 +41,7 @@ impl DesignerRuntime {
         }
         let (forward, inverse) = tachiko_workspace_engine::row_order::plan_reorder(&rows);
         self.record_edit(expected_revision, forward, inverse)
+            .map(DesignerResponse::Published)
     }
 
     pub(super) fn build_view_order(
@@ -80,7 +81,6 @@ impl DesignerRuntime {
             .enumerate()
             .map(|(ordinal, field)| (field.clone(), ordinal))
             .collect::<BTreeMap<_, _>>();
-        let mut failures = Vec::new();
         for field in values.value() {
             let (Some(row), Some(ordinal)) = (
                 row_of.get(field.field.entity.as_str()).copied(),
@@ -89,20 +89,8 @@ impl DesignerRuntime {
                 continue;
             };
             cells[row][ordinal] = view_value(field);
-            if stored_sort
-                && matches!(
-                    field.calculated_value,
-                    Some(FormulaCalculationOutcome::CellFailure(_))
-                )
-            {
-                failures.push((row, ordinal));
-            }
         }
         let mut order = self.filtered_slots(spec, &plan, &cells, &keep);
-        // Keep view filter semantics, but distinguish failures from blanks when sorting.
-        for (row, ordinal) in failures {
-            cells[row][ordinal] = Some(ViewValue::Failure);
-        }
         if !plan.sort.is_empty() {
             order.sort_by(|left, right| compare_view_rows(*left, *right, &plan.sort, &cells));
         }

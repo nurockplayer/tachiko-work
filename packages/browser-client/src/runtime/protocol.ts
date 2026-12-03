@@ -633,7 +633,7 @@ export type TrackerCommand =
   | { type: "append_row"; expected_revision: string; collection: string }
   | { type: "remove_rows"; expected_revision: string; entities: string[] }
   | { type: "insert_row"; expected_revision: string; collection: string; count?: number; position?: {before: string; after?: never} | {after: string; before?: never}; initializers: Array<{field: string; input: ScalarEditInput}> }
-  | { type: "sort_table"; expected_revision: string; collection: string; sort: ViewSortKey[]; filters?: ViewFilter[] }
+  | { type: "sort_table"; expected_revision: string; collection: string; sort: ViewSortKey[]; filters?: ViewFilter[]; keep_entities?: string[] }
   | { type: "remove_table_rows"; expected_revision: string; collection: string; entities: string[] }
   | { type: "add_column"; expected_revision: string; collection: string; name: string; field_type: string; required?: boolean; initializers?: Array<{entity: string; input: ScalarEditInput}> }
   | { type: "change_column_type"; expected_revision: string; collection: string; field: string; field_type: string }

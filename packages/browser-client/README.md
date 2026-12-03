@@ -39,11 +39,12 @@ document and history unchanged. Existing `paste_cells` calls are unchanged.
 
 ## Stored table sort
 
-Send `{type: "sort_table", expected_revision, collection, sort, filters?}`
+Send `{type: "sort_table", expected_revision, collection, sort, filters?, keep_entities?}`
 through `trackerCommand`. Supply one or more `ViewSortKey` entries in priority
-order. The optional `ViewFilter` list limits the sort to matching rows, while
-hidden rows retain their stored positions. Equal keys preserve stored order,
-and blanks sort last in both directions.
+order. With filters, the sort includes matching rows and any rows named by
+`keep_entities` in the collection. Other rows retain their stored positions.
+`keep_entities` accepts up to 256 IDs, as in table queries. Equal keys preserve
+stored order, and blanks sort last in both directions.
 
 The command publishes one revision and one Undo step. Positional formulas
 recalculate over their existing bounds. A sort that would create a dependency
