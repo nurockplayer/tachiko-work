@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     FormatError,
-    roproj::{CanonicalRoProjectV3, publish_roproj_v3},
+    roproj::{CanonicalRoProjectV3, host::publish_current_project},
 };
 
 static NEXT_STAGING_FILE: AtomicU64 = AtomicU64::new(0);
@@ -135,7 +135,7 @@ pub fn publish_unpacked_roproj(
     package: &VerifiedPortablePackageV1,
 ) -> Result<(), FormatError> {
     let destination = destination.as_ref();
-    publish_roproj_v3(destination, package.tree())
+    publish_current_project(destination, package.tree())
         .map_err(|error| map_tree_publication_error(destination, error))
 }
 

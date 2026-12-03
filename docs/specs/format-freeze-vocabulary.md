@@ -47,6 +47,13 @@ order and the optional presentation member. Admission rejects unknown paths,
 members and discriminators, including the pending expression forms tracked on
 #579. The reader requires canonical tree bytes.
 
+## Editable `.roproj/v4`
+
+The [v4 DTO delta](roproj-format-v4.md) inherits the v3 tree and adds
+`text_literal`, `text_format`, and `date_constructor`. Its manifest
+version is 4. Writers use v3 for documents that fit the frozen vocabulary
+and v4 only when a new expression requires it.
+
 ## Direct `.ro` JSON v2
 
 The root has `format_version: 2`, `id`, `title`, `schemas` and `entities`.
@@ -65,7 +72,8 @@ representable vocabulary.
 The [portable package spec](portable-package-v1.md) defines a canonical ZIP32
 container. Its first entry, `package.json`, has `format`, `format_version`,
 `payload_format`, `payload_format_version` and `payload_root_sha256`.
-The profile is `tachiko.portable-package/v1` over `tachiko.roproj/v3`.
+The profile is `tachiko.portable-package/v1` over `tachiko.roproj/v3` or
+`tachiko.roproj/v4`, with a version-specific payload hash domain.
 The remaining entries carry the canonical tree verbatim under `payload/`, in
 tree order. The two admitted shapes contain 20 or 21 entries, according to
 whether the optional presentation file is present. An unknown construct in a

@@ -63,9 +63,9 @@ impl<'a> CopyReferences<'a> {
             Expression::SameRowReference(_) | Expression::AnchoredSameRowReference(_) => {
                 self.same_row(expression)
             }
-            Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
-                self.columns([column])
-            }
+            Expression::ColumnTotal(column)
+            | Expression::ColumnAggregate { column, .. }
+            | Expression::RangeAggregate { column, .. } => self.columns([column]),
             Expression::ColumnConditional {
                 aggregate,
                 criteria,

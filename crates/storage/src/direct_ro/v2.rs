@@ -604,12 +604,10 @@ impl ExpressionV2 {
                 value: Box::new(Self::from_semantic(value)),
                 digits: *digits,
             }),
-            Expression::DatePart { .. } | Expression::Weekday { .. } | Expression::Days { .. } => {
-                unreachable!("date functions are refused by direct .ro/v2 validation")
-            }
             Expression::IsBlank(expression) => {
                 Self::IsBlank(Box::new(Self::from_semantic(expression)))
             }
+            _ => unreachable!("typed functions are refused by direct .ro/v2 validation"),
         }
     }
 

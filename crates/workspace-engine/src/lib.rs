@@ -46,7 +46,7 @@ use tachiko_semantic_core::{
 };
 pub use tachiko_semantic_core::{
     BorderSide, CellAlignment, CellFill, CellStyle, ConditionalRule, DateFormat, FooterAggregate,
-    RuleId, StyleId, TablePresentation,
+    RuleId, StyleId, TablePresentation, XlsxSourceLayout,
 };
 pub use tachiko_semantic_core::{
     ColumnAggregateFunction, ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate,
@@ -54,10 +54,11 @@ pub use tachiko_semantic_core::{
     DiagnosticSeverity, DisplayNameFailure, Document, DocumentId, Entity, EntityId, EntityKey,
     Expression, FieldAddress, FieldConstraint, FieldDefinition, FieldId, FieldKey, FieldRef,
     FieldType, InvalidRowRank, KeyedGroupedSumDefinition, KeyedGroupedSumDefinitionId,
-    KeyedGroupedSumOrdersBinding, KeyedGroupedSumProductsBinding, MAX_DISPLAY_NAME_BYTES, Number,
-    NumberFormat, NumberFormatError, NumberFormatKind, PresentationStore, RowRank, Schema,
-    SchemaId, SchemaKey, SemanticSubject, StableDiagnosticObservation, Value, compare_row_order,
-    display_name_failures, prune_presentation, trim_display_name, validate_presentation,
+    KeyedGroupedSumOrdersBinding, KeyedGroupedSumProductsBinding, MAX_DISPLAY_NAME_BYTES,
+    MAX_STORED_ROW, Number, NumberFormat, NumberFormatError, NumberFormatKind, PresentationStore,
+    RangeAggregateFunction, RowRank, Schema, SchemaId, SchemaKey, SemanticSubject,
+    StableDiagnosticObservation, Value, compare_row_order, display_name_failures,
+    prune_presentation, trim_display_name, valid_row_span, validate_presentation,
 };
 pub use tachiko_semantic_core::{CriterionOperandKind, CriterionTest, MAX_CONDITIONAL_CRITERIA};
 use thiserror::Error;
@@ -1326,7 +1327,24 @@ pub fn validate_field_value_suggestion(
             return Err(error);
         }
     };
-    require_validated_calculation_for(&candidate, ValidationRole::Candidate)?;
+    require_validated_calculation_for(&candidate, ValidationRole::Candidate).map_err(|error| {
+        let subject = SemanticSubject::EntityField(field.clone());
+        match &error {
+            WorkspaceError::InvalidDocument { report, .. }
+                if report.diagnostics().iter().any(|d| {
+                    matches!(
+                        d.code,
+                        DiagnosticCode::TYPE_MISMATCH | diagnostic_codes::FORMULA_TYPE_MISMATCH
+                    ) && d.subjects.contains(&subject)
+                }) =>
+            {
+                WorkspaceError::TypeMismatch {
+                    field: field.clone(),
+                }
+            }
+            _ => error,
+        }
+    })?;
     Ok(ValidatedFieldValue { field, value })
 }
 
@@ -2099,14 +2117,6 @@ fn rewrite_expression_entity(expression: &mut Expression, source: &EntityId, tar
                 reference.entity = target.clone();
             }
         }
-        // A same-row reference follows its owner and a column total names a
-        // schema, so rebasing an entity never rewrites either; a literal has
-        // nothing to rebase.
-        Expression::Number(_)
-        | Expression::SameRowReference(_)
-        | Expression::AnchoredSameRowReference(_)
-        | Expression::ColumnTotal(_)
-        | Expression::ColumnAggregate { .. } => {}
         _ => {
             for child in expression.children_mut() {
                 rewrite_expression_entity(child, source, target);
@@ -2386,8 +2396,10 @@ pub(crate) fn value_matches_type(value_kind: SemanticValueKind, field_type: &Fie
         ) | (
             SemanticValueKind::Formula | SemanticValueKind::Date,
             FieldType::Date
-        ) | (SemanticValueKind::Text, FieldType::Text)
-            | (SemanticValueKind::Boolean, FieldType::Boolean)
+        ) | (
+            SemanticValueKind::Text | SemanticValueKind::Formula,
+            FieldType::Text
+        ) | (SemanticValueKind::Boolean, FieldType::Boolean)
             | (SemanticValueKind::Reference, FieldType::Reference { .. })
             | (
                 SemanticValueKind::Number
@@ -2472,7 +2484,7 @@ pub(crate) fn formula_update_target_rule(
     }
     if !matches!(
         definition.field_type,
-        FieldType::Auto | FieldType::Number | FieldType::Date
+        FieldType::Auto | FieldType::Number | FieldType::Date | FieldType::Text
     ) {
         return Err(WorkspaceError::NonNumericFormulaField {
             field: field.clone(),
@@ -2599,7 +2611,7 @@ fn check_formula_restore_candidate(
     let definition = field_definition(document, field)?;
     if !matches!(
         definition.field_type,
-        FieldType::Auto | FieldType::Number | FieldType::Date
+        FieldType::Auto | FieldType::Number | FieldType::Date | FieldType::Text
     ) {
         return Err(WorkspaceError::NonNumericFormulaField {
             field: field.clone(),
@@ -3550,73 +3562,9 @@ fn preflight_entity_formulas(entity_id: &EntityId, entity: &Entity) -> Result<()
     Ok(())
 }
 
-fn drop_expression_iteratively(expression: Expression) {
-    let mut stack = vec![expression];
-    while let Some(expression) = stack.pop() {
-        match expression {
-            Expression::Add { left, right }
-            | Expression::Subtract { left, right }
-            | Expression::Multiply { left, right }
-            | Expression::Divide { left, right }
-            | Expression::Minimum { left, right }
-            | Expression::Maximum { left, right }
-            | Expression::Compare { left, right, .. }
-            | Expression::Days {
-                end: left,
-                start: right,
-            }
-            | Expression::IfError {
-                value: left,
-                fallback: right,
-            } => {
-                stack.extend([*right, *left]);
-            }
-            Expression::If {
-                condition,
-                then_value,
-                else_value,
-            } => {
-                stack.push(*else_value);
-                stack.push(*then_value);
-                stack.push(*condition);
-            }
-            Expression::And(arguments) | Expression::Or(arguments) => stack.extend(arguments),
-            Expression::Not(value)
-            | Expression::Abs(value)
-            | Expression::Round { value, .. }
-            | Expression::RoundUp { value, .. }
-            | Expression::RoundDown { value, .. }
-            | Expression::DatePart { operand: value, .. }
-            | Expression::Weekday { operand: value, .. }
-            | Expression::IsBlank(value) => stack.push(*value),
-            Expression::Lookup {
-                key, if_missing, ..
-            } => {
-                stack.push(*key);
-                stack.extend(if_missing.map(|value| *value));
-            }
-            Expression::ColumnConditional { criteria, .. } => {
-                stack.extend(
-                    criteria
-                        .into_iter()
-                        .filter_map(|criterion| criterion.value.map(|expression| *expression)),
-                );
-            }
-            Expression::Number(_)
-            | Expression::DeletedReference {}
-            | Expression::Reference(_)
-            | Expression::SameRowReference(_)
-            | Expression::AnchoredReference(_)
-            | Expression::AnchoredSameRowReference(_)
-            | Expression::ColumnTotal(_)
-            | Expression::ColumnAggregate { .. } => {}
-        }
-    }
-}
-
 fn drop_value_iteratively(value: Value) {
     match value {
-        Value::Formula(expression) => drop_expression_iteratively(expression),
+        Value::Formula(expression) => formula_projection::drop_expression_iteratively(expression),
         Value::Number(_)
         | Value::Text(_)
         | Value::Boolean(_)

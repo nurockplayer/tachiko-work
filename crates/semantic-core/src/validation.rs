@@ -1,5 +1,7 @@
 mod conditional_operand;
 mod constraint_declaration;
+mod formula_columns;
+use formula_columns::{validate_column_operand, validate_formula_column};
 mod lookup;
 mod numeric_target;
 mod present_entity_field;
@@ -108,6 +110,10 @@ pub fn validate_document_core(document: &Document) -> Vec<Diagnostic> {
 /// Borrow calculated values without requiring a particular storage representation.
 pub trait FormulaValueLookup {
     fn formula_value(&self, field: &FieldRef) -> Option<&Number>;
+
+    fn formula_text(&self, _field: &FieldRef) -> Option<&str> {
+        None
+    }
 }
 
 impl FormulaValueLookup for BTreeMap<FieldRef, Number> {
@@ -116,7 +122,7 @@ impl FormulaValueLookup for BTreeMap<FieldRef, Number> {
     }
 }
 
-/// Validate Number formula values against durable constraints after a complete
+/// Validate formula values against durable constraints after a complete
 /// calculation has supplied their final values.
 #[must_use]
 pub fn validate_complete_formula_constraints(
@@ -133,12 +139,9 @@ pub fn validate_complete_formula_constraints(
                 continue;
             };
             let field = FieldRef::new(entity_id.clone(), field_id.clone());
-            if let Some(diagnostic) = formula_value_constraint_diagnostic(
-                entity_id,
-                field_id,
-                definition,
-                values.formula_value(&field),
-            ) {
+            if let Some(diagnostic) =
+                formula_value_constraint_diagnostic(&field, definition, values)
+            {
                 diagnostics.push(diagnostic);
             }
         }
@@ -171,36 +174,31 @@ pub fn validate_formula_value_constraint(
     let Some(definition) = schema.fields.get(&field.field) else {
         return Vec::new();
     };
-    formula_value_constraint_diagnostic(
-        &field.entity,
-        &field.field,
-        definition,
-        values.formula_value(field),
-    )
-    .into_iter()
-    .collect()
+    formula_value_constraint_diagnostic(field, definition, values)
+        .into_iter()
+        .collect()
 }
 
 fn formula_value_constraint_diagnostic(
-    entity_id: &crate::EntityId,
-    field_id: &crate::FieldId,
+    field: &FieldRef,
     definition: &crate::FieldDefinition,
-    value: Option<&Number>,
+    values: &impl FormulaValueLookup,
 ) -> Option<Diagnostic> {
-    let (FieldConstraint::NumberInclusiveRange { min, max }, Some(value)) =
-        (&definition.constraint, value)
-    else {
-        return None;
+    let violates = match &definition.constraint {
+        FieldConstraint::None => false,
+        FieldConstraint::NumberInclusiveRange { min, max } => values
+            .formula_value(field)
+            .is_some_and(|value| value < min || value > max),
+        FieldConstraint::TextLiteralSet { values: allowed } => values
+            .formula_text(field)
+            .is_some_and(|value| !allowed.iter().any(|entry| entry == value)),
     };
-    (value < min || value > max).then(|| {
+    violates.then(|| {
         core_diagnostic(
-            format!("entities.{entity_id}.fields.{field_id}"),
+            format!("entities.{}.fields.{}", field.entity, field.field),
             DiagnosticCode::FIELD_VALUE_CONSTRAINT_MISMATCH,
             "calculated field value does not satisfy its declared constraint",
-            vec![SemanticSubject::EntityField(FieldRef::new(
-                entity_id.clone(),
-                field_id.clone(),
-            ))],
+            vec![SemanticSubject::EntityField(field.clone())],
         )
     })
 }
@@ -727,8 +725,10 @@ fn validate_expression(
     let mut pending = vec![expression];
     while let Some(node) = pending.pop() {
         match node {
-            Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
-                validate_formula_column(document, owner, column, path, diagnostics);
+            Expression::ColumnTotal(_)
+            | Expression::ColumnAggregate { .. }
+            | Expression::RangeAggregate { .. } => {
+                validate_column_operand(document, owner, node, path, diagnostics);
             }
             Expression::DatePart { operand, .. } | Expression::Weekday { operand, .. } => {
                 validate_date_operand(document, owner, operand, path, diagnostics);
@@ -973,65 +973,6 @@ fn validate_formula_reference(
     }
 }
 
-fn validate_formula_column(
-    document: &Document,
-    owner: &FieldRef,
-    column: &ColumnRef,
-    path: &str,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    let column_subject = || SemanticSubject::SchemaField {
-        schema: column.schema.clone(),
-        field: column.field.clone(),
-    };
-    let Some(schema) = document.schemas.get(&column.schema) else {
-        diagnostics.push(
-            core_diagnostic(
-                path,
-                DiagnosticCode::MISSING_FORMULA_REFERENCE,
-                format!(
-                    "formula column schema stable id '{}' does not exist",
-                    column.schema
-                ),
-                vec![SemanticSubject::EntityField(owner.clone())],
-            )
-            .with_related_subjects(vec![column_subject()]),
-        );
-        return;
-    };
-    let Some(definition) = schema.fields.get(&column.field) else {
-        diagnostics.push(
-            core_diagnostic(
-                path,
-                DiagnosticCode::MISSING_FORMULA_REFERENCE,
-                format!(
-                    "formula column field stable id '{}' does not exist",
-                    column.field
-                ),
-                vec![SemanticSubject::EntityField(owner.clone())],
-            )
-            .with_related_subjects(vec![column_subject()]),
-        );
-        return;
-    };
-    if definition.field_type != FieldType::Number {
-        diagnostics.push(
-            core_diagnostic(
-                path,
-                DiagnosticCode::FORMULA_REFERENCE_TYPE_MISMATCH,
-                format!("formula column '{column}' does not target a numeric field"),
-                vec![SemanticSubject::EntityField(owner.clone())],
-            )
-            .with_related_subjects(vec![column_subject()])
-            .with_fact(DiagnosticFact::new("expected_kind", "number"))
-            .with_fact(DiagnosticFact::new(
-                "actual_kind",
-                field_type_name(&definition.field_type),
-            )),
-        );
-    }
-}
-
 fn field_type_name(field_type: &FieldType) -> &'static str {
     match field_type {
         FieldType::Auto => "auto",
@@ -1065,7 +1006,7 @@ mod issue_175_research {
     use super::{
         Diagnostic, DiagnosticCode, DiagnosticFact, Document, Expression, FieldRef, FieldType,
         Schema, SemanticSubject, Value, core_diagnostic, field_type_name, is_valid_identifier,
-        key_mismatch_diagnostic, validate_field_order, validate_formula_column,
+        key_mismatch_diagnostic, validate_column_operand, validate_field_order,
         validate_formula_reference, validate_stored_value_constraint, value_type_name,
     };
 
@@ -1466,7 +1407,9 @@ mod issue_175_research {
             | (FieldType::Text, Value::Text(_))
             | (FieldType::Boolean, Value::Boolean(_))
             | (FieldType::Date, Value::Date(_)) => {}
-            (FieldType::Auto | FieldType::Number | FieldType::Date, Value::Formula(expression)) => {
+            (expected, Value::Formula(expression))
+                if super::stored_value::allows_formula(expected, expression) =>
+            {
                 if include_formula_references {
                     validate_expression(document, field, expression, path, diagnostics, cancelled)?;
                 }
@@ -1519,13 +1462,19 @@ mod issue_175_research {
                 .with_fact(DiagnosticFact::new("actual_kind", value_type_name(value))),
             ),
         }
-        validate_stored_value_constraint(
-            constraint,
-            value,
-            || (field.clone(), path.to_owned()),
-            diagnostics,
-        );
+        let subject = || (field.clone(), path.to_owned());
+        validate_stored_value_constraint(constraint, value, subject, diagnostics);
         Ok(())
+    }
+
+    fn is_bare_reference(expression: &Expression) -> bool {
+        matches!(
+            expression,
+            Expression::Reference(_)
+                | Expression::SameRowReference(_)
+                | Expression::AnchoredReference(_)
+                | Expression::AnchoredSameRowReference(_)
+        )
     }
 
     fn validate_expression(
@@ -1536,15 +1485,6 @@ mod issue_175_research {
         diagnostics: &mut Vec<Diagnostic>,
         cancelled: &mut impl FnMut() -> bool,
     ) -> ValidationControl {
-        let is_bare_reference = |expression: &Expression| {
-            matches!(
-                expression,
-                Expression::Reference(_)
-                    | Expression::SameRowReference(_)
-                    | Expression::AnchoredReference(_)
-                    | Expression::AnchoredSameRowReference(_)
-            )
-        };
         let mut pending = vec![(expression, true)];
         let mut nodes = 0usize;
         while let Some((node, numeric)) = pending.pop() {
@@ -1572,8 +1512,10 @@ mod issue_175_research {
                     path,
                     diagnostics,
                 ),
-                Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
-                    validate_formula_column(document, owner, column, path, diagnostics);
+                Expression::ColumnTotal(_)
+                | Expression::ColumnAggregate { .. }
+                | Expression::RangeAggregate { .. } => {
+                    validate_column_operand(document, owner, node, path, diagnostics);
                 }
                 Expression::Lookup {
                     key,

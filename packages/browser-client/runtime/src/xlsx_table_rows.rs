@@ -1,32 +1,32 @@
-use std::collections::BTreeMap;
-
 use tachiko_formula_engine::CellFailureCode;
 use tachiko_workspace_engine::{
     DateFormat, FieldDefinition, FieldId, FooterAggregate, PresentationStore, SchemaId,
-    TablePresentation,
+    TablePresentation, XlsxSourceLayout,
 };
 
 use crate::interop_adapter::xlsx_cells::CachedErrors;
 use crate::interop_adapter::{
-    OutputProfile, SourceCell, SourceColumn, SourceSheet, SourceTitle, SourceValue, SourceWorkbook,
+    OutputProfile, SourceCell, SourceColumn, SourceSheet, SourceTitle, SourceValue,
     SummaryAggregate, column_name,
 };
-use crate::interop_document::{InteropMetadata, InteropSheetMetadata};
+use crate::interop_document::InteropSheetMetadata;
 use crate::{DesignerError, DesignerRuntime, SessionProfile};
 
-#[derive(Clone, Copy)]
-pub(super) struct SourceRows {
-    pub(super) above: u32,
-    pub(super) title: Option<u32>,
-}
-
 impl DesignerRuntime {
+    pub(super) fn xlsx_source_layout(&self, schema: &str) -> Option<&XlsxSourceLayout> {
+        self.presentation
+            .tables
+            .get(schema)?
+            .xlsx_source_layout
+            .as_ref()
+    }
+
     pub(super) fn imported_xlsx_offset(&self, sheet: &InteropSheetMetadata) -> usize {
         self.xlsx_offset(&sheet.schema_id) as usize
     }
 
     fn xlsx_offset(&self, schema: &str) -> u32 {
-        self.xlsx_source_rows.get(schema).map_or_else(
+        self.xlsx_source_layout(schema).map_or_else(
             || {
                 u32::from(
                     self.presentation
@@ -35,16 +35,15 @@ impl DesignerRuntime {
                         .is_some_and(|table| table.title.is_some()),
                 )
             },
-            |rows| rows.above,
+            |layout| layout.header_row - 1,
         )
     }
 
     fn xlsx_title(&self, schema: &str) -> Option<SourceTitle> {
         let text = self.presentation.tables.get(schema)?.title.clone()?;
         let row = self
-            .xlsx_source_rows
-            .get(schema)
-            .and_then(|rows| rows.title)
+            .xlsx_source_layout(schema)
+            .and_then(|layout| layout.title_row)
             .unwrap_or(1);
         Some(SourceTitle { row, text })
     }
@@ -200,7 +199,6 @@ pub(super) fn install_import_presentation(
     store: PresentationStore,
     date_formats: Vec<(SchemaId, FieldId, DateFormat)>,
     occurrence_id: &str,
-    (metadata, workbook): (&InteropMetadata, &SourceWorkbook),
 ) -> Result<DesignerRuntime, DesignerError> {
     // Palette and cell bounds are enforced before the store is admitted.
     // A field date format changes the document, so only then is the import
@@ -232,7 +230,6 @@ pub(super) fn install_import_presentation(
         }
     };
     runtime.set_presentation(store)?;
-    runtime.xlsx_source_rows = source_rows(metadata, workbook);
     Ok(runtime)
 }
 
@@ -253,6 +250,28 @@ pub(super) fn import_xlsx_table(
             Some((FieldId::from(field.field_id.clone()), aggregate))
         }));
     }
+    if source.layout.rows_above_header > 0 || !table.footer.is_empty() {
+        table.xlsx_source_layout = Some(XlsxSourceLayout {
+            header_row: source.layout.rows_above_header + 1,
+            title_row: source.layout.title.as_ref().map(|title| title.row),
+            total_row: source
+                .layout
+                .summary_row
+                .as_ref()
+                .map(|summary| summary.row),
+            headers: sheet
+                .columns
+                .iter()
+                .zip(&source.columns)
+                .map(|(column, original)| {
+                    (
+                        FieldId::from(column.field_id.clone()),
+                        original.name.clone(),
+                    )
+                })
+                .collect(),
+        });
+    }
 }
 
 pub(super) fn normalize_import_fill(fill: &str) -> Option<String> {
@@ -261,25 +280,4 @@ pub(super) fn normalize_import_fill(fill: &str) -> Option<String> {
     }
     let rgb = if fill.len() == 8 { &fill[2..] } else { fill };
     Some(format!("#{}", rgb.to_ascii_uppercase()))
-}
-
-fn source_rows(
-    metadata: &InteropMetadata,
-    workbook: &SourceWorkbook,
-) -> BTreeMap<SchemaId, SourceRows> {
-    metadata
-        .sheets
-        .iter()
-        .zip(&workbook.sheets)
-        .filter(|(_, source)| source.layout.rows_above_header > 0)
-        .map(|(sheet, source)| {
-            (
-                SchemaId::from(sheet.schema_id.clone()),
-                SourceRows {
-                    above: source.layout.rows_above_header,
-                    title: source.layout.title.as_ref().map(|title| title.row),
-                },
-            )
-        })
-        .collect()
 }
