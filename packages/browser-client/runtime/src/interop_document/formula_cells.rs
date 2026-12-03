@@ -62,14 +62,20 @@ pub(super) fn guarded_present(
 }
 
 pub(super) fn export_if(
-    condition: &Expression,
-    then_value: &Expression,
-    else_value: &Expression,
+    expression: &Expression,
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, super::ExportCell>,
     columns: &BTreeMap<super::ColumnRef, super::ExportColumn>,
     output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
+    let Expression::If {
+        condition,
+        then_value,
+        else_value,
+    } = expression
+    else {
+        unreachable!("IF renderer called with a non-IF expression")
+    };
     let guarded = FormulaOutput {
         compact_binary: output.compact_binary,
         present: guarded_present(condition, owner, &output.present),

@@ -5244,13 +5244,9 @@ fn export_in(
             columns,
             output,
         ),
-        Expression::If {
-            condition,
-            then_value,
-            else_value,
-        } => formula_cells::export_if(
-            condition, then_value, else_value, owner, addresses, columns, output,
-        ),
+        expression @ Expression::If { .. } => {
+            formula_cells::export_if(expression, owner, addresses, columns, output)
+        }
         Expression::And(conditions) => {
             export_function("AND", conditions, owner, addresses, columns, output)
         }
