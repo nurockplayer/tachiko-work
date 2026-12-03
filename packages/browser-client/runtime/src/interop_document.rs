@@ -9,13 +9,23 @@ use crate::capacity::SessionProfile;
 use crate::interop_adapter::xlsx_cells::CachedErrors;
 
 mod formula_cells;
+mod source_cells;
 mod working_import;
-use formula_cells::{copy_non_reference_token, export_formula_cell, prepare_import_formula_maps};
+pub(crate) use formula_cells::render_expression;
+use formula_cells::{
+    FormulaOutput, copy_non_reference_token, direct_reference, export_column_aggregate,
+    export_formula_cell, guarded_present, prepare_import_formula_maps,
+};
+pub(crate) use formula_cells::{export_calculated_scalar, formula_string_length};
+pub(super) use formula_cells::{
+    positional_aggregate_source, qualified_a1_range, stored_a1_span, vertical_a1_range,
+};
 use serde::{Deserialize, Serialize};
+use source_cells::{import_formula_placeholder, import_scalar, source_value};
 use std::borrow::Cow;
 use tachiko_formula_engine::{
     CanonicalAuthoringProjectionError, ExpressionComplexityError, FormulaBindError,
-    bind_expression_with_index, parse_expression, project_expression_with_index,
+    UnboundExpression, bind_expression_with_index, parse_expression, project_expression_with_index,
     validate_expression_structure,
 };
 pub(crate) use working_import::import_admitted_workbook_working_size;
@@ -129,8 +139,8 @@ use tachiko_workspace_engine::patch_lifecycle::{
     ProposalRequest, SemanticPatchBody, SemanticRevision,
 };
 use tachiko_workspace_engine::{
-    AddressIndex, ColumnAggregateFunction, ColumnCriterion, ColumnRef, ComparisonOperator,
-    ConditionalAggregate, Date, Document, EntityId, FieldId, FieldRef, FieldType, Number, Value,
+    AddressIndex, ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate, Date,
+    Document, EntityId, FieldId, FieldRef, FieldType, Number, Value,
 };
 
 impl DesignerRuntime {
@@ -678,6 +688,7 @@ pub enum ImportFieldType {
     Number,
     Boolean,
     Date,
+    Auto,
 }
 
 impl ImportFieldType {
@@ -687,6 +698,7 @@ impl ImportFieldType {
             Self::Number => FieldType::Number,
             Self::Boolean => FieldType::Boolean,
             Self::Date => FieldType::Date,
+            Self::Auto => FieldType::Auto,
         }
     }
 }
@@ -1129,10 +1141,8 @@ fn import_workbook_document(
             &mut ledger,
         )?;
     }
-    // Formula slots are private temporary Numbers only. No candidate is
-    // exposed until all source formulas bind and calculate through Rust.
-    // The first occurrence admits the Number-slot document; its detached
-    // snapshot then owns the only copy every formula binds into.
+    // Formula slots temporarily hold values of the selected type. The
+    // admitted snapshot stays private until source formulas bind and calculate.
     let runtime = admit(document, PREFLIGHT_OCCURRENCE)?;
     let mut document = runtime.session.export_snapshot().into_document();
     drop(runtime);
@@ -1360,6 +1370,7 @@ fn promote_import_presentation(
     for (sheet, source) in metadata.sheets.iter_mut().zip(&workbook.sheets) {
         let schema_id = SchemaId::from(sheet.schema_id.clone());
         let mut table = crate::table_visibility::import_visibility(source, sheet);
+        crate::xlsx_table_rows::import_xlsx_table(source, sheet, &mut table);
         for (column_index, column) in sheet.columns.iter_mut().enumerate() {
             let field_id = FieldId::from(column.field_id.clone());
             if let Some(width) = column.width.take() {
@@ -1409,7 +1420,10 @@ fn promote_import_presentation(
                 style.bold = false;
                 italics.push(style.italic);
                 style.italic = false;
-                let fill = style.fill.as_deref().and_then(normalize_import_fill);
+                let fill = style
+                    .fill
+                    .as_deref()
+                    .and_then(crate::xlsx_table_rows::normalize_import_fill);
                 if fill.is_some() {
                     style.fill = None;
                 }
@@ -1601,44 +1615,7 @@ fn promote_import_presentation(
             blocking: false,
         });
     }
-    // Palette and cell bounds are enforced before the store is admitted.
-    // A field date format changes the document, so only then is the import
-    // admitted again; otherwise the admitted runtime takes the store as is.
-    let mut runtime = if date_formats.is_empty() {
-        runtime
-    } else {
-        let mut document = runtime.session.export_snapshot().into_document();
-        drop(runtime);
-        for (schema, field, format) in date_formats {
-            document
-                .schemas
-                .get_mut(&schema)
-                .expect("import schema")
-                .fields
-                .get_mut(&field)
-                .expect("import field")
-                .date_format = Some(format);
-        }
-        match profile {
-            SessionProfile::WorkingSize => {
-                DesignerRuntime::from_document_working_size(document, occurrence_id)?
-            }
-            SessionProfile::Ordinary => DesignerRuntime::from_document(document, occurrence_id)?,
-            SessionProfile::TextCapacity => {
-                unreachable!("capacity presentation remains in metadata")
-            }
-        }
-    };
-    runtime.set_presentation(store)?;
-    Ok(runtime)
-}
-
-fn normalize_import_fill(fill: &str) -> Option<String> {
-    if !matches!(fill.len(), 6 | 8) || !fill.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    let rgb = if fill.len() == 8 { &fill[2..] } else { fill };
-    Some(format!("#{}", rgb.to_ascii_uppercase()))
+    crate::xlsx_table_rows::install_import_presentation(runtime, store, date_formats, occurrence_id)
 }
 
 pub(crate) fn bound_import_presentation(
@@ -1888,20 +1865,11 @@ fn build_import_sheet<'src>(
         for (column, cell) in cells.iter().enumerate() {
             let kind = selection.column_types[index][column].field_type();
             let value = if let Some(formula) = &cell.formula {
-                if kind != FieldType::Number {
-                    return Err(tracker_error(
-                        "source formulas require explicit Number column selection",
-                    ));
-                }
                 formulas.push((index, row_index, column, formula.as_str()));
-                Some(Value::Number(Number::new(0.0).expect("zero is finite")))
+                Some(import_formula_placeholder(&kind, &cell.value)?)
             } else {
-                let value = source_value(&cell.value)?;
-                let converted = value
-                    .as_ref()
-                    .map(|value| convert_value(value, &kind))
-                    .transpose()?;
-                if converted != value {
+                let (converted, changed) = import_scalar(&cell.value, &kind)?;
+                if changed {
                     ledger.push(FidelityFinding {
                         category: FidelityCategory::Converted,
                         code: "explicit_column_type".into(),
@@ -1995,20 +1963,6 @@ fn normalize_import_date_styles(
     }
 }
 
-fn source_value(value: &SourceValue) -> Result<Option<Value>, DesignerError> {
-    Ok(match value {
-        SourceValue::Empty => None,
-        SourceValue::Text { value } => Some(Value::Text(value.clone())),
-        SourceValue::Number { value } => Some(Value::Number(
-            Number::new(*value).map_err(|_| tracker_error("source Number is not finite"))?,
-        )),
-        SourceValue::Boolean { value } => Some(Value::Boolean(*value)),
-        SourceValue::Date { value } => Some(Value::Date(
-            Date::parse(value).map_err(|_| tracker_error("source Date is invalid"))?,
-        )),
-    })
-}
-
 fn metadata_target(
     metadata: &InteropMetadata,
     sheet: usize,
@@ -2094,6 +2048,7 @@ fn export_a1_maps(
     document: &Document,
     metadata: &InteropMetadata,
     referenced: Option<&BTreeMap<EntityId, BTreeSet<FieldId>>>,
+    xlsx: Option<&DesignerRuntime>,
 ) -> ExportA1Maps {
     let mut addresses = BTreeMap::new();
     let mut columns = BTreeMap::new();
@@ -2109,25 +2064,25 @@ fn export_a1_maps(
             .iter()
             .enumerate()
             .map(|(column, definition)| {
-                (
-                    definition,
-                    column_letters(column),
-                    schema.and_then(|schema| schema.fields.get(definition.field_id.as_str())),
-                )
+                let field =
+                    schema.and_then(|schema| schema.fields.get(definition.field_id.as_str()));
+                (definition, column_letters(column), field)
             })
             .collect();
-        let first = 1 + usize::from(sheet.has_header);
-        let last = present.len() + usize::from(sheet.has_header);
+        let header = usize::from(sheet.has_header)
+            + xlsx.map_or(0, |runtime| runtime.imported_xlsx_offset(sheet));
+        let table =
+            xlsx.and_then(|runtime| runtime.presentation.tables.get(sheet.schema_id.as_str()));
         let quoted = sheet.name.replace('\'', "''");
         for (definition, letters, field) in &definitions {
-            let range = if present.is_empty() {
-                String::new()
-            } else {
-                format!("'{quoted}'!${letters}${first}:${letters}${last}")
-            };
+            let kind = field.map(|field| field.field_type.clone());
+            let has_footer =
+                table.is_some_and(|table| table.footer.contains_key(definition.field_id.as_str()));
+            let mapping = ExportColumn::for_grid(&quoted, letters, (header, present.len()), kind)
+                .with_footer(present.len(), has_footer);
             columns.insert(
                 ColumnRef::new(sheet.schema_id.clone(), definition.field_id.clone()),
-                ExportColumn::new(range, field.map(|field| field.field_type.clone())),
+                mapping,
             );
         }
         for (row_index, entity) in present.iter().enumerate() {
@@ -2147,7 +2102,7 @@ fn export_a1_maps(
                     ExportCell::new(
                         quoted.clone(),
                         letters.clone(),
-                        row_index + first,
+                        row_index + header + 1,
                         criterion_type(
                             field.map(|field| &field.field_type),
                             entity.fields.get(definition.field_id.as_str()),
@@ -2308,7 +2263,7 @@ fn bind_import_formula(
             FormulaBindError::TypeMismatch { .. }
             | FormulaBindError::NonNumericTarget { .. }
             | FormulaBindError::NonNumericColumn { .. },
-        ) => {
+        ) if !matches!(unbound, UnboundExpression::TextLiteral(_)) => {
             return keep_import_cache(document, target, cell, location, ledger, IMPORT_TYPE_REASON);
         }
         Err(error) => {
@@ -2328,15 +2283,13 @@ fn bind_import_formula(
     let projected = match excel_extremum(expression, target, document) {
         Ok(expression) => match project_expression_with_index(document, index, target, &expression)
         {
-            Ok(source) => match parse_expression(&source) {
-                Ok(projected_unbound)
-                    if !export_expression(&expression, target, &export_maps.0, &export_maps.1)
-                        .is_ok_and(|text| text.len() > MAX_PROFILE_STRING_BYTES) =>
-                {
-                    Some((expression, projected_unbound))
-                }
-                Ok(_) | Err(_) => None,
-            },
+            Ok(source) => parse_expression(&source)
+                .ok()
+                .filter(|_| {
+                    !export_expression(&expression, target, &export_maps.0, &export_maps.1)
+                        .is_ok_and(|text| text.len() > MAX_PROFILE_STRING_BYTES)
+                })
+                .map(|projected_unbound| (expression, projected_unbound)),
             Err(CanonicalAuthoringProjectionError::Complexity(_)) => None,
             Err(error) => return Err(tracker_error(&error.to_string())),
         },
@@ -2381,8 +2334,7 @@ const LOOKUP_IMPORT_REASON: &str =
 const IMPORT_TYPE_REASON: &str =
     "formula operands are incompatible with the selected import field types";
 
-/// An imported formula outside the translated profile keeps Excel's cached
-/// Number in its temporary formula slot.
+/// An imported formula outside the translated profile keeps its compatible cached value.
 fn keep_import_cache(
     document: &mut Document,
     target: &FieldRef,
@@ -2408,19 +2360,24 @@ fn keep_import_cache(
             finding: finding.clone(),
         });
     }
-    let SourceValue::Number { value } = value else {
-        return Err(tracker_error("formula requires a numeric cached value"));
-    };
-    let number = Number::new(value).map_err(|_| DesignerError::InvalidNumberInput {
-        input: value.to_string(),
-    })?;
     let entity = document
         .entities
         .get_mut(&target.entity)
-        .ok_or_else(|| tracker_error("formula requires a numeric cached value"))?;
-    entity
-        .fields
-        .insert(target.field.clone(), Value::Number(number));
+        .ok_or_else(|| tracker_error("formula target is unavailable"))?;
+    let stored = source_value(&value)?;
+    if !matches!(
+        (entity.fields.get(&target.field), &stored),
+        (Some(Value::Number(_)), Some(Value::Number(_)))
+            | (Some(Value::Text(_)), Some(Value::Text(_)))
+            | (Some(Value::Date(_)), Some(Value::Date(_)))
+            | (Some(Value::Boolean(_)), Some(Value::Boolean(_)))
+    ) {
+        return Err(formula_cells::cached_type_mismatch(target));
+    }
+    entity.fields.insert(
+        target.field.clone(),
+        stored.expect("compatible cached value is present"),
+    );
     Ok(())
 }
 
@@ -2563,7 +2520,7 @@ pub(super) trait A1Geometry {
         &mut self,
         argument: &str,
         current: usize,
-        aggregate: SummaryAggregate,
+        aggregate: tachiko_workspace_engine::RangeAggregateFunction,
         document: &Document,
         references: &mut FormulaReferences,
     ) -> Result<String, DesignerError>;
@@ -2620,18 +2577,26 @@ impl A1Geometry for ImportA1Geometry<'_> {
         &mut self,
         argument: &str,
         current: usize,
-        aggregate: SummaryAggregate,
+        aggregate: tachiko_workspace_engine::RangeAggregateFunction,
         document: &Document,
         references: &mut FormulaReferences,
     ) -> Result<String, DesignerError> {
-        let (sheet, column, _, _) =
-            whole_column_argument(argument, current, self.sources, self.numeric_columns, true)
-                .ok_or_else(|| tracker_error("aggregate range must cover one whole data column"))?;
-        column_source(
-            aggregate.suffix(),
-            column,
-            sheet,
-            self.metadata,
+        use tachiko_workspace_engine::RangeAggregateFunction as Function;
+        if !matches!(aggregate, Function::Min | Function::Max) {
+            if let Some((sheet, column, _, _)) =
+                whole_column_argument(argument, current, self.sources, self.numeric_columns, true)
+            {
+                let suffix = if aggregate == Function::Sum {
+                    "total"
+                } else {
+                    aggregate.suffix()
+                };
+                return column_source(suffix, column, sheet, self.metadata, document, references);
+            }
+        }
+        formula_cells::import_positional_aggregate(
+            self,
+            (argument, current, aggregate),
             document,
             references,
         )
@@ -2850,49 +2815,21 @@ fn translate_a1_inner(
                             }
                         }
                     }
-                    let aggregate = match name.as_str() {
-                        "SUM" => Some(SummaryAggregate::Total),
-                        "AVERAGE" => Some(SummaryAggregate::Average),
-                        "COUNT" => Some(SummaryAggregate::Count),
-                        _ => None,
-                    };
-                    if let Some(aggregate) = aggregate {
-                        let call = skip_spaces(source, cursor);
-                        if source[call..].starts_with('(') {
-                            let (argument, consumed) = call_argument(&source[call..])
-                                .ok_or_else(|| tracker_error("unterminated source formula call"))?;
-                            cursor = call + consumed;
-                            output.push_str(&geometry.aggregate(
-                                argument,
-                                current_sheet,
-                                aggregate,
-                                document,
-                                &mut references,
-                            )?);
-                            cursor = call + consumed;
-                            return Ok(());
-                        }
+                    let call = skip_spaces(source, cursor);
+                    if let Some((aggregate, argument, consumed)) =
+                        formula_cells::aggregate_call(&name, &source[call..])?
+                    {
+                        cursor = call + consumed;
+                        output.push_str(&geometry.aggregate(
+                            argument,
+                            current_sheet,
+                            aggregate,
+                            document,
+                            &mut references,
+                        )?);
+                        return Ok(());
                     }
-                    if matches!(
-                        name.as_str(),
-                        "MIN"
-                            | "MAX"
-                            | "IF"
-                            | "AND"
-                            | "OR"
-                            | "NOT"
-                            | "ROUND"
-                            | "IFERROR"
-                            | "YEAR"
-                            | "MONTH"
-                            | "DAY"
-                            | "WEEKDAY"
-                            | "DAYS"
-                            | "ABS"
-                            | "ROUNDUP"
-                            | "ROUNDDOWN"
-                            | "ISBLANK"
-                    ) {
+                    if formula_cells::translatable_function(&name) {
                         output.push_str(&name.to_ascii_lowercase());
                         return Ok(());
                     }
@@ -3961,9 +3898,8 @@ impl DesignerRuntime {
         self.export_imported_workbook_with_maps(expected_revision, metadata, output, None)
     }
 
-    // Import binding changes only Number slots to Number results/formulas;
-    // schema types, presence and worksheet coordinates stay identical. Reuse
-    // those maps for the representation proof after all metadata checks.
+    // Import binding preserves selected types, cell presence and worksheet
+    // coordinates. Reuse the maps for the representation proof.
     fn export_imported_workbook_with_maps(
         &self,
         expected_revision: &str,
@@ -3988,7 +3924,7 @@ impl DesignerRuntime {
                 document,
                 &metadata,
                 profile,
-                matches!(output, ImportedOutput::Csv(_)),
+                output,
                 export_maps,
             )
             .map_err(|error| match error {
@@ -4140,8 +4076,7 @@ impl DesignerRuntime {
             ));
         }
         let row_styles = native_budget_active_csv_styles(collection, spec, self.profile)?;
-        let rows =
-            native_budget_active_csv_rows(self, expected_revision, document, spec, &row_styles)?;
+        let rows = native_budget_active_csv_rows(self, document, spec, &row_styles)?;
 
         let workbook = SourceWorkbook {
             sheets: vec![SourceSheet {
@@ -4239,7 +4174,7 @@ impl DesignerRuntime {
             document,
             metadata,
             profile,
-            false,
+            ImportedOutput::Projection,
             None,
         )?;
         finalize_export_workbook(document, workbook, profile)
@@ -4252,10 +4187,18 @@ impl DesignerRuntime {
         document: &Document,
         metadata: &InteropMetadata,
         profile: OutputProfile,
-        values_only: bool,
+        output: ImportedOutput<'_>,
         export_maps: Option<&ExportA1Maps>,
     ) -> Result<(SourceWorkbook, Vec<CachedErrors>), DesignerError> {
         self.check_revision(expected_revision)?;
+        let values_only = matches!(output, ImportedOutput::Csv(_));
+        let xlsx = matches!(
+            (output, profile),
+            (
+                ImportedOutput::Xlsx,
+                OutputProfile::Shared | OutputProfile::WorkingSize
+            )
+        );
         // The caller holds the exact immutable snapshot already used for
         // metadata admission. No second owned document is needed here.
         // Capacity admission excludes formulas, the sole consumers of A1
@@ -4267,10 +4210,13 @@ impl DesignerRuntime {
         } else if let Some(maps) = export_maps {
             maps
         } else {
-            built_maps = export_a1_maps(document, metadata, None);
+            built_maps = export_a1_maps(document, metadata, None, xlsx.then_some(self));
             &built_maps
         };
-        let mut sheets = Vec::new();
+        let mut workbook = SourceWorkbook { sheets: Vec::new(), ledger: vec![FidelityFinding {
+            category: FidelityCategory::Converted, code: "bound_formula_absolute_a1".into(), location: "workbook".into(),
+            message: "Export is rebuilt from current stable identities and authoritative values. Same-row references export as relative A1 so a spreadsheet fill-down follows the row; other formula references use current absolute worksheet coordinates. Deleted rows are omitted.".into(), blocking: false,
+        }] };
         let mut cached_errors = Vec::new();
         for sheet in &metadata.sheets {
             let mut errors = CachedErrors::new();
@@ -4295,7 +4241,7 @@ impl DesignerRuntime {
                             expression,
                             &target,
                             maps,
-                            (profile, values_only),
+                            (profile, values_only, &mut workbook.ledger),
                         )?;
                         if let Some(error) = error {
                             errors.insert(
@@ -4327,46 +4273,24 @@ impl DesignerRuntime {
                 }
                 rows.push(cells);
             }
-            cached_errors.push(errors);
-            sheets.push(SourceSheet {
+            let mut output = SourceSheet {
                 name: sheet.name.clone(),
                 has_header: sheet.has_header,
-                columns: sheet
-                    .columns
-                    .iter()
-                    .map(|column| SourceColumn {
-                        name: column.name.clone(),
-                        width: if values_only {
-                            None
-                        } else {
-                            crate::interop_date_format::column_width(
-                                &self.presentation,
-                                &SchemaId::from(sheet.schema_id.clone()),
-                                &FieldId::from(column.field_id.clone()),
-                                column.width,
-                            )
-                        },
-                        number_format: if values_only || profile == OutputProfile::TextCapacity {
-                            None
-                        } else {
-                            document
-                                .schemas
-                                .get(&SchemaId::from(sheet.schema_id.clone()))
-                                .and_then(|schema| {
-                                    schema.fields.get(&FieldId::from(column.field_id.clone()))
-                                })
-                                .and_then(|field| field.number_format.clone())
-                        },
-                    })
-                    .collect(),
+                columns: self.imported_output_columns(sheet, &fields, (values_only, profile)),
                 rows,
                 layout: self.export_imported_visibility(sheet, document, values_only),
-            });
+            };
+            if xlsx {
+                self.add_xlsx_table_rows(
+                    &sheet.schema_id,
+                    fields.iter().map(|field| &field.id),
+                    &mut output,
+                    &mut errors,
+                );
+            }
+            cached_errors.push(errors);
+            workbook.sheets.push(output);
         }
-        let workbook = SourceWorkbook { sheets, ledger: vec![FidelityFinding {
-            category: FidelityCategory::Converted, code: "bound_formula_absolute_a1".into(), location: "workbook".into(),
-            message: "Export is rebuilt from current stable identities and authoritative values. Same-row references export as relative A1 so a spreadsheet fill-down follows the row; other formula references use current absolute worksheet coordinates. Deleted rows are omitted.".into(), blocking: false,
-        }] };
         Ok((workbook, cached_errors))
     }
 }
@@ -4530,7 +4454,6 @@ fn native_budget_active_csv_styles(
 
 fn native_budget_active_csv_rows(
     runtime: &DesignerRuntime,
-    expected_revision: &str,
     document: &Document,
     spec: &CollectionSpec,
     row_styles: &BTreeMap<String, Vec<CellStyle>>,
@@ -4546,23 +4469,18 @@ fn native_budget_active_csv_rows(
             .ok_or_else(|| tracker_error("native Budget active row styles are unavailable"))?;
         let mut cells = Vec::with_capacity(spec.columns.len());
         for (column, style) in spec.columns.iter().zip(styles) {
-            let field = FieldRef::new(entity.id.clone(), column.id.clone());
             let stored = entity.fields.get(&column.id);
             let value = if matches!(stored, Some(Value::Formula(_))) {
-                let projection =
-                    runtime.query_fields(expected_revision, &[field_target(&field)])?;
-                let calculated = projection.fields.first().and_then(|field| {
-                    field
-                        .calculated
-                        .as_ref()
-                        .and_then(super::CalculationProjection::number)
-                });
-                let value = calculated.ok_or_else(|| {
-                    tracker_error(
-                        "native Budget active CSV requires a complete authoritative Number result",
-                    )
-                })?;
-                SourceValue::Number { value }
+                let field = FieldRef::new(entity.id.clone(), column.id.clone());
+                runtime.session.query_fields(&[field])?.value()[0]
+                    .calculated_value
+                    .as_ref()
+                    .and_then(export_calculated_scalar)
+                    .ok_or_else(|| {
+                        tracker_error(
+                            "native Budget active CSV requires a complete authoritative scalar result",
+                        )
+                    })?
             } else {
                 export_scalar(stored)?
             };
@@ -5098,19 +5016,7 @@ impl ExportCell {
     }
 }
 
-/// One exported column's whole range, with the declared type a conditional
-/// criterion needs.
-#[derive(Clone)]
-pub(crate) struct ExportColumn {
-    range: String,
-    field_type: Option<FieldType>,
-}
-
-impl ExportColumn {
-    pub(crate) fn new(range: String, field_type: Option<FieldType>) -> Self {
-        Self { range, field_type }
-    }
-}
+pub(crate) use formula_cells::ExportColumn;
 
 pub(crate) fn export_scalar(value: Option<&Value>) -> Result<SourceValue, DesignerError> {
     match value {
@@ -5142,35 +5048,8 @@ pub(crate) fn export_expression(
         owner,
         addresses,
         columns,
-        &std::collections::BTreeSet::new(),
+        &FormulaOutput::default(),
     )
-}
-
-/// The field a direct reference names, resolved against the formula's owner.
-fn direct_reference(argument: &Expression, owner: &FieldRef) -> Option<FieldRef> {
-    match argument {
-        Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
-            Some(reference.clone())
-        }
-        Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
-            Some(FieldRef::new(owner.entity.clone(), field.clone()))
-        }
-        _ => None,
-    }
-}
-
-/// The references known present in the else branch of `IF(condition, ...)`:
-/// those already known, plus the one `ISBLANK` tested.
-fn guarded_present(
-    condition: &Expression,
-    owner: &FieldRef,
-    present: &std::collections::BTreeSet<FieldRef>,
-) -> std::collections::BTreeSet<FieldRef> {
-    let mut present = present.clone();
-    if let Expression::IsBlank(argument) = condition {
-        present.extend(direct_reference(argument, owner));
-    }
-    present
 }
 
 #[allow(clippy::too_many_lines)] // One arm per closed-world expression node.
@@ -5179,7 +5058,7 @@ fn export_in(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
     match expression {
         Expression::Number(number) => Ok(number.get().to_string()),
@@ -5205,7 +5084,7 @@ fn export_in(
             .ok_or_else(|| tracker_error("formula stable target is outside the export mapping")),
         Expression::ColumnTotal(column) => export_column("SUM", column, columns),
         Expression::ColumnAggregate { function, column } => {
-            export_column_aggregate(*function, column, columns)
+            export_column_aggregate(*function, column, columns, output.compact_binary)
         }
         Expression::Lookup {
             key,
@@ -5215,9 +5094,9 @@ fn export_in(
         } => {
             let (keys, key_type) = export_column_range(key_column, columns)?;
             let (results, _) = export_column_range(result_column, columns)?;
-            let mut key_text = export_in(key, owner, addresses, columns, present)?;
+            let mut key_text = export_in(key, owner, addresses, columns, output)?;
             let optional = direct_reference(key, owner)
-                .filter(|reference| !present.contains(reference))
+                .filter(|reference| !output.present.contains(reference))
                 .and_then(|reference| addresses.get(&reference))
                 .is_some_and(|cell| cell.optional);
             if optional {
@@ -5232,7 +5111,7 @@ fn export_in(
             if let Some(fallback) = if_missing {
                 Ok(format!(
                     "IFNA({lookup},{})",
-                    export_in(fallback, owner, addresses, columns, present)?
+                    export_in(fallback, owner, addresses, columns, output)?
                 ))
             } else {
                 Ok(lookup)
@@ -5241,28 +5120,28 @@ fn export_in(
         Expression::ColumnConditional {
             aggregate,
             criteria,
-        } => export_conditional(aggregate, criteria, owner, addresses, columns, present),
+        } => export_conditional(aggregate, criteria, owner, addresses, columns, output),
         Expression::Add { left, right } => {
-            export_binary(left, "+", right, owner, addresses, columns, present)
+            export_binary(left, "+", right, owner, addresses, columns, output)
         }
         Expression::Subtract { left, right } => {
-            export_binary(left, "-", right, owner, addresses, columns, present)
+            export_binary(left, "-", right, owner, addresses, columns, output)
         }
         Expression::Multiply { left, right } => {
-            export_binary(left, "*", right, owner, addresses, columns, present)
+            export_binary(left, "*", right, owner, addresses, columns, output)
         }
         Expression::Divide { left, right } => {
-            export_binary(left, "/", right, owner, addresses, columns, present)
+            export_binary(left, "/", right, owner, addresses, columns, output)
         }
         Expression::Minimum { left, right } => Ok(format!(
             "MIN({},{})",
-            export_extremum_argument(left, owner, addresses, columns, present)?,
-            export_extremum_argument(right, owner, addresses, columns, present)?
+            export_extremum_argument(left, owner, addresses, columns, output)?,
+            export_extremum_argument(right, owner, addresses, columns, output)?
         )),
         Expression::Maximum { left, right } => Ok(format!(
             "MAX({},{})",
-            export_extremum_argument(left, owner, addresses, columns, present)?,
-            export_extremum_argument(right, owner, addresses, columns, present)?
+            export_extremum_argument(left, owner, addresses, columns, output)?,
+            export_extremum_argument(right, owner, addresses, columns, output)?
         )),
         Expression::Compare {
             operator,
@@ -5275,80 +5154,52 @@ fn export_in(
             owner,
             addresses,
             columns,
-            present,
+            output,
         ),
-        Expression::If {
-            condition,
-            then_value,
-            else_value,
-        } => Ok(format!(
-            "IF({},{},{})",
-            export_in(condition, owner, addresses, columns, present)?,
-            export_in(then_value, owner, addresses, columns, present)?,
-            export_in(
-                else_value,
-                owner,
-                addresses,
-                columns,
-                &guarded_present(condition, owner, present)
-            )?
-        )),
+        expression @ Expression::If { .. } => {
+            formula_cells::export_if(expression, owner, addresses, columns, output)
+        }
         Expression::And(conditions) => {
-            export_function("AND", conditions, owner, addresses, columns, present)
+            export_function("AND", conditions, owner, addresses, columns, output)
         }
         Expression::Or(conditions) => {
-            export_function("OR", conditions, owner, addresses, columns, present)
+            export_function("OR", conditions, owner, addresses, columns, output)
         }
         Expression::Not(condition) => Ok(format!(
             "NOT({})",
-            export_in(condition, owner, addresses, columns, present)?
+            export_in(condition, owner, addresses, columns, output)?
         )),
         Expression::Round { value, digits } => Ok(format!(
             "ROUND({},{digits})",
-            export_in(value, owner, addresses, columns, present)?
+            export_in(value, owner, addresses, columns, output)?
         )),
         Expression::IfError { value, fallback } => Ok(format!(
             "IFERROR({},{})",
-            export_in(value, owner, addresses, columns, present)?,
-            export_in(fallback, owner, addresses, columns, present)?
+            export_in(value, owner, addresses, columns, output)?,
+            export_in(fallback, owner, addresses, columns, output)?
         )),
         Expression::Abs(value) => Ok(format!(
             "ABS({})",
-            export_in(value, owner, addresses, columns, present)?
+            export_in(value, owner, addresses, columns, output)?
         )),
         Expression::RoundUp { value, digits } => Ok(format!(
             "ROUNDUP({},{digits})",
-            export_in(value, owner, addresses, columns, present)?
+            export_in(value, owner, addresses, columns, output)?
         )),
         Expression::RoundDown { value, digits } => Ok(format!(
             "ROUNDDOWN({},{digits})",
-            export_in(value, owner, addresses, columns, present)?
+            export_in(value, owner, addresses, columns, output)?
         )),
-        Expression::DatePart { part, operand } => Ok(format!(
-            "{}({})",
-            part.as_str().to_ascii_uppercase(),
-            export_date_argument(operand, owner, addresses, columns, present)?
-        )),
-        Expression::Weekday {
-            operand,
-            return_type,
-        } => {
-            let operand = export_date_argument(operand, owner, addresses, columns, present)?;
-            if *return_type == 1 {
-                Ok(format!("WEEKDAY({operand})"))
-            } else {
-                Ok(format!("WEEKDAY({operand},{return_type})"))
-            }
+        Expression::DatePart { .. }
+        | Expression::Weekday { .. }
+        | Expression::Days { .. }
+        | Expression::TextLiteral(_)
+        | Expression::TextFormat { .. }
+        | Expression::DateConstructor(_)
+        | Expression::RangeAggregate { .. }
+        | Expression::IsBlank(_) => {
+            formula_cells::export_typed(expression, owner, addresses, columns, output)
         }
-        Expression::Days { end, start } => Ok(format!(
-            "DAYS({},{})",
-            export_date_argument(end, owner, addresses, columns, present)?,
-            export_date_argument(start, owner, addresses, columns, present)?
-        )),
-        Expression::IsBlank(reference) => Ok(format!(
-            "ISBLANK({})",
-            export_in(reference, owner, addresses, columns, present)?
-        )),
     }
 }
 
@@ -5367,11 +5218,11 @@ fn export_date_argument(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
-    let exported = export_in(argument, owner, addresses, columns, present)?;
+    let exported = export_in(argument, owner, addresses, columns, output)?;
     let optional = direct_reference(argument, owner)
-        .filter(|reference| !present.contains(reference))
+        .filter(|reference| !output.present.contains(reference))
         .and_then(|reference| addresses.get(&reference))
         .is_some_and(|cell| cell.optional);
     Ok(if optional {
@@ -5389,11 +5240,13 @@ fn export_extremum_argument(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
-    let exported = export_in(argument, owner, addresses, columns, present)?;
+    let exported = export_in(argument, owner, addresses, columns, output)?;
     Ok(
-        match direct_reference(argument, owner).filter(|reference| !present.contains(reference)) {
+        match direct_reference(argument, owner)
+            .filter(|reference| !output.present.contains(reference))
+        {
             Some(_) => format!("({exported}+0)"),
             None => exported,
         },
@@ -5409,25 +5262,6 @@ fn export_column(
 ) -> Result<String, DesignerError> {
     let (range, _) = export_column_range(column, columns)?;
     Ok(format!("{name}({range})"))
-}
-
-fn export_column_aggregate(
-    function: ColumnAggregateFunction,
-    column: &ColumnRef,
-    columns: &BTreeMap<ColumnRef, ExportColumn>,
-) -> Result<String, DesignerError> {
-    let name = match function {
-        ColumnAggregateFunction::Average => "AVERAGE",
-        ColumnAggregateFunction::Count => "COUNT",
-        // Excel's range MIN/MAX is 0 over an all-blank column where Tachiko's
-        // fails, and import refuses it, so neither exports.
-        ColumnAggregateFunction::Minimum | ColumnAggregateFunction::Maximum => {
-            return Err(tracker_error(
-                "column minimum and maximum are outside the export mapping",
-            ));
-        }
-    };
-    export_column(name, column, columns)
 }
 
 /// The exported range of a column a formula reads, with the declared type the
@@ -5456,7 +5290,7 @@ fn export_conditional(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
     if criteria.is_empty() {
         return Err(tracker_error(
@@ -5483,7 +5317,7 @@ fn export_conditional(
             owner,
             addresses,
             columns,
-            present,
+            output,
         )?;
         arguments.push(range.to_owned());
         arguments.push(criterion);
@@ -5500,7 +5334,7 @@ fn export_criterion(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
     let cell_type = |reference: &FieldRef| {
         addresses
@@ -5538,7 +5372,7 @@ fn export_criterion(
         (ComparisonOperator::Equal, None) => Ok("\"\"".to_owned()),
         (ComparisonOperator::NotEqual, None) => Ok("\"<>\"".to_owned()),
         (ComparisonOperator::Equal, Some(value)) => {
-            export_in(value, owner, addresses, columns, present)
+            export_in(value, owner, addresses, columns, output)
         }
         (_, Some(Expression::Number(number))) => Ok(format!(
             "\"{}{}\"",
@@ -5557,11 +5391,11 @@ fn export_function(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
     let mut exported = Vec::with_capacity(arguments.len());
     for argument in arguments {
-        exported.push(export_in(argument, owner, addresses, columns, present)?);
+        exported.push(export_in(argument, owner, addresses, columns, output)?);
     }
     Ok(format!("{name}({})", exported.join(",")))
 }
@@ -5572,14 +5406,15 @@ fn export_binary(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, ExportCell>,
     columns: &BTreeMap<ColumnRef, ExportColumn>,
-    present: &std::collections::BTreeSet<FieldRef>,
+    output: &FormulaOutput,
 ) -> Result<String, DesignerError> {
-    Ok(format!(
-        "({}{}{})",
-        export_in(left, owner, addresses, columns, present)?,
-        operator,
-        export_in(right, owner, addresses, columns, present)?
-    ))
+    let left_text = export_in(left, owner, addresses, columns, output)?;
+    let right_text = export_in(right, owner, addresses, columns, output)?;
+    Ok(if output.compact_binary {
+        formula_cells::compact_binary(left, operator, right, &left_text, &right_text)
+    } else {
+        format!("({left_text}{operator}{right_text})")
+    })
 }
 
 #[cfg(test)]
@@ -5712,7 +5547,7 @@ mod import_dependency_tests {
             ("a".into(), BTreeSet::from(["value".into(), "total".into()])),
             ("b".into(), BTreeSet::from(["value".into()])),
         ]);
-        let maps = export_a1_maps(&document, &metadata, Some(&referenced));
+        let maps = export_a1_maps(&document, &metadata, Some(&referenced), None);
         assert_eq!(maps.0.len(), 3);
         assert_eq!(maps.1.len(), 2);
         assert_eq!(
@@ -5757,7 +5592,7 @@ mod import_dependency_tests {
                 )
                 .unwrap()
             );
-            let rebuilt = export_a1_maps(&document, &metadata, None);
+            let rebuilt = export_a1_maps(&document, &metadata, None, None);
             for (reference, before) in &maps.0 {
                 let after = &rebuilt.0[reference];
                 assert_eq!(before.absolute(), after.absolute());

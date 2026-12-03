@@ -157,7 +157,7 @@ fn ac3_invalid_v3_trees_are_refused_without_mutation() {
         replace(
             "manifest.json",
             manifest
-                .replace("\"format_version\": 3", "\"format_version\": 4")
+                .replace("\"format_version\": 3", "\"format_version\": 5")
                 .into_bytes(),
         ),
     ));

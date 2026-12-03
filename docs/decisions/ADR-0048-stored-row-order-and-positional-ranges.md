@@ -69,9 +69,16 @@ is there. A position past the end reads as blank and creates nothing, so
 
 - **Range aggregate:** a function (SUM, AVERAGE, COUNT, MIN or MAX) over one field
   from `first_row` to `last_row`, with `first_row <= last_row`. It follows ADR-0047's
-  range rules, and over a declared column the column's own rules.
+  range rules, and over a declared column the column's own rules except for empty
+  positional spans. An empty positional span, including an all-blank span, follows
+  Excel for both declared Number and Auto columns. SUM, COUNT, MIN and MAX return
+  `0`, and AVERAGE gives `division_by_zero` (`#DIV/0!`). Whole-column aggregates
+  keep their existing semantics, including `aggregate_empty` for AVERAGE, MIN and
+  MAX over an empty declared Number column. This scoped amendment is part of [#814].
 - **Position read:** one field at one row, for `=A5` where row 5 doesn't exist. Where
   row 5 does exist, `=A5` binds to the record, as today.
+
+[#814]: https://github.com/nurockplayer/tachiko-work/issues/814
 
 The translator takes the first that's exact: a same-row reference, a whole-column
 aggregate, `[entity.field]`, then these. A reference to a column that doesn't exist
@@ -169,11 +176,13 @@ cleanly and then fails on a declared field stays a validation failure.
 
 ### 8. Format
 
-`rank` follows `schema` and precedes `fields`, omitted when absent. Three Expression
-forms join v3, in the existing `op` and `args` form, as the
-[spec](../specs/roproj-format-v3.md#row-rank-and-positional-references--adr-0048)
-sets out. Older-representation writers refuse any of them, and refuse a ranked
-entity, under ADR-0046.
+`rank` follows `schema` and precedes `fields`, omitted when absent. The
+[v3 spec](../specs/roproj-format-v3.md#row-rank-and-positional-references--adr-0048)
+defines `deleted_reference`. The
+[v4 spec](../specs/roproj-format-v4.md) defines `range_aggregate` under ADR-0050.
+The position-read form remains pending. Writers for older representations
+refuse ranks and expression forms that their target cannot represent, under
+ADR-0046.
 
 ### 9. Fixtures this requires
 

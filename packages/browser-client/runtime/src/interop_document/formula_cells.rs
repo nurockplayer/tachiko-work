@@ -1,4 +1,5 @@
-use tachiko_formula_engine::CellFailureCode;
+use tachiko_formula_engine::{CellFailureCode, FormulaBindError};
+use tachiko_workspace_engine::{ColumnAggregateFunction, WorkspaceError};
 
 use super::{
     A1Geometry, BTreeMap, BTreeSet, DesignerError, DesignerRuntime, Document, EntityId,
@@ -9,6 +10,121 @@ use super::{
 use crate::FormulaCalculationOutcome;
 
 const DELETED_REFERENCE: &str = CellFailureCode::Reference.display();
+const FOOTER_RANGE_VALUE_ONLY: &str = "positional_range_footer_value_only";
+
+#[derive(Default)]
+pub(super) struct FormulaOutput {
+    pub(super) compact_binary: bool,
+    pub(super) present: BTreeSet<FieldRef>,
+}
+
+pub(crate) fn render_expression(
+    expression: &Expression,
+    owner: &FieldRef,
+    addresses: &BTreeMap<FieldRef, super::ExportCell>,
+    columns: &BTreeMap<super::ColumnRef, super::ExportColumn>,
+) -> Result<String, DesignerError> {
+    super::export_in(
+        expression,
+        owner,
+        addresses,
+        columns,
+        &FormulaOutput {
+            compact_binary: true,
+            ..FormulaOutput::default()
+        },
+    )
+}
+
+/// The field a direct reference names, resolved against the formula's owner.
+pub(super) fn direct_reference(argument: &Expression, owner: &FieldRef) -> Option<FieldRef> {
+    match argument {
+        Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
+            Some(reference.clone())
+        }
+        Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
+            Some(FieldRef::new(owner.entity.clone(), field.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// The references known present in the else branch of `IF(condition, ...)`.
+pub(super) fn guarded_present(
+    condition: &Expression,
+    owner: &FieldRef,
+    present: &BTreeSet<FieldRef>,
+) -> BTreeSet<FieldRef> {
+    let mut present = present.clone();
+    if let Expression::IsBlank(argument) = condition {
+        present.extend(direct_reference(argument, owner));
+    }
+    present
+}
+
+pub(super) fn export_if(
+    expression: &Expression,
+    owner: &FieldRef,
+    addresses: &BTreeMap<FieldRef, super::ExportCell>,
+    columns: &BTreeMap<super::ColumnRef, super::ExportColumn>,
+    output: &FormulaOutput,
+) -> Result<String, DesignerError> {
+    let Expression::If {
+        condition,
+        then_value,
+        else_value,
+    } = expression
+    else {
+        unreachable!("IF renderer called with a non-IF expression")
+    };
+    let guarded = FormulaOutput {
+        compact_binary: output.compact_binary,
+        present: guarded_present(condition, owner, &output.present),
+    };
+    Ok(format!(
+        "IF({},{},{})",
+        super::export_in(condition, owner, addresses, columns, output)?,
+        super::export_in(then_value, owner, addresses, columns, output)?,
+        super::export_in(else_value, owner, addresses, columns, &guarded)?,
+    ))
+}
+
+pub(super) fn compact_binary(
+    left: &Expression,
+    operator: &str,
+    right: &Expression,
+    left_text: &str,
+    right_text: &str,
+) -> String {
+    let precedence = match operator {
+        "*" | "/" => 3,
+        "+" | "-" => 2,
+        _ => 1,
+    };
+    let left_text = if binary_precedence(left) < precedence
+        || (precedence == 1 && binary_precedence(left) == 1)
+    {
+        format!("({left_text})")
+    } else {
+        left_text.to_owned()
+    };
+    // Equal-precedence operators parse left to right, so keep right-hand grouping.
+    let right_text = if binary_precedence(right) <= precedence {
+        format!("({right_text})")
+    } else {
+        right_text.to_owned()
+    };
+    format!("{left_text}{operator}{right_text}")
+}
+
+fn binary_precedence(expression: &Expression) -> u8 {
+    match expression {
+        Expression::Compare { .. } => 1,
+        Expression::Add { .. } | Expression::Subtract { .. } => 2,
+        Expression::Multiply { .. } | Expression::Divide { .. } => 3,
+        _ => 4,
+    }
+}
 
 pub(super) fn copy_non_reference_token(
     source: &str,
@@ -23,6 +139,8 @@ pub(super) fn copy_non_reference_token(
         DELETED_REFERENCE.len()
     } else if ch.is_ascii_digit() || ch == '.' {
         number_token_length(rest.as_bytes())
+    } else if ch == '"' {
+        formula_string_length(rest).ok_or_else(|| tracker_error("unterminated formula string"))?
     } else {
         geometry.operator(ch)?;
         ch.len_utf8()
@@ -30,6 +148,17 @@ pub(super) fn copy_non_reference_token(
     output.push_str(&rest[..length]);
     *cursor += length;
     Ok(deleted_reference)
+}
+
+pub(crate) fn formula_string_length(source: &str) -> Option<usize> {
+    let mut cursor = 1;
+    loop {
+        cursor += source[cursor..].find('"')? + 1;
+        if source.as_bytes().get(cursor) != Some(&b'"') {
+            return Some(cursor);
+        }
+        cursor += 1;
+    }
 }
 
 // Keep the spelling of scientific notation through the shared formula parser.
@@ -87,42 +216,78 @@ pub(super) fn prepare_import_formula_maps(
         }
     }
     // Guards wrap existing references. Column ranges still cover every row.
-    export_a1_maps(document, metadata, Some(&referenced))
+    export_a1_maps(document, metadata, Some(&referenced), None)
 }
 
 pub(super) type FormulaCell = (SourceValue, Option<String>, Option<CellFailureCode>);
+
+pub(super) fn cached_type_mismatch(target: &FieldRef) -> DesignerError {
+    WorkspaceError::FormulaBinding {
+        field: target.clone(),
+        source: Box::new(FormulaBindError::TypeMismatch {
+            message: "formula cached value must match the selected column type".into(),
+        }),
+    }
+    .into()
+}
+
+pub(crate) fn export_calculated_scalar(outcome: &FormulaCalculationOutcome) -> Option<SourceValue> {
+    Some(match outcome {
+        FormulaCalculationOutcome::Value(number) => SourceValue::Number {
+            value: number.get(),
+        },
+        FormulaCalculationOutcome::Text(value) => SourceValue::Text {
+            value: value.clone(),
+        },
+        FormulaCalculationOutcome::Boolean(value) => SourceValue::Boolean { value: *value },
+        FormulaCalculationOutcome::Date(date) => SourceValue::Date {
+            value: date.to_string(),
+        },
+        FormulaCalculationOutcome::CellFailure(_)
+        | FormulaCalculationOutcome::Failure(_)
+        | FormulaCalculationOutcome::Unavailable => return None,
+    })
+}
 
 pub(super) fn export_formula_cell(
     runtime: &DesignerRuntime,
     expression: &Expression,
     target: &FieldRef,
     maps: &ExportA1Maps,
-    (profile, values_only): (OutputProfile, bool),
+    (profile, values_only, ledger): (OutputProfile, bool, &mut Vec<FidelityFinding>),
 ) -> Result<FormulaCell, DesignerError> {
     let result = runtime.session.query_fields(std::slice::from_ref(target))?;
-    let (value, error) = match &result.value()[0].calculated_value {
-        Some(FormulaCalculationOutcome::Value(number)) => (
-            SourceValue::Number {
-                value: number.get(),
-            },
-            None,
-        ),
+    let rendered = (!values_only)
+        .then(|| export_expression(expression, target, &maps.0, &maps.1))
+        .transpose();
+    let footer_value_only = matches!(&rendered,
+        Err(DesignerError::ImportedSpreadsheetExport { finding })
+            if finding.code == FOOTER_RANGE_VALUE_ONLY);
+    let (value, error) = match result.value()[0].calculated_value.as_ref() {
         Some(FormulaCalculationOutcome::CellFailure(failure))
-            if !values_only && failure.code == CellFailureCode::Reference =>
+            if !values_only
+                && (failure.code == CellFailureCode::Reference || footer_value_only) =>
         {
             (SourceValue::Empty, Some(failure.code))
         }
-        _ => {
-            return Err(tracker_error(
-                "formula export requires a complete authoritative Number result",
-            ));
-        }
+        outcome => (
+            outcome.and_then(export_calculated_scalar).ok_or_else(|| {
+                tracker_error("formula export requires a complete authoritative scalar result")
+            })?,
+            None,
+        ),
     };
-    if values_only {
-        return Ok((value, None, error));
-    }
-    let formula = export_expression(expression, target, &maps.0, &maps.1)?;
-    if formula.len() > MAX_PROFILE_STRING_BYTES {
+    let formula = match rendered {
+        Err(DesignerError::ImportedSpreadsheetExport { finding }) if footer_value_only => {
+            ledger.push(finding);
+            None
+        }
+        result => result?,
+    };
+    if let Some(formula) = formula
+        .as_ref()
+        .filter(|text| text.len() > MAX_PROFILE_STRING_BYTES)
+    {
         return Err(if profile == OutputProfile::WorkingSize {
             DesignerError::ProjectionTooLarge {
                 actual: formula.len(),
@@ -132,5 +297,315 @@ pub(super) fn export_formula_cell(
             tracker_error("export formula exceeds the bounded reimport authoring profile")
         });
     }
-    Ok((value, Some(formula), error))
+    Ok((value, formula, error))
+}
+
+fn excel_string_literal(value: &str) -> String {
+    format!("\"{}\"", value.replace('"', "\"\""))
+}
+
+pub(super) fn translatable_function(name: &str) -> bool {
+    matches!(
+        name,
+        "MIN"
+            | "MAX"
+            | "IF"
+            | "AND"
+            | "OR"
+            | "NOT"
+            | "ROUND"
+            | "IFERROR"
+            | "YEAR"
+            | "MONTH"
+            | "DAY"
+            | "WEEKDAY"
+            | "DAYS"
+            | "ABS"
+            | "ROUNDUP"
+            | "ROUNDDOWN"
+            | "ISBLANK"
+            | "TEXT"
+            | "DATE"
+    )
+}
+pub(super) fn export_typed(
+    expression: &Expression,
+    owner: &FieldRef,
+    addresses: &BTreeMap<FieldRef, super::ExportCell>,
+    columns: &BTreeMap<super::ColumnRef, super::ExportColumn>,
+    output: &super::FormulaOutput,
+) -> Result<String, DesignerError> {
+    use super::{export_date_argument, export_function, export_in};
+    match expression {
+        Expression::IsBlank(reference) => Ok(format!(
+            "ISBLANK({})",
+            export_in(reference, owner, addresses, columns, output)?
+        )),
+        Expression::RangeAggregate { .. } => render_positional_range(
+            expression,
+            addresses.get(owner),
+            columns,
+            output.compact_binary,
+        ),
+        Expression::DatePart { part, operand } => Ok(format!(
+            "{}({})",
+            part.as_str().to_ascii_uppercase(),
+            export_date_argument(operand, owner, addresses, columns, output)?
+        )),
+        Expression::Weekday {
+            operand,
+            return_type,
+        } => {
+            let operand = export_date_argument(operand, owner, addresses, columns, output)?;
+            if *return_type == 1 {
+                Ok(format!("WEEKDAY({operand})"))
+            } else {
+                Ok(format!("WEEKDAY({operand},{return_type})"))
+            }
+        }
+        Expression::Days { end, start } => Ok(format!(
+            "DAYS({},{})",
+            export_date_argument(end, owner, addresses, columns, output)?,
+            export_date_argument(start, owner, addresses, columns, output)?
+        )),
+        Expression::TextLiteral(text) => Ok(excel_string_literal(text)),
+        Expression::TextFormat { value, format } => Ok(format!(
+            "TEXT({},{})",
+            export_in(value, owner, addresses, columns, output)?,
+            excel_string_literal(format),
+        )),
+        Expression::DateConstructor(arguments) => export_function(
+            "DATE",
+            arguments.as_ref(),
+            owner,
+            addresses,
+            columns,
+            output,
+        ),
+        _ => unreachable!("typed formula node"),
+    }
+}
+
+pub(crate) fn qualified_a1_range(argument: &str) -> (Option<String>, &str) {
+    let argument = argument.trim();
+    match argument.rsplit_once('!') {
+        Some((name, range)) => {
+            let name = name
+                .strip_prefix('\'')
+                .and_then(|name| name.strip_suffix('\''))
+                .unwrap_or(name);
+            (Some(name.replace("''", "'")), range)
+        }
+        None => (None, argument),
+    }
+}
+
+pub(crate) fn vertical_a1_range(range: &str) -> Option<(usize, usize, usize)> {
+    let (first, last) = range.split_once(':')?;
+    let (column, first) = super::parse_a1_address(first.trim()).ok()?;
+    let (last_column, last) = super::parse_a1_address(last.trim()).ok()?;
+    (column == last_column).then_some((column, first, last))
+}
+
+pub(crate) fn stored_a1_span(first: usize, last: usize, header: usize) -> Option<(u32, u32)> {
+    let position = |row: usize| u32::try_from(row.checked_sub(header)?.checked_add(1)?).ok();
+    let (first, last) = (position(first)?, position(last)?);
+    tachiko_workspace_engine::valid_row_span(first, last).then_some((first, last))
+}
+
+pub(crate) fn positional_aggregate_source(
+    address: &str,
+    function: tachiko_workspace_engine::RangeAggregateFunction,
+    (first, last): (u32, u32),
+) -> String {
+    let suffix = function.suffix();
+    format!("[{address}:{suffix}:{first}:{last}]")
+}
+
+pub(super) fn import_positional_aggregate(
+    geometry: &super::ImportA1Geometry<'_>,
+    (argument, current, aggregate): (
+        &str,
+        usize,
+        tachiko_workspace_engine::RangeAggregateFunction,
+    ),
+    document: &Document,
+    references: &mut super::FormulaReferences,
+) -> Result<String, DesignerError> {
+    let (column, first, last) =
+        crate::interop_adapter::positional_range_argument(argument, current, geometry.sources)
+            .ok_or_else(|| tracker_error("aggregate requires a supported vertical data range"))?;
+    let source = &geometry.sources[current];
+    let sheet = &geometry.metadata.sheets[current];
+    let schema = &document.schemas[sheet.schema_id.as_str()];
+    let field = &schema.fields[sheet.columns[column].field_id.as_str()];
+    // The import ordering pass only needs dependencies that are themselves formulas.
+    let rows = sheet.rows.iter().zip(&source.rows);
+    for (row, cells) in rows.take(last as usize).skip(first as usize - 1) {
+        if cells.get(column).is_some_and(|cell| cell.formula.is_some()) {
+            references
+                .cells
+                .insert(FieldRef::new(row.entity_id.clone(), field.id.clone()));
+        }
+    }
+    let address = format!("{}.{}", schema.key, field.key);
+    Ok(positional_aggregate_source(
+        &address,
+        aggregate,
+        (first, last),
+    ))
+}
+
+pub(super) fn aggregate_call<'a>(
+    name: &str,
+    source: &'a str,
+) -> Result<
+    Option<(
+        tachiko_workspace_engine::RangeAggregateFunction,
+        &'a str,
+        usize,
+    )>,
+    DesignerError,
+> {
+    use tachiko_workspace_engine::RangeAggregateFunction as Function;
+    let Some(function) = Function::from_name(name) else {
+        return Ok(None);
+    };
+    let extremum = matches!(function, Function::Min | Function::Max);
+    if !source.starts_with('(') {
+        return Ok(None);
+    }
+    let (argument, consumed) = super::call_argument(source)
+        .ok_or_else(|| tracker_error("unterminated source formula call"))?;
+    Ok((!extremum || a1_range_argument(argument)).then_some((function, argument, consumed)))
+}
+
+fn a1_range_argument(argument: &str) -> bool {
+    let range = argument
+        .rsplit_once('!')
+        .map_or(argument, |(_, range)| range);
+    range.split_once(':').is_some_and(|(first, last)| {
+        super::parse_a1_address(first.trim()).is_ok()
+            && super::parse_a1_address(last.trim()).is_ok()
+    })
+}
+
+fn render_positional_range(
+    expression: &Expression,
+    owner: Option<&super::ExportCell>,
+    columns: &BTreeMap<super::ColumnRef, ExportColumn>,
+    editable: bool,
+) -> Result<String, DesignerError> {
+    let Expression::RangeAggregate {
+        function,
+        column,
+        first_row,
+        last_row,
+    } = expression
+    else {
+        unreachable!("positional range renderer called with a different formula")
+    };
+    if !editable && owner.map(|cell| cell.collection.as_str()) != Some(column.schema.as_str()) {
+        return Err(tracker_error(
+            "XLSX positional ranges must read the same worksheet",
+        ));
+    }
+    let column = columns
+        .get(column)
+        .ok_or_else(|| tracker_error("positional range is outside the export mapping"))?;
+    let (prefix, letters, header) = &column.a1;
+    let first = *header + *first_row as usize;
+    let mut last = *header + *last_row as usize;
+    if !editable && last > tachiko_workspace_engine::MAX_STORED_ROW as usize {
+        return Err(tracker_error("positional range exceeds the XLSX row limit"));
+    }
+    if let Some(footer) = column
+        .footer_row
+        .filter(|row| !editable && (first..=last).contains(row))
+    {
+        if first == footer {
+            return Err(DesignerError::ImportedSpreadsheetExport {
+                finding: FidelityFinding {
+                    category: FidelityCategory::LossyOnExport,
+                    code: FOOTER_RANGE_VALUE_ONLY.into(),
+                    location: owner.expect("XLSX positional range has a mapped owner").absolute(),
+                    message: "The range starts on an exported presentation footer and contains no data rows. The formula exports as its Work result.".into(),
+                    blocking: false,
+                },
+            });
+        }
+        last = footer - 1;
+    }
+    let prefix = if editable { prefix.as_str() } else { "" };
+    Ok(format!(
+        "{}({prefix}{letters}{first}:{letters}{last})",
+        function.suffix().to_ascii_uppercase(),
+    ))
+}
+
+pub(super) fn export_column_aggregate(
+    function: ColumnAggregateFunction,
+    column: &super::ColumnRef,
+    columns: &BTreeMap<super::ColumnRef, ExportColumn>,
+    editable: bool,
+) -> Result<String, DesignerError> {
+    let name = match function {
+        ColumnAggregateFunction::Average => "AVERAGE",
+        ColumnAggregateFunction::Count => "COUNT",
+        // Excel's range MIN/MAX is 0 over an all-blank column where Tachiko's
+        // fails, and import refuses it, so neither exports.
+        ColumnAggregateFunction::Minimum if editable => "MIN",
+        ColumnAggregateFunction::Maximum if editable => "MAX",
+        ColumnAggregateFunction::Minimum | ColumnAggregateFunction::Maximum => {
+            return Err(tracker_error(
+                "column minimum and maximum are outside the export mapping",
+            ));
+        }
+    };
+    super::export_column(name, column, columns)
+}
+
+/// One exported column's whole range, with the declared type a conditional
+/// criterion needs.
+#[derive(Clone)]
+pub(crate) struct ExportColumn {
+    pub(super) range: String,
+    pub(super) field_type: Option<FieldType>,
+    a1: (String, String, usize),
+    footer_row: Option<usize>,
+}
+
+impl ExportColumn {
+    pub(crate) fn for_grid(
+        quoted_sheet: &str,
+        letters: &str,
+        (header_row, whole_rows): (usize, usize),
+        field_type: Option<FieldType>,
+    ) -> Self {
+        let prefix = if quoted_sheet.is_empty() {
+            String::new()
+        } else {
+            format!("'{quoted_sheet}'!")
+        };
+        let range = if whole_rows == 0 {
+            String::new()
+        } else {
+            format!(
+                "{prefix}${letters}${}:${letters}${}",
+                header_row + 1,
+                header_row + whole_rows,
+            )
+        };
+        Self {
+            range,
+            field_type,
+            a1: (prefix, letters.to_owned(), header_row),
+            footer_row: None,
+        }
+    }
+
+    pub(crate) fn with_footer(mut self, data_rows: usize, has_footer: bool) -> Self {
+        self.footer_row = has_footer.then_some(self.a1.2 + data_rows + 1);
+        self
+    }
 }

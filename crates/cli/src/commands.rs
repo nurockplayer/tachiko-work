@@ -10,15 +10,15 @@ use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tachiko_storage::{
-    FormatError, canonicalize_roproj, compare_verified_package_with_roproj, decode_roproj_v1,
-    decode_roproj_v3, load, load_roproj_v1_or_v3, materialize_roproj, publish_canonicalized_roproj,
+    FormatError, canonicalize_roproj, compare_verified_package_with_roproj, decode_roproj_current,
+    decode_roproj_v1, load, load_roproj_v1_or_v3, materialize_roproj, publish_canonicalized_roproj,
     publish_portable_package_from_roproj, publish_unpacked_roproj, read_portable_package,
     read_portable_package_source, to_canonical_string,
 };
 use tachiko_workspace_engine::analysis_operations::{
-    AnalysisDefinition, AnalysisDerivation, AnalysisFailure, AnalysisGroupKey, AnalysisOutcome,
-    AnalysisPredicate, AnalysisPredicateOperator, AnalysisProjection, AnalysisResultRequest,
-    AnalysisResultValue, NumericAggregateOutcome, PredicateOperand,
+    AnalysisDerivation, AnalysisFailure, AnalysisGroupKey, AnalysisOutcome, AnalysisPredicate,
+    AnalysisPredicateOperator, AnalysisProjection, AnalysisResultRequest, AnalysisResultValue,
+    NumericAggregateOutcome, PredicateOperand,
 };
 use tachiko_workspace_engine::{
     CalculationFailure, ColumnFailure, Document, EditPreview, ExpressionComplexityError,
@@ -47,8 +47,12 @@ use tachiko_workspace_engine::{
 use thiserror::Error;
 use uuid::Uuid;
 
+mod analysis_failure_kind;
 mod analysis_predicate;
+mod analysis_query_input;
 mod metric_incomplete;
+#[path = "schema_field_change_output.rs"]
+mod schema_field_change_output;
 
 struct UuidV7Generator {
     document_override: Option<String>,
@@ -188,7 +192,7 @@ pub fn canonicalize_roproject(input: &Path, output: &Path) -> Result<String, Com
 pub fn pack_roproject(input: &Path, output: &Path) -> Result<String, CommandError> {
     ensure_distinct_paths(input, output)?;
     let tree = read_portable_package_source(input)?;
-    let document = decode_roproj_v3(&tree)?;
+    let document = decode_roproj_current(&tree)?;
     validate_semantics(&document)?;
     publish_portable_package_from_roproj(input, output, &tree)?;
     Ok(format!("packed {}\n", output.display()))
@@ -197,7 +201,7 @@ pub fn pack_roproject(input: &Path, output: &Path) -> Result<String, CommandErro
 pub fn unpack_roproject(input: &Path, output: &Path) -> Result<String, CommandError> {
     ensure_distinct_paths(input, output)?;
     let package = read_portable_package(input)?;
-    let document = decode_roproj_v3(package.tree())?;
+    let document = decode_roproj_current(package.tree())?;
     validate_semantics(&document)?;
     publish_unpacked_roproj(output, &package)?;
     Ok(format!("unpacked {}\n", output.display()))
@@ -208,10 +212,10 @@ pub fn compare_roproject_package(
     tracked_path: &Path,
 ) -> Result<String, CommandError> {
     let package = read_portable_package(package_path)?;
-    let package_document = decode_roproj_v3(package.tree())?;
+    let package_document = decode_roproj_current(package.tree())?;
     validate_semantics(&package_document)?;
     let tracked = read_portable_package_source(tracked_path)?;
-    let tracked_document = decode_roproj_v3(&tracked)?;
+    let tracked_document = decode_roproj_current(&tracked)?;
     validate_semantics(&tracked_document)?;
     compare_verified_package_with_roproj(&package, &tracked)?;
     Ok(format!(
@@ -364,22 +368,27 @@ pub fn analyze_validation(
     ))
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct AnalysisQueryInput<'a> {
+    pub(super) schema: &'a str,
+    pub(super) entities: &'a [String],
+    pub(super) predicates: &'a [String],
+    pub(super) group_by: Option<&'a str>,
+    pub(super) results: &'a [String],
+}
+
 /// Run the provisional bounded typed Analysis Query adapter.
 ///
 /// All request syntax and the disclosure-independent envelope are admitted
 /// before either source is loaded. Semantic failures returned by the engine
 /// remain successful structured JSON so callers never receive a partial
 /// projection.
-pub fn analyze_query(
+pub(super) fn analyze_query(
     path: &Path,
-    schema: &str,
-    entities: &[String],
-    predicates: &[String],
-    group_by: Option<&str>,
-    results: &[String],
+    input: AnalysisQueryInput<'_>,
     compare: Option<&Path>,
 ) -> Result<String, CommandError> {
-    let definition = parse_analysis_definition(schema, entities, predicates, group_by, results)?;
+    let definition = analysis_query_input::parse_definition(input)?;
     definition
         .admit_envelope()
         .map_err(tachiko_workspace_engine::analysis_operations::AnalysisOperationError::from)?;
@@ -418,56 +427,6 @@ pub fn analyze_query(
         analysis_result_output(&result)
     };
     canonical_output(&output)
-}
-
-fn parse_analysis_definition(
-    schema: &str,
-    entities: &[String],
-    predicates: &[String],
-    group_by: Option<&str>,
-    results: &[String],
-) -> Result<AnalysisDefinition, CommandError> {
-    let schema = tachiko_workspace_engine::SchemaId::from(parse_analysis_id("schema", schema)?);
-    let narrowing = if entities.is_empty() {
-        None
-    } else {
-        Some(
-            entities
-                .iter()
-                .map(|entity| {
-                    parse_analysis_id("entity", entity)
-                        .map(tachiko_workspace_engine::EntityId::from)
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        )
-    };
-    let predicates = predicates
-        .iter()
-        .map(|predicate| parse_analysis_predicate(predicate))
-        .collect::<Result<Vec<_>, _>>()?;
-    let group_by = group_by
-        .map(|field| {
-            parse_analysis_id("group-by", field).map(tachiko_workspace_engine::FieldId::from)
-        })
-        .transpose()?;
-    let results = results
-        .iter()
-        .map(|result| parse_analysis_result(result))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(AnalysisDefinition::new(
-        schema, narrowing, predicates, group_by, results,
-    ))
-}
-
-fn parse_analysis_id(kind: &'static str, value: &str) -> Result<String, CommandError> {
-    if value.is_empty() {
-        return Err(CommandError::InvalidAnalysisSyntax {
-            kind,
-            value: value.to_owned(),
-            expected: "a non-empty stable ID",
-        });
-    }
-    Ok(value.to_owned())
 }
 
 pub fn set_document(
@@ -740,22 +699,12 @@ fn schema_change_output(change: &SemanticChange) -> serde_json::Value {
             schema,
             field,
             definition,
-        } => json!({
-            "kind": "schema_field_added",
-            "schema": schema,
-            "field": field,
-            "definition": definition,
-        }),
+        } => schema_field_change_output::output("schema_field_added", schema, field, definition),
         SemanticChange::SchemaFieldRemoved {
             schema,
             field,
             definition,
-        } => json!({
-            "kind": "schema_field_removed",
-            "schema": schema,
-            "field": field,
-            "definition": definition,
-        }),
+        } => schema_field_change_output::output("schema_field_removed", schema, field, definition),
         SemanticChange::SchemaFieldChanged {
             schema,
             field,
@@ -1269,31 +1218,27 @@ fn analysis_failure_output(failure: &AnalysisFailure) -> serde_json::Value {
         AnalysisFailure::IncoherentCandidateIdentity { key, entity } => {
             json!({ "kind": "incoherent_candidate_identity", "key": key, "entity": entity })
         }
-        AnalysisFailure::InvalidPredicateType { field, declared } => {
-            json!({ "kind": "invalid_predicate_type", "field": field, "declared": declared })
-        }
-        AnalysisFailure::InvalidMetricType { field, declared } => {
-            json!({ "kind": "invalid_metric_type", "field": field, "declared": declared })
+        AnalysisFailure::InvalidPredicateType { field, declared }
+        | AnalysisFailure::InvalidMetricType { field, declared } => {
+            json!({ "kind": analysis_failure_kind::invalid_kind(failure), "field": field, "declared": declared })
         }
         AnalysisFailure::InvalidPredicateValue {
             entity,
             field,
             actual,
+        }
+        | AnalysisFailure::InvalidGroupValue {
+            entity,
+            field,
+            actual,
         } => {
-            json!({ "kind": "invalid_predicate_value", "entity": entity, "field": field, "actual": analysis_value_kind_name(*actual) })
+            json!({ "kind": analysis_failure_kind::invalid_kind(failure), "entity": entity, "field": field, "actual": analysis_value_kind_name(*actual) })
         }
         AnalysisFailure::MissingGroupValue { entity, field } => {
             json!({ "kind": "missing_group_value", "entity": entity, "field": field })
         }
         AnalysisFailure::FormulaGroupingUnsupported { field } => {
             json!({ "kind": "formula_grouping_unsupported", "field": field })
-        }
-        AnalysisFailure::InvalidGroupValue {
-            entity,
-            field,
-            actual,
-        } => {
-            json!({ "kind": "invalid_group_value", "entity": entity, "field": field, "actual": analysis_value_kind_name(*actual) })
         }
         AnalysisFailure::CalculationFailed { field, failure } => {
             json!({ "kind": "calculation_failed", "field": field, "failure": failure.as_ref().map(calculation_failure_output) })

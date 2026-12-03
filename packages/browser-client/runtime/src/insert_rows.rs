@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use super::row_removal::{RowChange, rewrite_formulas};
 use super::{
     CapacityLimit, CollectionSpec, DesignerError, DesignerRuntime, Entity, FieldId, FieldRef,
     PublicationProjection, RowIds, RowInitializer, RowPosition, SchemaId, SemanticCommand,
@@ -44,8 +45,17 @@ impl DesignerRuntime {
             ));
         }
         let index = insertion_index(&spec, position)?;
-        let fills = column_fill_formulas(document, &spec);
+        let mut fills = column_fill_formulas(document, &spec);
         let values = row_initializer_values(&spec, initializers, &fills)?;
+        let change = position.map(|_| RowChange::Insert {
+            position: u32::try_from(index + 1).expect("bounded table position"),
+            count: u32::try_from(count).expect("bounded insertion count"),
+        });
+        if let Some(change) = &change {
+            for formula in fills.values_mut() {
+                change.rewrite_formula(formula, collection);
+            }
+        }
         let mut allocated = BTreeSet::new();
         let mut row_ids = RowIds::new(&self.row_namespace, self.row_serial, "native_table_row");
         let mut rows = (0..count)
@@ -55,23 +65,36 @@ impl DesignerRuntime {
         let typed = values.keys().cloned().collect::<BTreeSet<_>>();
         rows[0].fields.extend(values);
         fill_new_rows(document, &[], &fills, &mut rows, &vec![typed; count]);
-        let (mut forward, mut inverse) = tachiko_workspace_engine::row_order::plan_insertion(
-            document,
-            &schema.id,
-            &mut rows,
-            index,
-            position.is_some(),
-        );
-        for entity in rows {
-            inverse.push(SemanticCommand::RemoveEntity {
-                entity: entity.id.clone(),
-            });
-            forward.push(SemanticCommand::AppendEntity { entity });
-        }
+        let (forward, inverse) = row_commands(document, &spec, (index, change.as_ref()), rows)?;
         let publication = self.record_input_edit(expected, forward, inverse, displays)?;
         self.row_serial = row_ids.serial();
         Ok(publication)
     }
+}
+
+fn row_commands(
+    document: &super::Document,
+    spec: &CollectionSpec,
+    (index, change): (usize, Option<&RowChange<'_>>),
+    mut rows: Vec<Entity>,
+) -> Result<(Vec<SemanticCommand>, Vec<SemanticCommand>), DesignerError> {
+    let (mut forward, mut inverse) = tachiko_workspace_engine::row_order::plan_insertion(
+        document,
+        &SchemaId::from(spec.summary.id.as_str()),
+        &mut rows,
+        index,
+        change.is_some(),
+    );
+    if let Some(change) = change {
+        rewrite_formulas(document, spec, change, &mut forward, &mut inverse)?;
+    }
+    for entity in rows {
+        inverse.push(SemanticCommand::RemoveEntity {
+            entity: entity.id.clone(),
+        });
+        forward.push(SemanticCommand::AppendEntity { entity });
+    }
+    Ok((forward, inverse))
 }
 
 fn validate_count(

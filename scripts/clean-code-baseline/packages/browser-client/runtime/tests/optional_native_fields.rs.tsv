@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	packages/browser-client/runtime/tests/optional_native_fields.rs	blank_editability_matches_native_authoring_for_imported_collections allow(clippy::too_many_lines)	1

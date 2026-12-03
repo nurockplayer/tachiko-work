@@ -1,0 +1,2 @@
+rule	path	item	ceiling
+reason	crates/workspace-engine/tests/issue_523_definition_batch_acceptance.rs	Outcome allow(clippy::large_enum_variant)	1

@@ -1,23 +1,26 @@
-use tachiko_semantic_core::{ColumnRef, CriterionCell, EntityId, FieldRef, Value};
+use tachiko_semantic_core::{CriterionCell, EntityId, FieldId, FieldRef, Value};
 
-use super::ValueStore;
+use super::{CalculatedValue, ValueStore};
 
-// A missing numeric result or unsupported reference requires the full walk.
 pub(super) fn criterion_cell<'a>(
     value: &'a Value,
     entity_id: &EntityId,
-    column: &ColumnRef,
-    values: &impl ValueStore,
-) -> Option<CriterionCell<'a>> {
-    match value {
+    field: &FieldId,
+    values: &'a impl ValueStore,
+) -> Result<Option<CriterionCell<'a>>, FieldRef> {
+    Ok(Some(match value {
         Value::Number(_) | Value::Formula(_) => {
-            let reference = FieldRef::new(entity_id.clone(), column.field.clone());
-            let value = values.number_value(&reference)?;
-            Some(CriterionCell::Number(value.get()))
+            let reference = FieldRef::new(entity_id.clone(), field.clone());
+            match values.calculated_value(&reference).ok_or(reference)? {
+                CalculatedValue::Number(value) => CriterionCell::Number(value.get()),
+                CalculatedValue::Text(value) => CriterionCell::Text(value),
+                CalculatedValue::Boolean(value) => CriterionCell::Boolean(*value),
+                CalculatedValue::Date(value) => CriterionCell::Date(*value),
+            }
         }
-        Value::Text(text) => Some(CriterionCell::Text(text)),
-        Value::Boolean(boolean) => Some(CriterionCell::Boolean(*boolean)),
-        Value::Date(date) => Some(CriterionCell::Date(*date)),
-        Value::Reference(_) => None,
-    }
+        Value::Text(text) => CriterionCell::Text(text),
+        Value::Boolean(boolean) => CriterionCell::Boolean(*boolean),
+        Value::Date(date) => CriterionCell::Date(*date),
+        Value::Reference(_) => return Ok(None),
+    }))
 }

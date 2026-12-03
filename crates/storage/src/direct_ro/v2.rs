@@ -11,6 +11,12 @@ use tachiko_semantic_core::{
 
 mod dto_expression_validation;
 mod expression_children;
+mod expression_members;
+
+use expression_members::{
+    write_argument_list, write_binary, write_column_aggregate, write_column_total, write_compare,
+    write_field_ref, write_if, write_if_error, write_round, write_same_row_ref, write_unary,
+};
 
 pub(crate) const FORMAT_VERSION: u32 = 2;
 
@@ -598,12 +604,10 @@ impl ExpressionV2 {
                 value: Box::new(Self::from_semantic(value)),
                 digits: *digits,
             }),
-            Expression::DatePart { .. } | Expression::Weekday { .. } | Expression::Days { .. } => {
-                unreachable!("date functions are refused by direct .ro/v2 validation")
-            }
             Expression::IsBlank(expression) => {
                 Self::IsBlank(Box::new(Self::from_semantic(expression)))
             }
+            _ => unreachable!("typed functions are refused by direct .ro/v2 validation"),
         }
     }
 
@@ -969,7 +973,6 @@ fn write_value(output: &mut String, value: &ValueV2, indent: usize) -> Result<()
     Ok(())
 }
 
-#[allow(clippy::too_many_lines)] // One closed-world expression writer keeps the canonical wire shape visible.
 fn write_expression(
     output: &mut String,
     expression: &ExpressionV2,
@@ -982,34 +985,18 @@ fn write_expression(
             member_number(output, indent + 1, "args", *number, false)?;
         }
         ExpressionV2::Reference(reference) => {
-            member_string(output, indent + 1, "op", "reference", true)?;
-            member_prefix(output, indent + 1, "args")?;
-            write_field_ref(output, reference, indent + 1)?;
+            write_field_ref(output, indent, "reference", reference)?;
         }
         ExpressionV2::SameRowReference(field) => {
-            member_string(output, indent + 1, "op", "same_row_reference", true)?;
-            member_string(output, indent + 1, "args", field, false)?;
+            write_same_row_ref(output, indent, "same_row_reference", field)?;
         }
         ExpressionV2::AnchoredReference(reference) => {
-            member_string(output, indent + 1, "op", "anchored_reference", true)?;
-            member_prefix(output, indent + 1, "args")?;
-            write_field_ref(output, reference, indent + 1)?;
+            write_field_ref(output, indent, "anchored_reference", reference)?;
         }
         ExpressionV2::AnchoredSameRowReference(field) => {
-            member_string(
-                output,
-                indent + 1,
-                "op",
-                "anchored_same_row_reference",
-                true,
-            )?;
-            member_string(output, indent + 1, "args", field, false)?;
+            write_same_row_ref(output, indent, "anchored_same_row_reference", field)?;
         }
-        ExpressionV2::ColumnTotal(column) => {
-            member_string(output, indent + 1, "op", "column_total", true)?;
-            member_prefix(output, indent + 1, "args")?;
-            write_column_ref(output, column, indent + 1)?;
-        }
+        ExpressionV2::ColumnTotal(column) => write_column_total(output, indent, column)?,
         ExpressionV2::ColumnAggregate(args) => write_column_aggregate(output, args, indent)?,
         ExpressionV2::Add(args) => write_binary(output, indent, "add", args)?,
         ExpressionV2::Subtract(args) => write_binary(output, indent, "subtract", args)?,
@@ -1017,185 +1004,18 @@ fn write_expression(
         ExpressionV2::Divide(args) => write_binary(output, indent, "divide", args)?,
         ExpressionV2::Minimum(args) => write_binary(output, indent, "minimum", args)?,
         ExpressionV2::Maximum(args) => write_binary(output, indent, "maximum", args)?,
-        ExpressionV2::Compare(args) => {
-            member_string(output, indent + 1, "op", "compare", true)?;
-            member_prefix(output, indent + 1, "args")?;
-            output.push_str("{\n");
-            member_string(output, indent + 2, "operator", &args.operator, true)?;
-            write_expression_member(output, indent + 2, "left", &args.left, true)?;
-            write_expression_member(output, indent + 2, "right", &args.right, false)?;
-            push_indent(output, indent + 1);
-            output.push('}');
-        }
-        ExpressionV2::If(args) => {
-            member_string(output, indent + 1, "op", "if", true)?;
-            member_prefix(output, indent + 1, "args")?;
-            output.push_str("{\n");
-            write_expression_member(output, indent + 2, "condition", &args.condition, true)?;
-            write_expression_member(output, indent + 2, "then_value", &args.then_value, true)?;
-            write_expression_member(output, indent + 2, "else_value", &args.else_value, false)?;
-            push_indent(output, indent + 1);
-            output.push('}');
-        }
-        ExpressionV2::IfError(args) => {
-            member_string(output, indent + 1, "op", "if_error", true)?;
-            member_prefix(output, indent + 1, "args")?;
-            output.push_str("{\n");
-            write_expression_member(output, indent + 2, "value", &args.value, true)?;
-            write_expression_member(output, indent + 2, "fallback", &args.fallback, false)?;
-            push_indent(output, indent + 1);
-            output.push('}');
-        }
-        ExpressionV2::And(arguments) | ExpressionV2::Or(arguments) => {
-            let op = if matches!(expression, ExpressionV2::And(_)) {
-                "and"
-            } else {
-                "or"
-            };
-            member_string(output, indent + 1, "op", op, true)?;
-            member_prefix(output, indent + 1, "args")?;
-            output.push_str("[\n");
-            for (index, argument) in arguments.iter().enumerate() {
-                push_indent(output, indent + 2);
-                write_expression(output, argument, indent + 2)?;
-                if index + 1 < arguments.len() {
-                    output.push(',');
-                }
-                output.push('\n');
-            }
-            push_indent(output, indent + 1);
-            output.push(']');
-        }
-        ExpressionV2::Not(value) | ExpressionV2::Abs(value) | ExpressionV2::IsBlank(value) => {
-            let op = if matches!(expression, ExpressionV2::Not(_)) {
-                "not"
-            } else if matches!(expression, ExpressionV2::Abs(_)) {
-                "abs"
-            } else {
-                "is_blank"
-            };
-            member_string(output, indent + 1, "op", op, true)?;
-            member_prefix(output, indent + 1, "args")?;
-            write_expression(output, value, indent + 1)?;
-        }
-        ExpressionV2::Round(args) => {
-            member_string(output, indent + 1, "op", "round", true)?;
-            member_prefix(output, indent + 1, "args")?;
-            output.push_str("{\n");
-            write_expression_member(output, indent + 2, "value", &args.value, true)?;
-            member_number(output, indent + 2, "digits", f64::from(args.digits), false)?;
-            output.push('\n');
-            push_indent(output, indent + 1);
-            output.push('}');
-        }
-        ExpressionV2::RoundUp(args) => {
-            member_string(output, indent + 1, "op", "round_up", true)?;
-            member_prefix(output, indent + 1, "args")?;
-            output.push_str("{\n");
-            write_expression_member(output, indent + 2, "value", &args.value, true)?;
-            member_number(output, indent + 2, "digits", f64::from(args.digits), false)?;
-            output.push('\n');
-            push_indent(output, indent + 1);
-            output.push('}');
-        }
-        ExpressionV2::RoundDown(args) => {
-            member_string(output, indent + 1, "op", "round_down", true)?;
-            member_prefix(output, indent + 1, "args")?;
-            output.push_str("{\n");
-            write_expression_member(output, indent + 2, "value", &args.value, true)?;
-            member_number(output, indent + 2, "digits", f64::from(args.digits), false)?;
-            output.push('\n');
-            push_indent(output, indent + 1);
-            output.push('}');
-        }
+        ExpressionV2::Compare(args) => write_compare(output, indent, args)?,
+        ExpressionV2::If(args) => write_if(output, indent, args)?,
+        ExpressionV2::IfError(args) => write_if_error(output, indent, args)?,
+        ExpressionV2::And(arguments) => write_argument_list(output, indent, "and", arguments)?,
+        ExpressionV2::Or(arguments) => write_argument_list(output, indent, "or", arguments)?,
+        ExpressionV2::Not(value) => write_unary(output, indent, "not", value)?,
+        ExpressionV2::Abs(value) => write_unary(output, indent, "abs", value)?,
+        ExpressionV2::IsBlank(value) => write_unary(output, indent, "is_blank", value)?,
+        ExpressionV2::Round(args) => write_round(output, indent, "round", args)?,
+        ExpressionV2::RoundUp(args) => write_round(output, indent, "round_up", args)?,
+        ExpressionV2::RoundDown(args) => write_round(output, indent, "round_down", args)?,
     }
-    output.push('\n');
-    push_indent(output, indent);
-    output.push('}');
-    Ok(())
-}
-
-fn write_expression_member(
-    output: &mut String,
-    indent: usize,
-    name: &str,
-    expression: &ExpressionV2,
-    comma: bool,
-) -> Result<(), CodecError> {
-    member_prefix(output, indent, name)?;
-    write_expression(output, expression, indent)?;
-    if comma {
-        output.push(',');
-    }
-    output.push('\n');
-    Ok(())
-}
-
-fn write_binary(
-    output: &mut String,
-    indent: usize,
-    operator: &str,
-    args: &BinaryArgsV2,
-) -> Result<(), CodecError> {
-    member_string(output, indent + 1, "op", operator, true)?;
-    member_prefix(output, indent + 1, "args")?;
-    output.push_str("{\n");
-    member_prefix(output, indent + 2, "left")?;
-    write_expression(output, &args.left, indent + 2)?;
-    output.push_str(",\n");
-    member_prefix(output, indent + 2, "right")?;
-    write_expression(output, &args.right, indent + 2)?;
-    output.push('\n');
-    push_indent(output, indent + 1);
-    output.push('}');
-    Ok(())
-}
-
-fn write_field_ref(
-    output: &mut String,
-    reference: &FieldRefV2,
-    indent: usize,
-) -> Result<(), CodecError> {
-    output.push_str("{\n");
-    member_string(output, indent + 1, "entity", &reference.entity, true)?;
-    member_string(output, indent + 1, "field", &reference.field, false)?;
-    output.push('\n');
-    push_indent(output, indent);
-    output.push('}');
-    Ok(())
-}
-
-fn write_column_aggregate(
-    output: &mut String,
-    args: &ColumnAggregateArgsV2,
-    indent: usize,
-) -> Result<(), CodecError> {
-    member_string(output, indent + 1, "op", "column_aggregate", true)?;
-    member_prefix(output, indent + 1, "args")?;
-    output.push_str("{\n");
-    member_string(
-        output,
-        indent + 2,
-        "function",
-        args.function.wire_name(),
-        true,
-    )?;
-    member_prefix(output, indent + 2, "column")?;
-    write_column_ref(output, &args.column, indent + 2)?;
-    output.push('\n');
-    push_indent(output, indent + 1);
-    output.push('}');
-    Ok(())
-}
-
-fn write_column_ref(
-    output: &mut String,
-    column: &ColumnRefV2,
-    indent: usize,
-) -> Result<(), CodecError> {
-    output.push_str("{\n");
-    member_string(output, indent + 1, "schema", &column.schema, true)?;
-    member_string(output, indent + 1, "field", &column.field, false)?;
     output.push('\n');
     push_indent(output, indent);
     output.push('}');

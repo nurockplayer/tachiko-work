@@ -6,7 +6,10 @@
 //! stateless order (blanks last, entity-id tie-break), every filter kind, the
 //! cache invalidation on publication, the reply byte cap, and the typed
 //! `use_window_query` refusal above 1,000 rows.
-#![allow(clippy::too_many_lines)] // One fixture and its independent oracle stay together.
+#![allow(
+    clippy::too_many_lines,
+    reason = "Keep the shared fixture with the window projection oracle and refusal cases."
+)]
 
 use std::collections::BTreeMap;
 

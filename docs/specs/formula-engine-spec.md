@@ -45,6 +45,8 @@ rounding, percent, and blank forms below. The language contains:
 - same-row references in `[.field]` form (see
   [Same-row references](#same-row-references));
 - column aggregates `[schema.field:average]`, `:count`, `:min`, and `:max`;
+- positional range aggregates such as `[schema.field:min:1:3]` (see
+  [Positional range aggregates](#positional-range-aggregates));
 - column totals in `[schema.field:total]` form (see
   [Column totals](#column-totals));
 - binary `+`, `-`, `*`, and `/` with standard precedence;
@@ -142,6 +144,18 @@ smallest and largest present values. A failed or non-Number contributor causes
 `failed_dependencies`. The failure names the first failed contributor of each
 column, in entity order, not every one. Average, min, and max over no present
 values fail with `aggregate_empty`.
+
+### Positional range aggregates
+
+`[schema.field:min:1:3]` reads one field over inclusive, one-based stored row
+positions. A1 notation such as `MIN(B2:B4)` maps to these positions after
+accounting for the header. Positions beyond the last stored row read as blank.
+The supported functions are SUM, AVERAGE, COUNT, MIN and MAX.
+
+For both declared Number and Auto columns, an empty or all-blank positional
+range gives `0` for SUM, COUNT, MIN and MAX and `division_by_zero` (`#DIV/0!`)
+for AVERAGE. Whole-column AVERAGE, MIN and MAX over an empty declared Number
+column give `aggregate_empty`.
 
 ### Conditional aggregates
 
@@ -448,6 +462,16 @@ Frozen `.roproj/v1/v2` and legacy direct `.ro/v1` refuse them. XLSX formulas use
 IF/IFERROR/AND/OR/NOT/ROUND/ABS/ROUNDUP/ROUNDDOWN/ISBLANK and the same comparison operators; percent literals
 may be written as their equivalent Number. Existing arithmetic, binary min/max,
 and same-row references retain their meanings and bounds.
+
+### Typed Excel functions in v4
+
+Double-quoted text literals use doubled quotes for a quote inside the value.
+`IF` can return Text from either branch. A comparison with a text literal or
+`TEXT` result supports `=` and `<>`, including against a declared Text cell.
+Text equality uses Unicode lowercase folding. `TEXT(value, "format")` formats
+a Number or Date as Text, and `DATE(year, month, day)` returns a Date. A
+declared target checks the calculated type. The [v4 DTO delta](roproj-format-v4.md)
+lists the supported format codes and date rules.
 
 ## Deterministic Number contract
 

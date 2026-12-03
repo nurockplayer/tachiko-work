@@ -1,0 +1,5 @@
+rule	path	item	ceiling
+reason	packages/browser-client/runtime/src/capacity_bench.rs	capacity_formula_count_sweep allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/capacity_bench.rs	capacity_stage_a_baseline allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/capacity_bench.rs	qualify_working_size_edits allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/capacity_bench.rs	qualify_working_size_shape allow(clippy::too_many_lines)	1

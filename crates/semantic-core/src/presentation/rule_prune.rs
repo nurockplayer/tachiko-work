@@ -9,9 +9,9 @@ pub(super) fn node_references_survive_prune(
         Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
             schema.fields.contains_key(field)
         }
-        Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
-            column_exists(document, column)
-        }
+        Expression::ColumnTotal(column)
+        | Expression::ColumnAggregate { column, .. }
+        | Expression::RangeAggregate { column, .. } => column_exists(document, column),
         Expression::Lookup {
             key_column,
             result_column,

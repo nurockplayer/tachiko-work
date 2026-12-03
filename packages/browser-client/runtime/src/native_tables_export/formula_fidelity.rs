@@ -26,7 +26,7 @@ pub(super) fn export_formula(
     (location, live_lookup): (&str, bool),
 ) -> Result<String, String> {
     let owner_type = field_type(document, owner);
-    if *owner_type == FieldType::Date {
+    if *owner_type == FieldType::Date && !matches!(expression, Expression::DateConstructor(_)) {
         return Err("Date formula definitions are outside the native XLSX formula grammar".into());
     }
     if let Some(reason) = value_only_reason(
@@ -41,6 +41,7 @@ pub(super) fn export_formula(
     let text =
         export_expression(expression, owner, addresses, columns).map_err(|error| match error {
             crate::DesignerError::InvalidTrackerOperation { message } => message,
+            crate::DesignerError::ImportedSpreadsheetExport { finding } => finding.message,
             error => error.to_string(),
         })?;
     if text.len() > crate::MAX_PROFILE_STRING_BYTES {

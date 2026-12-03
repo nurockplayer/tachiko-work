@@ -327,6 +327,13 @@ columns enabled. Relative rows becoming fixed identities carry
 `SUM`, `AVERAGE`, and `COUNT` over exactly one whole numeric data column, starting
 at the header or first data row and ending at the last data row, become
 `[collection.field:total]`, `:average`, and `:count`, with `range_tracks_collection`.
+Partial vertical ranges in one Number or Auto column use stored row positions
+for `SUM`, `AVERAGE`, `COUNT`, `MIN`, and `MAX`. XLSX import admits supported
+same-sheet partial ranges within the data rows or extending into unallocated
+rows. It uses the same positional binding as typed formulas. Unsupported
+range shapes retain their cached value with a fidelity finding when available.
+XLSX export maps the stored positions to the current worksheet rows and writes
+the calculated value alongside the formula.
 `SUMIF`, `AVERAGEIF` and `COUNTIF` (and their plural `*IFS` forms) keep the
 caller's function spelling when every column argument is one whole data column
 of the same sheet covering the same first and last row. Their value column must
@@ -350,8 +357,9 @@ Notes are unique and returned in deterministic order.
 
 Arithmetic, comparisons, parentheses, numeric/percent literals and `IF`, `AND`,
 `OR`, `NOT`, `ROUND`, `ISBLANK`, scalar `MIN`/`MAX` use the engine's grammar and
-import semantics. Partial ranges, range `MIN`/`MAX`, text concatenation and
-other functions are outside this call's profile.
+import semantics. Text literals, text-returning `IF`, `TEXT` with a literal
+format string, and `DATE` use the [v4 expression vocabulary](roproj-format-v4.md).
+Text concatenation and other functions are outside this call's profile.
 
 Typed refusals are `unknown_sheet`, `out_of_bounds`, `header_reference`,
 `unsupported_range`, `unsupported_criterion`, `unsupported_function`,

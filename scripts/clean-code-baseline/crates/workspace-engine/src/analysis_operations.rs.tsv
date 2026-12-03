@@ -1,0 +1,4 @@
+rule	path	item	ceiling
+args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis	7
+args	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis_pair	12
+reason	crates/workspace-engine/src/analysis_operations.rs	<PatchLifecycle>::query_analysis_pair allow(clippy::too_many_arguments)	1

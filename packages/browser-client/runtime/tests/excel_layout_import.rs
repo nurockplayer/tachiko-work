@@ -7,8 +7,8 @@ use tachiko_designer_runtime::interop_adapter::{
     export_xlsx, import_csv, import_xlsx_with,
 };
 use tachiko_designer_runtime::{
-    CalculationProjection, DesignerRequest, DesignerResponse, ImportFieldType, ImportSelection,
-    import_workbook,
+    CalculationProjection, DesignerError, DesignerRequest, DesignerResponse, ImportFieldType,
+    ImportSelection, import_workbook,
 };
 
 const OCCURRENCE: &str = "00000000-0000-4000-8000-000000000000";
@@ -98,7 +98,7 @@ fn invoice_header_below_title_and_total_row_are_recognised() {
             && !finding.blocking
     }));
     assert!(workbook.ledger.iter().any(|finding| {
-        finding.category == FidelityCategory::LossyOnExport
+        finding.category == FidelityCategory::Converted
             && finding.code == "summary_row_excluded"
             && finding.location == "Invoice!9"
             && !finding.blocking
@@ -158,23 +158,23 @@ fn household_totals_are_summary_rows_not_blockers() {
 }
 
 #[test]
-fn contacts_sheet_without_totals_is_unchanged() {
+fn contacts_sheet_keeps_its_layout_and_live_average() {
     let workbook = import_xlsx_with(&contacts(), &ImportOptions::default()).unwrap();
     let sheet = &workbook.sheets[0];
     assert_eq!(sheet.rows.len(), 5);
     assert_eq!(sheet.layout, SourceLayout::default());
-    for location in ["Contacts!A6", "Contacts!D6"] {
-        assert!(
-            workbook.ledger.iter().any(|finding| {
-                finding.code == "unsupported_formula_kept_value"
-                    && finding.location == location
-                    && !finding.blocking
-            }),
-            "{location}: {:?}",
-            workbook.ledger
-        );
-    }
-    // With the uncalculated cells kept as values the sheet now imports.
+    assert_eq!(sheet.rows[4][3].formula.as_deref(), Some("AVERAGE(D2:D5)"));
+    assert!(workbook.ledger.iter().any(|finding| {
+        finding.code == "unsupported_formula_kept_value"
+            && finding.location == "Contacts!A6"
+            && !finding.blocking
+    }));
+    assert!(
+        workbook
+            .ledger
+            .iter()
+            .all(|finding| finding.location != "Contacts!D6")
+    );
     let blocking: Vec<_> = workbook
         .ledger
         .iter()
@@ -218,11 +218,12 @@ fn explicit_header_rows_override_detection_and_reject_out_of_range() {
     let jan = &kept.sheets[0];
     assert_eq!(jan.rows.len(), 9);
     assert_eq!(jan.layout.summary_row, None);
-    assert!(kept.ledger.iter().any(|finding| {
-        finding.code == "unsupported_formula_kept_value"
-            && finding.location == "Jan!C10"
-            && !finding.blocking
-    }));
+    assert_eq!(jan.rows[8][2].formula.as_deref(), Some("SUM(C2:C9)"));
+    assert!(
+        kept.ledger
+            .iter()
+            .all(|finding| finding.location != "Jan!C10")
+    );
 
     let csv = ImportOptions {
         header_rows: vec![Some(1)],
@@ -436,9 +437,10 @@ fn household_summary_cells_bind_column_totals_and_export_as_sum_ranges() {
     );
     export_xlsx(&exported).expect("the exported household workbook is XLSX");
 
-    // A column minimum has no exact Excel spelling, so export refuses it.
+    // The imported footer makes presentation preflight check reopen before
+    // publishing. A column minimum has no exact Excel spelling.
     let summary = &imported.metadata.sheets[2];
-    runtime
+    let error = runtime
         .handle(DesignerRequest::FormulaUpdate {
             expected_revision: imported.opened.bootstrap.revision.clone(),
             target: tachiko_designer_runtime::FieldTarget {
@@ -447,12 +449,14 @@ fn household_summary_cells_bind_column_totals_and_export_as_sum_ranges() {
             },
             source: "[sheet_1.column_3:min]".into(),
         })
-        .unwrap();
+        .unwrap_err();
     assert!(
-        runtime
-            .export_workbook("resident/1", &imported.metadata)
-            .is_err()
+        matches!(error, DesignerError::ImportedSpreadsheetExport { finding }
+            if finding.message.contains("column minimum and maximum are outside the export mapping"))
     );
+    runtime
+        .export_workbook(&imported.opened.bootstrap.revision, &imported.metadata)
+        .expect("the rejected edit leaves the original workbook exportable");
 }
 
 #[test]
@@ -702,12 +706,12 @@ fn a_final_record_is_not_taken_for_a_total_row() {
     let sheet = &workbook.sheets[0];
     assert_eq!(sheet.layout.summary_row, None);
     assert_eq!(sheet.rows.len(), 3);
+    assert_eq!(sheet.rows[2][1].formula.as_deref(), Some("SUM(B2:B3)"));
     assert!(
-        workbook.ledger.iter().any(|finding| {
-            finding.code == "unsupported_formula_kept_value"
-                && finding.location == "Expenses!B4"
-                && !finding.blocking
-        }),
+        workbook
+            .ledger
+            .iter()
+            .all(|finding| finding.location != "Expenses!B4"),
         "{:?}",
         workbook.ledger
     );

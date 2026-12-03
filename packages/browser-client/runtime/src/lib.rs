@@ -5,6 +5,7 @@
 
 mod insert_rows;
 mod move_cells;
+mod table_sort;
 pub use move_cells::{CellMove, PositionalCellMove};
 #[cfg(test)]
 mod positional_insert_tests;
@@ -81,9 +82,9 @@ use serde::{Deserialize, Serialize};
 use tachiko_storage::{
     CanonicalRoProjectAdmissionError, CanonicalRoProjectV1, CanonicalRoProjectV2,
     CanonicalRoProjectV3, FormatError, ROPROJ_V1_PATHS, ROPROJ_V2_PATHS, ROPROJ_V3_PATHS,
-    ROPROJ_V3_PRESENTATION_PATH, decode_portable_package_v1, decode_roproj_v2, decode_roproj_v3,
-    encode_portable_package_v1, encode_roproj_v1, encode_roproj_v2,
-    encode_roproj_v3_with_presentation, from_bytes, to_canonical_string,
+    ROPROJ_V3_PRESENTATION_PATH, ROPROJ_V4_FORMAT_VERSION, decode_portable_package_v1,
+    decode_roproj_current, decode_roproj_v2, encode_portable_package_v1, encode_roproj_current,
+    encode_roproj_v1, encode_roproj_v2, from_bytes, roproj_version_for, to_canonical_string,
 };
 #[cfg(all(test, not(target_arch = "wasm32")))]
 use tachiko_workspace_engine::validate;
@@ -137,6 +138,7 @@ pub(crate) use sized_reply::encode_sized_reply;
 mod source_reuse;
 mod spreadsheet_overwrite;
 mod spreadsheet_request;
+mod xlsx_table_rows;
 pub use cell_style::{CellBorderTarget, CellStyleChange};
 mod table_projection;
 pub use table_projection::{
@@ -520,6 +522,13 @@ pub enum DesignerRequest {
         expected_revision: String,
         collection: String,
         initializers: Vec<RowInitializer>,
+    },
+    SortTable {
+        expected_revision: String,
+        collection: String,
+        sort: Vec<ViewSortKey>,
+        #[serde(default)]
+        filters: Vec<ViewFilter>,
     },
     RemoveTableRows {
         expected_revision: String,
@@ -1176,6 +1185,7 @@ fn document_requires_v2_evidence(document: &Document) -> bool {
         || document.has_row_ranks()
         || document.has_auto_fields()
         || document.has_headerless_schemas()
+        || roproj_version_for(document) == ROPROJ_V4_FORMAT_VERSION
 }
 
 /// Turn a constrained-value validation failure into the private typed refusal
@@ -2827,6 +2837,7 @@ enum ViewValue {
     Boolean(bool),
     Date(Date),
     Reference,
+    Failure,
 }
 
 fn view_value(
@@ -2893,6 +2904,7 @@ fn plan_view(
     spec: &CollectionSpec,
     collection: &str,
     view: &TableView,
+    stored_sort: bool,
 ) -> Result<ViewPlan, DesignerError> {
     let mut builder = ViewPlanBuilder {
         spec,
@@ -2904,7 +2916,9 @@ fn plan_view(
         let column = builder.column(&key.field)?;
         // Reference values have no defined order, so refuse the key instead of
         // silently ordering every row by its entity-id tie-break.
-        if ViewKind::of(&column.field_type).is_none() {
+        if ViewKind::of(&column.field_type).is_none()
+            && !(stored_sort && column.field_type == FieldType::Auto)
+        {
             return Err(DesignerError::InvalidView {
                 message: format!(
                     "view sorting does not support reference column '{}'",
@@ -3209,8 +3223,7 @@ fn compare_view_values(left: &ViewValue, right: &ViewValue, text_order: ViewText
         },
         (ViewValue::Boolean(left), ViewValue::Boolean(right)) => left.cmp(right),
         (ViewValue::Date(left), ViewValue::Date(right)) => left.cmp(right),
-        // A column has one declared kind; this only orders mixed leftovers
-        // deterministically.
+        // Auto orders unlike tags by ADR-0047.
         _ => view_value_rank(left).cmp(&view_value_rank(right)),
     }
 }
@@ -3218,11 +3231,12 @@ fn compare_view_values(left: &ViewValue, right: &ViewValue, text_order: ViewText
 const fn view_value_rank(value: &ViewValue) -> u8 {
     match value {
         ViewValue::Number(_) => 0,
-        ViewValue::Text(_) => 1,
-        ViewValue::Boolean(_) => 2,
-        ViewValue::Date(_) => 3,
+        ViewValue::Date(_) => 1,
+        ViewValue::Text(_) => 2,
+        ViewValue::Boolean(_) => 3,
+        ViewValue::Failure => 4,
         // Sorting rejects reference columns; kept for exhaustive ordering only.
-        ViewValue::Reference => 4,
+        ViewValue::Reference => 5,
     }
 }
 
@@ -3478,7 +3492,6 @@ impl DesignerRuntime {
         Ok((runtime, opened))
     }
 
-    /// Everything an occurrence admits before any whole-table projection.
     fn from_document_profile_baseline(
         document: Document,
         occurrence_id: &str,
@@ -3495,9 +3508,8 @@ impl DesignerRuntime {
                 (CapacityUsage::measure_for(&document, profile), None)
             }
         };
-        match profile {
-            SessionProfile::TextCapacity => ensure_capacity_document_encoding(&document)?,
-            SessionProfile::Ordinary | SessionProfile::WorkingSize => {}
+        if profile == SessionProfile::TextCapacity {
+            ensure_capacity_document_encoding(&document)?;
         }
         let validated = ValidatedResidentDocument::new(document)
             .map_err(|source| DesignerError::InvalidProjectWorkspace { source })?;
@@ -3553,8 +3565,7 @@ impl DesignerRuntime {
         })
     }
 
-    /// Replace the open-time presentation and record its encoded length for
-    /// the working-size saved-size bound.
+    /// Replace presentation and account for its encoded size.
     fn set_presentation(&mut self, presentation: PresentationStore) -> Result<(), DesignerError> {
         // Only a working-size session bounds its saved size, so only it pays
         // for encoding the presentation here.
@@ -4258,6 +4269,14 @@ impl DesignerRuntime {
                 &collection,
                 &initializers,
             )?)),
+            DesignerRequest::SortTable {
+                expected_revision,
+                collection,
+                sort,
+                filters,
+            } => self
+                .sort_table(&expected_revision, &collection, sort, filters)
+                .map(DesignerResponse::Published),
             DesignerRequest::RemoveTableRows {
                 expected_revision,
                 collection,
@@ -4364,23 +4383,9 @@ impl DesignerRuntime {
                 expected_revision,
                 targets,
                 range,
-            } => {
-                self.check_revision(&expected_revision)?;
-                let targets = match (targets, range) {
-                    (Some(targets), None) => targets,
-                    (None, Some(range)) => self.selection_range_targets(&range)?,
-                    _ => {
-                        return Err(DesignerError::InvalidView {
-                            message:
-                                "selection statistics requires exactly one of targets or range"
-                                    .into(),
-                        });
-                    }
-                };
-                Ok(DesignerResponse::SelectionStatistics(
-                    self.query_selection_statistics(&expected_revision, &targets)?,
-                ))
-            }
+            } => self
+                .query_selection_statistics(&expected_revision, targets, range.as_ref())
+                .map(DesignerResponse::SelectionStatistics),
             DesignerRequest::QueryViewTotals {
                 expected_revision,
                 collection,
@@ -4885,7 +4890,7 @@ impl DesignerRuntime {
                 .map(|collection| SchemaId::from(collection.id.clone()))
                 .collect();
         }
-        Ok(encode_roproj_v3_with_presentation(document, &presentation)?)
+        Ok(encode_roproj_current(document, &presentation)?)
     }
 
     /// Project the trusted identity of the live resident occurrence.
@@ -5389,79 +5394,14 @@ impl DesignerRuntime {
         }
         #[cfg(test)]
         view_index_counters::record_build();
-        let order = Arc::from(self.build_view_order(collection, view)?);
+        let order =
+            Arc::from(self.build_view_order(self.collection_spec(collection)?, view, false)?);
         self.view_index.insert(ViewIndexEntry {
             revision,
             collection: collection.to_owned(),
             view: key,
             order: Arc::clone(&order),
         });
-        Ok(order)
-    }
-
-    fn build_view_order(
-        &self,
-        collection: &str,
-        view: &TableView,
-    ) -> Result<Vec<usize>, DesignerError> {
-        let spec = self.collection_spec(collection)?;
-        let plan = plan_view(spec, collection, view)?;
-        let row_count = spec.entities.len();
-        if plan.sort.is_empty() && plan.filters.is_empty() {
-            // No filter can exclude a row and `spec.entities` is already the
-            // stored order, so kept ids need no special handling.
-            return Ok((0..row_count).collect());
-        }
-        let keep = view
-            .keep_entities
-            .iter()
-            .map(|entity| EntityId::from(entity.as_str()))
-            .collect::<BTreeSet<_>>();
-        let entities = self.session.query_entities(&spec.entities)?;
-        let mut targets = Vec::new();
-        for entity in entities.value() {
-            targets.extend(
-                plan.fields
-                    .iter()
-                    .filter(|field| entity.fields.contains(*field))
-                    .map(|field| FieldRef::new(entity.id.clone(), field.clone())),
-            );
-        }
-        let values = self.session.query_fields(&targets)?;
-        let mut cells: Vec<Vec<Option<ViewValue>>> = vec![vec![None; plan.fields.len()]; row_count];
-        let row_of = &spec.stored_indices;
-        let ordinal_of = plan
-            .fields
-            .iter()
-            .enumerate()
-            .map(|(ordinal, field)| (field.clone(), ordinal))
-            .collect::<BTreeMap<_, _>>();
-        for field in values.value() {
-            let (Some(row), Some(ordinal)) = (
-                row_of.get(field.field.entity.as_str()).copied(),
-                ordinal_of.get(&field.field.field).copied(),
-            ) else {
-                continue;
-            };
-            cells[row][ordinal] = view_value(field);
-        }
-        let mut order = Vec::with_capacity(row_count);
-        for (row, row_cells) in cells.iter().enumerate() {
-            let entity = spec.entities[row].as_str();
-            let style = |ordinal: usize| {
-                auto_input::stored_style(&self.presentation, entity, &plan.fields[ordinal])
-            };
-            let admitted = plan
-                .filters
-                .iter()
-                .all(|predicate| predicate_matches(predicate, row_cells, style));
-            if admitted || keep.contains(&spec.entities[row]) {
-                order.push(row);
-            }
-        }
-        if !plan.sort.is_empty() {
-            order.sort_by(|left, right| compare_view_rows(*left, *right, &plan.sort, &cells));
-        }
         Ok(order)
     }
 
@@ -5604,9 +5544,19 @@ impl DesignerRuntime {
     fn query_selection_statistics(
         &self,
         expected_revision: &str,
-        targets: &[FieldTarget],
+        targets: Option<Vec<FieldTarget>>,
+        range: Option<&SelectionStatisticsRange>,
     ) -> Result<SelectionStatisticsProjection, DesignerError> {
         self.check_revision(expected_revision)?;
+        let targets = match (targets, range) {
+            (Some(targets), None) => targets,
+            (None, Some(range)) => self.selection_range_targets(range)?,
+            _ => {
+                return Err(DesignerError::InvalidView {
+                    message: "selection statistics requires exactly one of targets or range".into(),
+                });
+            }
+        };
         let document = self.session.document();
         let mut requested = BTreeSet::new();
         for target in targets {
@@ -8831,7 +8781,7 @@ impl DesignerRuntime {
         row_removal::rewrite_formulas(
             snapshot.document(),
             &spec,
-            &removed,
+            &row_removal::RowChange::delete(&spec.entities, &removed),
             &mut forward,
             &mut inverse,
         )?;
@@ -9162,7 +9112,7 @@ fn cell_edit_value(
         return Ok(None);
     }
     if let Some(old) = old {
-        parse_scalar(old, input, field).map(Some)
+        parse_scalar(old, &column.field_type, input, field).map(Some)
     } else if !column.required
         && matches!(
             column.field_type,
@@ -9753,7 +9703,7 @@ fn admit_portable_ro(
     enforce_project_transfer_limit(input.len())?;
     let verified = decode_portable_package_v1(input)?;
     let tree = verified.tree();
-    let document = decode_roproj_v3(tree)?;
+    let document = decode_roproj_current(tree)?;
     let (mut candidate, mut opened) = admit_v3_document(document, occurrence_id)?;
     candidate.opened_from_v3 = true;
     candidate.set_presentation(presentation_from_tree(tree)?)?;
@@ -9791,7 +9741,7 @@ fn admit_portable_ro_working_size(
     enforce_project_transfer_limit(input.len())?;
     let verified = decode_portable_package_v1(input)?;
     let tree = verified.tree();
-    let document = decode_roproj_v3(tree)?;
+    let document = decode_roproj_current(tree)?;
     let presentation = presentation_from_tree(tree)?;
     let mut candidate =
         DesignerRuntime::from_saved_working_size(document, occurrence_id, presentation)?;
@@ -10453,7 +10403,7 @@ fn decode_imported_project(
         let verified = decode_portable_package_v1(input)?;
         let tree = verified.tree();
         return Ok(DecodedProject {
-            document: decode_roproj_v3(tree)?,
+            document: decode_roproj_current(tree)?,
             opened_from_v3: true,
             presentation: presentation_from_tree(tree)?,
         });
@@ -10523,8 +10473,7 @@ fn decode_project_bundle_for(
     let expected_paths: &[&str] = match version {
         Some(1) => &ROPROJ_V1_PATHS,
         Some(2) => &ROPROJ_V2_PATHS,
-        Some(3) => &ROPROJ_V3_PATHS,
-        Some(found) if found > 3 => &ROPROJ_V3_PATHS,
+        Some(3..) => &ROPROJ_V3_PATHS,
         _ => {
             return Err(DesignerError::InvalidProjectTransfer {
                 message: "project manifest has no supported format version".to_owned(),
@@ -10596,25 +10545,20 @@ fn decode_project_files(
                 presentation: PresentationStore::default(),
             })
         }
-        Some(3) => {
+        Some(3 | 4) => {
             // The storage callback is resource-only. Its private error type is
             // intentionally not part of the consumer API; retain profile errors
             // separately and project storage failures through invalid_project.
             let mut profile_error = None;
-            let admitted = CanonicalRoProjectV3::try_from_files_with_profile(files, |document| {
-                let gate = match profile {
-                    DecodeProfile::Admitted => ensure_v3_document_profile(document),
-                    DecodeProfile::WorkingSize => {
-                        ensure_document_profile(document, SessionProfile::WorkingSize)
-                    }
-                };
-                gate.map_err(|error| {
-                    profile_error = Some(error);
-                })
-            });
+            let admitted =
+                CanonicalRoProjectV3::try_from_current_files_with_profile(files, |document| {
+                    save_size::ensure_current_document_profile(document, profile).map_err(|error| {
+                        profile_error = Some(error);
+                    })
+                });
             let (tree, document) = admitted.map_err(|error| {
                 profile_error.unwrap_or_else(|| DesignerError::InvalidProjectTransfer {
-                    message: format!("invalid canonical .roproj/v3: {error:?}"),
+                    message: format!("invalid canonical project: {error:?}"),
                 })
             })?;
             Ok(DecodedProject {
@@ -10623,7 +10567,7 @@ fn decode_project_files(
                 presentation: presentation_from_tree(&tree)?,
             })
         }
-        Some(found) if found > 3 => Err(DesignerError::UnsupportedProject {
+        Some(found @ 5..) => Err(DesignerError::UnsupportedProject {
             message: format!("unsupported project manifest version {found}"),
         }),
         _ => unreachable!("manifest version was dispatched above"),
@@ -10992,9 +10936,6 @@ fn map_copy_references(
     match expression {
         Expression::SameRowReference(field) => visit_same_row(field, false),
         Expression::AnchoredSameRowReference(field) => visit_same_row(field, true),
-        Expression::Number(_) | Expression::ColumnTotal(_) | Expression::ColumnAggregate { .. } => {
-            Ok(())
-        }
         // A column argument names a schema column, but a criterion expression
         // can read a cell of the copied row and must be rebased like any
         // other formula text.
@@ -11966,6 +11907,22 @@ fn ensure_stored_text_profile(value: &str) -> Result<(), DesignerError> {
     Ok(())
 }
 
+fn ensure_column_profile(
+    budget: &mut ProfileBudget,
+    column: &ColumnRef,
+) -> Result<(), DesignerError> {
+    ensure_profile_string(
+        budget,
+        "formula column schema identity",
+        column.schema.as_str(),
+    )?;
+    ensure_profile_string(
+        budget,
+        "formula column field identity",
+        column.field.as_str(),
+    )
+}
+
 fn ensure_formula_reference_profile(
     expression: &Expression,
     profile_string_bytes: &mut ProfileBudget,
@@ -12001,17 +11958,10 @@ fn ensure_formula_reference_profile(
                     field.as_str(),
                 )?;
             }
-            Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
-                ensure_profile_string(
-                    profile_string_bytes,
-                    "formula column schema identity",
-                    column.schema.as_str(),
-                )?;
-                ensure_profile_string(
-                    profile_string_bytes,
-                    "formula column field identity",
-                    column.field.as_str(),
-                )?;
+            Expression::ColumnTotal(column)
+            | Expression::ColumnAggregate { column, .. }
+            | Expression::RangeAggregate { column, .. } => {
+                ensure_column_profile(profile_string_bytes, column)?;
             }
             Expression::ColumnConditional {
                 aggregate,
@@ -12027,16 +11977,7 @@ fn ensure_formula_reference_profile(
                     .into_iter()
                     .chain(criteria.iter().map(|criterion| &criterion.column))
                 {
-                    ensure_profile_string(
-                        profile_string_bytes,
-                        "formula column schema identity",
-                        column.schema.as_str(),
-                    )?;
-                    ensure_profile_string(
-                        profile_string_bytes,
-                        "formula column field identity",
-                        column.field.as_str(),
-                    )?;
+                    ensure_column_profile(profile_string_bytes, column)?;
                 }
                 pending.extend(expression.children());
             }
@@ -12936,7 +12877,7 @@ fn has_scalar_row_authoring_shape(
                                         | Value::Boolean(_)
                                         | Value::Date(_)
                                         | Value::Formula(_)
-                                ) | (FieldType::Text, Value::Text(_))
+                                ) | (FieldType::Text, Value::Text(_) | Value::Formula(_))
                                     | (FieldType::Number, Value::Number(_) | Value::Formula(_))
                                     | (FieldType::Boolean, Value::Boolean(_))
                                     | (FieldType::Date, Value::Date(_) | Value::Formula(_))
@@ -12966,7 +12907,9 @@ fn expression_references(
         Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
             references.insert(FieldRef::new(owner.entity.clone(), field.clone()));
         }
-        Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
+        Expression::ColumnTotal(column)
+        | Expression::ColumnAggregate { column, .. }
+        | Expression::RangeAggregate { column, .. } => {
             columns.insert(column.clone());
         }
         Expression::ColumnConditional {
@@ -13248,19 +13191,17 @@ fn authored_date(input: &str) -> Option<Date> {
 
 fn parse_scalar(
     old: &Value,
+    field_type: &FieldType,
     input: &ScalarEditInput,
     field: &FieldRef,
 ) -> Result<Value, DesignerError> {
     match (old, input) {
-        // A scalar edit replaces a formula with the typed scalar, which is how
-        // a Sheet user overwrites a calculated cell.
-        (Value::Number(_) | Value::Formula(_), ScalarEditInput::Number { input }) => {
-            authored_number(input).map(Value::Number).ok_or_else(|| {
-                DesignerError::InvalidNumberInput {
-                    input: input.clone(),
-                }
-            })
-        }
+        (Value::Formula(_), _) => parse_column_initializer(field_type, input),
+        (Value::Number(_), ScalarEditInput::Number { input }) => authored_number(input)
+            .map(Value::Number)
+            .ok_or_else(|| DesignerError::InvalidNumberInput {
+                input: input.clone(),
+            }),
         (Value::Text(_), ScalarEditInput::Text { value }) => Ok(Value::Text(value.clone())),
         (Value::Boolean(_), ScalarEditInput::Boolean { value }) => Ok(Value::Boolean(*value)),
         (Value::Date(_), ScalarEditInput::Date { value }) => authored_date(value)

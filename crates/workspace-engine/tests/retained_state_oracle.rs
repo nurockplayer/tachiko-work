@@ -116,7 +116,6 @@ fn run_sequence(
     }
 }
 
-#[allow(clippy::too_many_lines)] // One exhaustive check per mutation kind.
 fn apply_specific_check(
     session: &ResidentWorkspaceSession,
     invalidation: &ResidentProjectionInvalidation,
@@ -162,28 +161,7 @@ fn apply_specific_check(
             );
         }
         SpecificCheck::BlankTarget => {
-            let target = field(PRIMARY, TARGET);
-            assert_missing_projection_matches_fresh(session, &target, &mutation.name);
-            let projections = session
-                .query_fields(&[field(PRIMARY, TARGET_USER), field(PRIMARY, TARGET_TAIL)])
-                .unwrap()
-                .into_value();
-            for projection in projections {
-                let expected = if projection.field == field(PRIMARY, TARGET_USER) {
-                    1.0
-                } else {
-                    2.0
-                };
-                assert_eq!(
-                    projection.calculated_value,
-                    Some(FormulaCalculationOutcome::Value(
-                        Number::new(expected).unwrap()
-                    )),
-                    "blank input at {}",
-                    mutation.name
-                );
-            }
-            assert_independent_formula_is_value(session, &mutation.name);
+            assert_blank_target(session, &mutation.name);
         }
         SpecificCheck::FailedDependency => {
             assert_failed_dependency_chain(session, &mutation.name);
@@ -208,20 +186,55 @@ fn apply_specific_check(
         SpecificCheck::Recovered => {
             assert_independent_formula_is_value(session, &mutation.name);
         }
-        SpecificCheck::InvalidateAddressIndex => {
-            let measurements = session.runtime_measurements();
-            assert_eq!(measurements.calculation_fallbacks, 1, "{}", mutation.name);
+        SpecificCheck::Fallback(check) => {
+            assert_fallback_check(session, check, &mutation.name, checks);
+        }
+    }
+}
+
+fn assert_blank_target(session: &ResidentWorkspaceSession, name: &str) {
+    let target = field(PRIMARY, TARGET);
+    assert_missing_projection_matches_fresh(session, &target, name);
+    let projections = session
+        .query_fields(&[field(PRIMARY, TARGET_USER), field(PRIMARY, TARGET_TAIL)])
+        .unwrap()
+        .into_value();
+    for projection in projections {
+        let expected = if projection.field == field(PRIMARY, TARGET_USER) {
+            1.0
+        } else {
+            2.0
+        };
+        assert_eq!(
+            projection.calculated_value,
+            Some(FormulaCalculationOutcome::Value(
+                Number::new(expected).unwrap()
+            )),
+            "blank input at {name}"
+        );
+    }
+    assert_independent_formula_is_value(session, name);
+}
+
+fn assert_fallback_check(
+    session: &ResidentWorkspaceSession,
+    check: FallbackCheck,
+    name: &str,
+    checks: &mut SequenceChecks,
+) {
+    let measurements = session.runtime_measurements();
+    match check {
+        FallbackCheck::InvalidateAddressIndex => {
+            assert_eq!(measurements.calculation_fallbacks, 1, "{name}");
             checks.fallback_count_after_recovery = Some(measurements.calculation_fallbacks);
         }
-        SpecificCheck::RecoverAddressIndex => {
-            let measurements = session.runtime_measurements();
-            assert_eq!(measurements.calculation_fallbacks, 2, "{}", mutation.name);
+        FallbackCheck::RecoverAddressIndex => {
+            assert_eq!(measurements.calculation_fallbacks, 2, "{name}");
             checks.fallback_count_after_recovery = Some(measurements.calculation_fallbacks);
             checks.incremental_count_after_recovery =
                 Some(measurements.incremental_calculation_updates);
         }
-        SpecificCheck::PostFallbackIncremental => {
-            let measurements = session.runtime_measurements();
+        FallbackCheck::PostFallbackIncremental => {
             assert_eq!(
                 Some(measurements.calculation_fallbacks),
                 checks.fallback_count_after_recovery,
@@ -281,6 +294,11 @@ enum SpecificCheck {
     InvalidExpression,
     NonFinite,
     Recovered,
+    Fallback(FallbackCheck),
+}
+
+#[derive(Clone, Copy)]
+enum FallbackCheck {
     InvalidateAddressIndex,
     RecoverAddressIndex,
     PostFallbackIncremental,
@@ -479,17 +497,17 @@ fn fallback_mutations() -> Vec<MutationCase> {
     vec![
         MutationCase::static_case(
             "invalidate-address-index",
-            SpecificCheck::InvalidateAddressIndex,
+            SpecificCheck::Fallback(FallbackCheck::InvalidateAddressIndex),
             |document| entity_mut(document, ISOLATED).key = EntityKey::from("hero"),
         ),
         MutationCase::static_case(
             "recover-address-index",
-            SpecificCheck::RecoverAddressIndex,
+            SpecificCheck::Fallback(FallbackCheck::RecoverAddressIndex),
             |document| entity_mut(document, ISOLATED).key = EntityKey::from("side"),
         ),
         MutationCase::static_case(
             "post-fallback-incremental-recovery",
-            SpecificCheck::PostFallbackIncremental,
+            SpecificCheck::Fallback(FallbackCheck::PostFallbackIncremental),
             |document| set_value(document, ISOLATED, ISOLATED_INPUT, number(11.0)),
         ),
     ]

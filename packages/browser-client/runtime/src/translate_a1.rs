@@ -4,13 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use tachiko_formula_engine::{bind_expression, parse_expression, project_expression};
 use tachiko_workspace_engine::patch_lifecycle::{ProposalId, SemanticRevision, TrustedInstant};
-use tachiko_workspace_engine::{ColumnRef, Document, FieldRef, FieldType, Value};
+use tachiko_workspace_engine::{
+    ColumnRef, Document, FieldRef, FieldType, RangeAggregateFunction, Value,
+};
 
-use crate::interop_adapter::SummaryAggregate;
 use crate::interop_document::{
     A1ColumnMode, A1Geometry, ExportCell, ExportColumn, FormulaReferences, column_letters,
-    criterion_type, excel_extremum, export_expression, parse_a1_address, row_is_absolute,
-    translate_a1_with,
+    criterion_type, excel_extremum, parse_a1_address, positional_aggregate_source,
+    qualified_a1_range, render_expression, row_is_absolute, stored_a1_span, translate_a1_with,
+    vertical_a1_range,
 };
 use crate::{
     DesignerError, DesignerRuntime, FormulaUpdateRequest, constraint_failure, designer_lifecycle,
@@ -175,16 +177,27 @@ struct GridGeometry<'a> {
     conditional_span: Option<(usize, usize, usize)>,
 }
 
-/// One whole-column range argument of an aggregate, resolved against a grid.
+/// One vertical range argument, resolved against a grid.
 struct GridColumn<'a, 'doc> {
     sheet: usize,
     first_row: usize,
     last_row: usize,
     field_id: &'a str,
+    header_row: usize,
+    stored_count: usize,
     schema_key: &'doc str,
     field_key: &'doc str,
     field_type: FieldType,
     rows: &'a [String],
+}
+
+impl GridColumn<'_, '_> {
+    fn covers_column(&self) -> bool {
+        self.stored_count != 0
+            && (self.first_row == self.header_row
+                || Some(self.first_row) == self.header_row.checked_sub(1))
+            && self.last_row.checked_add(1) == self.header_row.checked_add(self.stored_count)
+    }
 }
 
 impl<'a> GridGeometry<'a> {
@@ -219,19 +232,25 @@ impl<'a> GridGeometry<'a> {
         current: usize,
         document: &'doc Document,
     ) -> Result<GridColumn<'_, 'doc>, DesignerError> {
+        let column = self.vertical_column(argument, current, document)?;
+        if column.stored_count != column.rows.len() || !column.covers_column() {
+            return Err(refusal(A1RefusalCode::UnsupportedRange));
+        }
+        Ok(column)
+    }
+
+    fn vertical_column<'doc>(
+        &self,
+        argument: &str,
+        current: usize,
+        document: &'doc Document,
+    ) -> Result<GridColumn<'_, 'doc>, DesignerError> {
         let invalid = || refusal(A1RefusalCode::UnsupportedRange);
-        let argument = argument.trim();
-        let (sheet, range) = if let Some((name, range)) = argument.rsplit_once('!') {
-            (
-                self.sheet(&name.trim_matches('\'').replace("''", "'"))?,
-                range,
-            )
-        } else {
-            (current, argument)
-        };
-        let (first, last) = range.split_once(':').ok_or_else(invalid)?;
-        let (column, first_row) = parse_a1_address(first.trim()).map_err(|_| invalid())?;
-        let (last_column, last_row) = parse_a1_address(last.trim()).map_err(|_| invalid())?;
+        let (name, range) = qualified_a1_range(argument);
+        let sheet = name
+            .as_deref()
+            .map_or(Ok(current), |name| self.sheet(name))?;
+        let (column, first_row, last_row) = vertical_a1_range(range).ok_or_else(invalid)?;
         let grid = &self.sheets[sheet].1;
         let schema = document
             .schemas
@@ -239,25 +258,18 @@ impl<'a> GridGeometry<'a> {
             .ok_or_else(invalid)?;
         let field_id = grid.columns.get(column).ok_or_else(invalid)?;
         let field = schema.fields.get(field_id.as_str()).ok_or_else(invalid)?;
-        let whole = document
+        let stored_count = document
             .entities
             .values()
             .filter(|entity| entity.schema == schema.id)
-            .count()
-            == grid.rows.len();
-        if column != last_column
-            || grid.rows.is_empty()
-            || !whole
-            || !(first_row == grid.header_row || Some(first_row) == grid.header_row.checked_sub(1))
-            || last_row != grid.header_row + grid.rows.len() - 1
-        {
-            return Err(invalid());
-        }
+            .count();
         Ok(GridColumn {
             sheet,
             first_row,
             last_row,
             field_id,
+            header_row: grid.header_row,
+            stored_count,
             schema_key: schema.key.as_str(),
             field_key: field.key.as_str(),
             field_type: field.field_type.clone(),
@@ -319,23 +331,28 @@ impl A1Geometry for GridGeometry<'_> {
         &mut self,
         argument: &str,
         current: usize,
-        aggregate: SummaryAggregate,
+        aggregate: RangeAggregateFunction,
         document: &Document,
-        references: &mut FormulaReferences,
+        _references: &mut FormulaReferences,
     ) -> Result<String, DesignerError> {
-        let column = self.whole_column(argument, current, document)?;
-        if column.field_type != FieldType::Number {
+        let column = self.vertical_column(argument, current, document)?;
+        let address = format!("{}.{}", column.schema_key, column.field_key);
+        let suffix = aggregate.suffix();
+        if column.field_type == FieldType::Number && column.covers_column() {
+            self.notes.insert(A1TranslationNote::RangeTracksCollection);
+            let suffix = if aggregate == RangeAggregateFunction::Sum {
+                "total"
+            } else {
+                suffix
+            };
+            return Ok(format!("[{address}:{suffix}]"));
+        }
+        if !matches!(column.field_type, FieldType::Number | FieldType::Auto) {
             return Err(refusal(A1RefusalCode::UnsupportedRange));
         }
-        for row in column.rows {
-            references
-                .cells
-                .insert(FieldRef::new(row.clone(), column.field_id.to_owned()));
-        }
-        let suffix = aggregate.suffix();
-        let rendered = format!("[{}.{}:{suffix}]", column.schema_key, column.field_key);
-        self.notes.insert(A1TranslationNote::RangeTracksCollection);
-        Ok(rendered)
+        let span = stored_a1_span(column.first_row, column.last_row, column.header_row)
+            .ok_or_else(|| refusal(A1RefusalCode::UnsupportedRange))?;
+        Ok(positional_aggregate_source(&address, aggregate, span))
     }
 
     fn column(
@@ -461,30 +478,19 @@ impl DesignerRuntime {
                 .count()
                 == grid.rows.len();
             let quoted = name.replace('\'', "''");
-            let prefix = if name.is_empty() {
-                String::new()
-            } else {
-                format!("'{quoted}'!")
-            };
             for (column, field_id) in grid.columns.iter().enumerate() {
                 let field = &schema.fields[field_id.as_str()];
                 let letters = column_letters(column);
-                let range = if grid.rows.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "{prefix}${letters}${}:${letters}${}",
-                        grid.header_row + 1,
-                        grid.header_row + grid.rows.len()
-                    )
-                };
-                if whole {
-                    columns
-                        .entry(ColumnRef::new(grid.collection_id.clone(), field_id.clone()))
-                        .or_insert_with(|| {
-                            ExportColumn::new(range, Some(field.field_type.clone()))
-                        });
-                }
+                columns
+                    .entry(ColumnRef::new(grid.collection_id.clone(), field_id.clone()))
+                    .or_insert_with(|| {
+                        ExportColumn::for_grid(
+                            &quoted,
+                            &letters,
+                            (grid.header_row, grid.rows.len() * usize::from(whole)),
+                            Some(field.field_type.clone()),
+                        )
+                    });
                 for (row, entity) in grid.rows.iter().enumerate() {
                     addresses
                         .entry(FieldRef::new(entity.clone(), field_id.clone()))
@@ -507,7 +513,7 @@ impl DesignerRuntime {
                 }
             }
         }
-        let source = export_expression(expression, &target, &addresses, &columns)
+        let source = render_expression(expression, &target, &addresses, &columns)
             .map_err(|_| refusal(A1RefusalCode::OutOfBounds))?;
         Ok(A1Translation {
             revision: self.current_revision().to_owned(),

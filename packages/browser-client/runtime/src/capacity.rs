@@ -343,7 +343,9 @@ fn formula_usage<'a>(
             Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
                 dependencies.insert((owner, field));
             }
-            Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
+            Expression::ColumnTotal(column)
+            | Expression::ColumnAggregate { column, .. }
+            | Expression::RangeAggregate { column, .. } => {
                 columns.insert((&column.schema, &column.field));
             }
             Expression::Lookup {

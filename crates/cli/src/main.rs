@@ -71,6 +71,14 @@ enum Commands {
         #[command(subcommand)]
         command: FormulaCommands,
     },
+    #[command(flatten)]
+    Revision(RevisionCommands),
+    /// Export a calculated runtime JSON projection from a supported read source
+    Export { input: PathBuf, output: PathBuf },
+}
+
+#[derive(Debug, Subcommand)]
+enum RevisionCommands {
     /// Compare two supported read sources by semantic meaning
     Diff { before: PathBuf, after: PathBuf },
     /// Merge semantic changes from two document versions
@@ -82,8 +90,6 @@ enum Commands {
         #[arg(long)]
         output: PathBuf,
     },
-    /// Export a calculated runtime JSON projection from a supported read source
-    Export { input: PathBuf, output: PathBuf },
 }
 
 #[derive(Debug, Subcommand)]
@@ -236,7 +242,7 @@ enum RoProjectCommands {
     },
     /// Pack an exact canonical .roproj tree into a new portable .ro artifact
     Pack {
-        /// Exact canonical .roproj/v3 source tree
+        /// Exact canonical .roproj/v3 or .roproj/v4 source tree
         input: PathBuf,
         /// New portable .ro artifact; existing paths are never overwritten
         output: PathBuf,
@@ -252,7 +258,7 @@ enum RoProjectCommands {
     ComparePackage {
         /// Portable package-v1 .ro artifact
         package: PathBuf,
-        /// Canonical tracked .roproj/v3 source
+        /// Canonical tracked .roproj/v3 or .roproj/v4 source
         tracked: PathBuf,
     },
 }
@@ -307,13 +313,19 @@ fn execute(cli: Cli) -> Result<String, commands::CommandError> {
         } => commands::set_document(&input, &field, &value, &output),
         Commands::Entity { command } => dispatch::entity(command),
         Commands::Formula { command } => dispatch::formula(command),
-        Commands::Diff { before, after } => commands::diff_documents(&before, &after),
-        Commands::Merge {
+        Commands::Revision(command) => execute_revision(command),
+        Commands::Export { input, output } => commands::export(&input, &output),
+    }
+}
+
+fn execute_revision(command: RevisionCommands) -> Result<String, commands::CommandError> {
+    match command {
+        RevisionCommands::Diff { before, after } => commands::diff_documents(&before, &after),
+        RevisionCommands::Merge {
             base,
             ours,
             theirs,
             output,
         } => commands::merge_documents(&base, &ours, &theirs, &output),
-        Commands::Export { input, output } => commands::export(&input, &output),
     }
 }

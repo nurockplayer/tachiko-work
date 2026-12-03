@@ -1,0 +1,18 @@
+rule	path	item	ceiling
+args	crates/workspace-engine/src/resident_session.rs	<ResidentDerivedState>::validation_report_for_update	6
+args	crates/workspace-engine/src/resident_session.rs	locally_validated_report	7
+args	crates/workspace-engine/src/resident_session.rs	projection_invalidation	6
+body	crates/workspace-engine/src/resident_session.rs	<ResidentPublicationAuthority<'_,Time> as SemanticPublicationAuthority>::publish_if_current	66
+body	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>::query_selection_statistics	68
+body	crates/workspace-engine/src/resident_session.rs	collect_entity_projection_changes	79
+body	crates/workspace-engine/src/resident_session.rs	collect_schema_projection_changes	95
+branches	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>::query_selection_statistics	14
+branches	crates/workspace-engine/src/resident_session.rs	collect_entity_projection_changes	33
+branches	crates/workspace-engine/src/resident_session.rs	collect_schema_projection_changes	43
+depth	crates/workspace-engine/src/resident_session.rs	collect_entity_projection_changes	4
+depth	crates/workspace-engine/src/resident_session.rs	collect_schema_projection_changes	5
+file	crates/workspace-engine/src/resident_session.rs		1767
+inline-test	crates/workspace-engine/src/resident_session.rs	installation_counters[cfg(test)]	19
+inline-test	crates/workspace-engine/src/resident_session.rs	local_validation_counters[cfg(test)]	30
+inline-test	crates/workspace-engine/src/resident_session.rs	tests[cfg(test)]	326
+pub	crates/workspace-engine/src/resident_session.rs		78
