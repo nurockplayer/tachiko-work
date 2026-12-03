@@ -46,7 +46,7 @@ use tachiko_semantic_core::{
 };
 pub use tachiko_semantic_core::{
     BorderSide, CellAlignment, CellFill, CellStyle, ConditionalRule, DateFormat, FooterAggregate,
-    RuleId, StyleId, TablePresentation,
+    RuleId, StyleId, TablePresentation, XlsxSourceLayout,
 };
 pub use tachiko_semantic_core::{
     ColumnAggregateFunction, ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate,
@@ -54,10 +54,11 @@ pub use tachiko_semantic_core::{
     DiagnosticSeverity, DisplayNameFailure, Document, DocumentId, Entity, EntityId, EntityKey,
     Expression, FieldAddress, FieldConstraint, FieldDefinition, FieldId, FieldKey, FieldRef,
     FieldType, InvalidRowRank, KeyedGroupedSumDefinition, KeyedGroupedSumDefinitionId,
-    KeyedGroupedSumOrdersBinding, KeyedGroupedSumProductsBinding, MAX_DISPLAY_NAME_BYTES, Number,
-    NumberFormat, NumberFormatError, NumberFormatKind, PresentationStore, RowRank, Schema,
-    SchemaId, SchemaKey, SemanticSubject, StableDiagnosticObservation, Value, compare_row_order,
-    display_name_failures, prune_presentation, trim_display_name, validate_presentation,
+    KeyedGroupedSumOrdersBinding, KeyedGroupedSumProductsBinding, MAX_DISPLAY_NAME_BYTES,
+    MAX_STORED_ROW, Number, NumberFormat, NumberFormatError, NumberFormatKind, PresentationStore,
+    RangeAggregateFunction, RowRank, Schema, SchemaId, SchemaKey, SemanticSubject,
+    StableDiagnosticObservation, Value, compare_row_order, display_name_failures,
+    prune_presentation, trim_display_name, valid_row_span, validate_presentation,
 };
 pub use tachiko_semantic_core::{CriterionOperandKind, CriterionTest, MAX_CONDITIONAL_CRITERIA};
 use thiserror::Error;
@@ -2116,14 +2117,6 @@ fn rewrite_expression_entity(expression: &mut Expression, source: &EntityId, tar
                 reference.entity = target.clone();
             }
         }
-        // A same-row reference follows its owner and a column total names a
-        // schema, so rebasing an entity never rewrites either; a literal has
-        // nothing to rebase.
-        Expression::Number(_)
-        | Expression::SameRowReference(_)
-        | Expression::AnchoredSameRowReference(_)
-        | Expression::ColumnTotal(_)
-        | Expression::ColumnAggregate { .. } => {}
         _ => {
             for child in expression.children_mut() {
                 rewrite_expression_entity(child, source, target);

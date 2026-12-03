@@ -193,6 +193,7 @@ fn expression_json(expression: &Expression) -> serde_json::Value {
         }
         Expression::TextLiteral(_)
         | Expression::TextFormat { .. }
+        | Expression::RangeAggregate { .. }
         | Expression::DateConstructor(_) => panic!("v4-only formula in frozen format"),
     }
 }

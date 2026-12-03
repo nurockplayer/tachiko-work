@@ -113,6 +113,21 @@ pub(super) fn bind(
     expression: &UnboundExpression,
 ) -> Result<Expression, FormulaBindError> {
     Ok(match expression {
+        UnboundExpression::IsBlank(reference) => Expression::IsBlank(Box::new(
+            super::bind_blank_reference(document, index, owner, reference)?,
+        )),
+        UnboundExpression::RangeAggregate {
+            function,
+            column,
+            first_row,
+            last_row,
+        } => super::range_aggregate::bind(
+            document,
+            index,
+            *function,
+            column,
+            (*first_row, *last_row),
+        )?,
         UnboundExpression::TextLiteral(text) => Expression::TextLiteral(text.clone()),
         UnboundExpression::TextFormat { value, format } => Expression::TextFormat {
             value: Box::new(bind_criterion_value(document, index, owner, value)?),
@@ -162,6 +177,10 @@ pub(super) fn render(
     columns: &BTreeMap<ColumnRef, ColumnAddress>,
 ) -> String {
     match expression {
+        Expression::IsBlank(value) => format!(
+            "ISBLANK({})",
+            render_bound(value, owner, addresses, columns)
+        ),
         Expression::DatePart { part, operand } => format!(
             "{}({})",
             part.as_str().to_ascii_uppercase(),
@@ -177,6 +196,18 @@ pub(super) fn render(
             } else {
                 format!("WEEKDAY({operand}, {return_type})")
             }
+        }
+        Expression::RangeAggregate {
+            function,
+            column,
+            first_row,
+            last_row,
+        } => {
+            format!(
+                "[{}:{}:{first_row}:{last_row}]",
+                columns[column],
+                function.suffix()
+            )
         }
         Expression::TextLiteral(text) => parser::format_string_literal(text),
         Expression::TextFormat { value, format } => format!(

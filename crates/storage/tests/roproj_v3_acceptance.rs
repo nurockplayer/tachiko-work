@@ -1197,3 +1197,55 @@ fn date_part_month_and_day_have_fixed_bytes() {
         assert_eq!(decode_roproj_v3(&tree).unwrap(), document);
     }
 }
+
+#[test]
+fn v4_range_fixture_is_canonical_and_v3_keeps_its_bytes() {
+    let document = fixture();
+    let presentation = PresentationStore::default();
+    let v3 = encode_roproj_v3(&document).unwrap();
+    assert_eq!(encode_roproj_current(&document, &presentation).unwrap(), v3);
+
+    let path = v3
+        .files()
+        .iter()
+        .find(|file| file.path().starts_with("entities/") && !file.bytes().is_empty())
+        .unwrap()
+        .path();
+    let range = include_str!("fixtures/range-aggregate/expression.json").trim_end();
+    let mut fixture = replace(&v3, path, r#"{"op":"number","args":5}"#, range);
+    assert!(CanonicalRoProjectV3::try_from_files(fixture.clone()).is_err());
+    fixture[0].1 = String::from_utf8(fixture[0].1.clone())
+        .unwrap()
+        .replace("\"format_version\": 3", "\"format_version\": 4")
+        .into_bytes();
+
+    let (tree, opened) =
+        CanonicalRoProjectV3::try_from_current_files_with_profile(fixture.clone(), |_| {
+            Ok::<(), ()>(())
+        })
+        .unwrap();
+    assert_ne!(opened, document);
+    assert_eq!(files(&tree), fixture);
+    assert_eq!(encode_roproj_current(&opened, &presentation).unwrap(), tree);
+    assert!(encode_roproj_v3(&opened).is_err());
+
+    for (old, new) in [
+        (r#""function":"sum""#, r#""function":"median""#),
+        (r#""schema":"schema""#, r#""schema":"foreign""#),
+        (r#""field":"number""#, r#""field":"date""#),
+        (r#""first_row":1"#, r#""first_row":0"#),
+        (r#""first_row":1"#, r#""first_row":3"#),
+        (r#""first_row":1"#, r#""first_row":1,"first_row":1"#),
+        (r#""last_row":2"#, r#""last_row":1048577"#),
+        (r#","last_row":2"#, r#","end":2"#),
+    ] {
+        assert!(
+            CanonicalRoProjectV3::try_from_current_files_with_profile(
+                replace(&tree, path, old, new),
+                |_| Ok::<(), ()>(()),
+            )
+            .is_err(),
+            "{new}"
+        );
+    }
+}
