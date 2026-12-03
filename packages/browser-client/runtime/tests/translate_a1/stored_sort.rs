@@ -1,8 +1,8 @@
 use serde_json::json;
 use tachiko_storage::{decode_portable_package_v1, decode_roproj_current};
 use tachiko_workspace_engine::{
-    CanonicalDirectFact, ConflictFacetV2, ConflictKind, FieldType, SEMANTIC_CONFLICT_V2,
-    WorkspaceMergeOutcomeV2, canonical_delta, merge_documents_v2,
+    CanonicalDirectFact, ConflictFacetV2, ConflictKind, Expression, FieldType,
+    SEMANTIC_CONFLICT_V2, WorkspaceMergeOutcomeV2, canonical_delta, merge_documents_v2,
 };
 
 use super::{
@@ -109,6 +109,145 @@ fn sort_with_filter_keeps_hidden_rows_in_their_slots_and_in_ranges() {
         ["r4", "r2", "r3", "r5", "r1"]
     );
     assert_range(&mut current, "SUM(B2:B4)", 7);
+}
+
+#[test]
+fn sort_1204_keeps_case_ties_in_both_directions_with_blanks_last() {
+    let mut document = fixture_document();
+    numbered_rows(&mut document, 4);
+    document
+        .schemas
+        .get_mut("Items")
+        .unwrap()
+        .fields
+        .get_mut("name")
+        .unwrap()
+        .required = false;
+    document
+        .entities
+        .get_mut("r1")
+        .unwrap()
+        .fields
+        .remove("name");
+    for (id, text) in [("r2", "apple"), ("r3", "Apple"), ("r4", "banana")] {
+        document
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .fields
+            .insert("name".into(), Value::Text(text.into()));
+    }
+    let mut current = Some(runtime(document));
+    for (direction, expected) in [
+        ("asc", ["r2", "r3", "r4", "r1"]),
+        ("desc", ["r4", "r2", "r3", "r1"]),
+    ] {
+        checked(
+            &mut current,
+            json!({
+                "type": "sort_table", "collection": "Items",
+                "sort": [{"field": "name", "direction": direction, "text_order": "natural"}],
+            }),
+        );
+        assert_eq!(rows(&mut current, &json!({})), expected);
+    }
+}
+
+fn sort_by_qty_when_total_displays(display: &str) -> Vec<String> {
+    let mut document = quantities(5);
+    let total = document
+        .schemas
+        .get_mut("Items")
+        .unwrap()
+        .fields
+        .get_mut("total")
+        .unwrap();
+    total.field_type = FieldType::Auto;
+    total.required = false;
+    for id in ["r1", "r4"] {
+        document.entities.get_mut(id).unwrap().fields.insert(
+            "total".into(),
+            Value::Formula(Expression::Divide {
+                left: Box::new(Expression::Number(Number::new(1.0).unwrap())),
+                right: Box::new(Expression::Number(Number::default())),
+            }),
+        );
+    }
+    for id in ["r3", "r5"] {
+        document
+            .entities
+            .get_mut(id)
+            .unwrap()
+            .fields
+            .remove("total");
+    }
+    let mut current = Some(runtime(document));
+    let mut sort = sort_request();
+    sort["filters"] = json!([{"kind": "display_in", "field": "total", "values": [display]}]);
+    checked(&mut current, sort);
+    rows(&mut current, &json!({}))
+}
+
+#[test]
+fn sort_1204_matches_auto_failures_by_display_code() {
+    assert_eq!(
+        sort_by_qty_when_total_displays("#DIV/0!"),
+        ["r4", "r2", "r3", "r1", "r5"]
+    );
+}
+
+#[test]
+fn sort_1204_empty_display_excludes_auto_failures() {
+    assert_eq!(
+        sort_by_qty_when_total_displays(""),
+        ["r1", "r2", "r5", "r4", "r3"]
+    );
+}
+
+#[test]
+fn sort_1204_keeps_the_same_nonmatching_rows_in_scope_as_the_query() {
+    let mut current = Some(runtime(quantities(5)));
+    let filters = json!([{"kind": "display_in", "field": "name", "values": ["r1", "r4"]}]);
+    let kept = json!(["r2", "unknown"]);
+    assert_eq!(
+        rows(
+            &mut current,
+            &json!({"filters": filters, "keep_entities": kept})
+        ),
+        ["r1", "r2", "r4"]
+    );
+    let mut sort = sort_request();
+    sort["filters"] = filters;
+    sort["keep_entities"] = kept;
+    checked(&mut current, sort);
+    assert_eq!(
+        rows(&mut current, &json!({})),
+        ["r2", "r4", "r3", "r1", "r5"]
+    );
+}
+
+#[test]
+fn sort_1204_enforces_the_query_keep_entities_limit() {
+    let mut current = Some(runtime(quantities(5)));
+    let mut sort = sort_request();
+    let keep = json!(vec!["r1"; 257]);
+    let before = revision(current.as_ref());
+    let query = call(
+        &mut current,
+        &json!({
+            "type": "query_table_window", "collection": "Items", "start": 0, "count": 16,
+            "view": {"keep_entities": keep}, "expected_revision": before,
+        }),
+    );
+    sort["keep_entities"] = keep;
+    sort["expected_revision"] = before.into();
+    let sorted = call(&mut current, &sort);
+    assert_eq!(query["status"], "error", "{query}");
+    assert_eq!(sorted, query);
+    assert_eq!(
+        rows(&mut current, &json!({})),
+        ["r1", "r2", "r3", "r4", "r5"]
+    );
 }
 
 #[test]

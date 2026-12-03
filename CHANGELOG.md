@@ -11,6 +11,9 @@ All notable changes to Tachiko Work are documented in this file.
   one step. A filtered sort leaves hidden rows in their original positions.
   Positional formulas recalculate over the same bounds in the new order.
 
+- Sort table views on Auto columns. Formula errors are nonblank and can be
+  filtered by their display codes (#1204).
+
 - Typed formulas can use SUM, AVERAGE, COUNT, MIN and MAX over a vertical
   partial range. Formulas follow stored rows across insertions and deletions
   and survive native save and reopen.
