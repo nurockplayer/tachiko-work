@@ -33,11 +33,13 @@ impl DesignerRuntime {
                 sort,
                 filters,
                 keep_entities,
-            } => self.sort_table(
-                &expected_revision,
-                &collection,
-                (sort, filters, keep_entities),
-            ),
+            } => {
+                return self.sort_table(
+                    &expected_revision,
+                    &collection,
+                    (sort, filters, keep_entities),
+                );
+            }
             DesignerRequest::AutoSum {
                 expected_revision,
                 collection,
