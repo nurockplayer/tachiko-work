@@ -11,6 +11,9 @@ All notable changes to Tachiko Work are documented in this file.
 - Typed formulas can use SUM, AVERAGE, COUNT, MIN and MAX over a vertical
   partial range. Formulas follow stored rows across insertions and deletions
   and survive native save and reopen.
+- Import and export same-sheet partial vertical SUM, AVERAGE, COUNT, MIN and
+  MAX formulas in XLSX. Export writes current worksheet addresses and
+  calculated values (#814).
 
 - Keep original value types in mixed XLSX columns selected as Auto when the
   live formulas and totals can be preserved, so ordinary edits can save in

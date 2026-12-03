@@ -183,11 +183,10 @@ fn write_formulas(
         let header_rows = usize::from(sheet.has_header) + sheet.layout.rows_above_header as usize;
         for (j, column) in spec.columns.iter().enumerate() {
             let letters = column_letters(j);
-            let range = formula_column_range(&quoted, &letters, header_rows, n);
-            columns.insert(
-                ColumnRef::new(spec.summary.id.clone(), column.id.clone()),
-                ExportColumn::new(range, Some(column.field_type.clone())),
-            );
+            let kind = Some(column.field_type.clone());
+            let mapping = ExportColumn::for_grid(&quoted, &letters, (header_rows, n), kind);
+            let reference = ColumnRef::new(spec.summary.id.clone(), column.id.clone());
+            columns.insert(reference, mapping);
             for (i, entity) in spec.entities.iter().enumerate() {
                 let value = document.entities[entity].fields.get(&column.id);
                 addresses.insert(
@@ -251,16 +250,6 @@ fn write_formulas(
             ledger.push(finding(FidelityCategory::Converted, "native_tables_formulas_written", &spec.summary.id,
                 "Formula cells export as Excel formulas over the exported cells, with their current computed value kept as the cached value.".into()));
         }
-    }
-}
-
-fn formula_column_range(sheet: &str, letters: &str, header_rows: usize, rows: usize) -> String {
-    if rows == 0 {
-        String::new()
-    } else {
-        let first = header_rows + 1;
-        let last = header_rows + rows;
-        format!("'{sheet}'!${letters}${first}:${letters}${last}")
     }
 }
 

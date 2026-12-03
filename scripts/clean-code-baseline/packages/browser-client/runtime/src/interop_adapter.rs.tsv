@@ -1,11 +1,11 @@
 rule	path	item	ceiling
 args	packages/browser-client/runtime/src/interop_adapter.rs	xlsx_attempted_data_rows	6
 body	packages/browser-client/runtime/src/interop_adapter.rs	capacity_plain_values	68
-body	packages/browser-client/runtime/src/interop_adapter.rs	compatible_formula	77
+body	packages/browser-client/runtime/src/interop_adapter.rs	compatible_formula	69
 body	packages/browser-client/runtime/src/interop_adapter.rs	conditional_admission	67
 body	packages/browser-client/runtime/src/interop_adapter.rs	export_csv_for_profile	94
 body	packages/browser-client/runtime/src/interop_adapter.rs	export_xlsx_for_profile	215
-body	packages/browser-client/runtime/src/interop_adapter.rs	formula_admission	82
+body	packages/browser-client/runtime/src/interop_adapter.rs	formula_admission	77
 body	packages/browser-client/runtime/src/interop_adapter.rs	import_csv_profile	176
 body	packages/browser-client/runtime/src/interop_adapter.rs	import_xlsx_profile	483
 body	packages/browser-client/runtime/src/interop_adapter.rs	lookup_admission	91
@@ -19,7 +19,6 @@ body	packages/browser-client/runtime/src/interop_adapter.rs	unsupported_formula_
 body	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_for_profile	141
 body	packages/browser-client/runtime/src/interop_adapter.rs	validate_text_capacity	81
 body	packages/browser-client/runtime/src/interop_adapter.rs	validate_xlsx_compatibility	71
-body	packages/browser-client/runtime/src/interop_adapter.rs	whole_column_argument	69
 branches	packages/browser-client/runtime/src/interop_adapter.rs	archive	17
 branches	packages/browser-client/runtime/src/interop_adapter.rs	builtin_format	29
 branches	packages/browser-client/runtime/src/interop_adapter.rs	c_unknown	25
@@ -30,7 +29,7 @@ branches	packages/browser-client/runtime/src/interop_adapter.rs	capacity_plain_n
 branches	packages/browser-client/runtime/src/interop_adapter.rs	capacity_plain_parts	18
 branches	packages/browser-client/runtime/src/interop_adapter.rs	capacity_plain_values	41
 branches	packages/browser-client/runtime/src/interop_adapter.rs	cell_value	22
-branches	packages/browser-client/runtime/src/interop_adapter.rs	compatible_formula	54
+branches	packages/browser-client/runtime/src/interop_adapter.rs	compatible_formula	47
 branches	packages/browser-client/runtime/src/interop_adapter.rs	conditional_admission	27
 branches	packages/browser-client/runtime/src/interop_adapter.rs	conditional_shape	21
 branches	packages/browser-client/runtime/src/interop_adapter.rs	contains_lookup_call	35
@@ -39,7 +38,7 @@ branches	packages/browser-client/runtime/src/interop_adapter.rs	date_admission	1
 branches	packages/browser-client/runtime/src/interop_adapter.rs	decode_xstring	14
 branches	packages/browser-client/runtime/src/interop_adapter.rs	export_csv_for_profile	22
 branches	packages/browser-client/runtime/src/interop_adapter.rs	export_xlsx_for_profile	41
-branches	packages/browser-client/runtime/src/interop_adapter.rs	formula_admission	107
+branches	packages/browser-client/runtime/src/interop_adapter.rs	formula_admission	101
 branches	packages/browser-client/runtime/src/interop_adapter.rs	future_ooxml_formula	39
 branches	packages/browser-client/runtime/src/interop_adapter.rs	import_csv_profile	63
 branches	packages/browser-client/runtime/src/interop_adapter.rs	import_xlsx_profile	172
@@ -64,7 +63,6 @@ branches	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_
 branches	packages/browser-client/runtime/src/interop_adapter.rs	validate_text_capacity	53
 branches	packages/browser-client/runtime/src/interop_adapter.rs	validate_xlsx_compatibility	19
 branches	packages/browser-client/runtime/src/interop_adapter.rs	validate_zip_directory	14
-branches	packages/browser-client/runtime/src/interop_adapter.rs	whole_column_argument	33
 branches	packages/browser-client/runtime/src/interop_adapter.rs	xlsx_attempted_data_rows	19
 depth	packages/browser-client/runtime/src/interop_adapter.rs	compatible_formula	8
 depth	packages/browser-client/runtime/src/interop_adapter.rs	contains_lookup_call	6
@@ -85,8 +83,7 @@ depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_capacity_s
 depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_for_profile	5
 depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_text_capacity	5
 depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_xlsx_compatibility	4
-depth	packages/browser-client/runtime/src/interop_adapter.rs	whole_column_argument	4
-file	packages/browser-client/runtime/src/interop_adapter.rs		6413
+file	packages/browser-client/runtime/src/interop_adapter.rs		6391
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	capacity_proof_tests[cfg(test)]	309
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	column_number_format_inference_tests[cfg(test)]	47
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	future_ooxml_tests[cfg(test)]	43

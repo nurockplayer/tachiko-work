@@ -13,10 +13,13 @@ mod source_cells;
 mod working_import;
 pub(crate) use formula_cells::render_expression;
 use formula_cells::{
-    FormulaOutput, copy_non_reference_token, direct_reference, export_formula_cell,
-    guarded_present, prepare_import_formula_maps,
+    FormulaOutput, copy_non_reference_token, direct_reference, export_column_aggregate,
+    export_formula_cell, guarded_present, prepare_import_formula_maps,
 };
 pub(crate) use formula_cells::{export_calculated_scalar, formula_string_length};
+pub(super) use formula_cells::{
+    positional_aggregate_source, qualified_a1_range, stored_a1_span, vertical_a1_range,
+};
 use serde::{Deserialize, Serialize};
 use source_cells::{import_formula_placeholder, import_scalar, source_value};
 use std::borrow::Cow;
@@ -136,8 +139,8 @@ use tachiko_workspace_engine::patch_lifecycle::{
     ProposalRequest, SemanticPatchBody, SemanticRevision,
 };
 use tachiko_workspace_engine::{
-    AddressIndex, ColumnAggregateFunction, ColumnCriterion, ColumnRef, ComparisonOperator,
-    ConditionalAggregate, Date, Document, EntityId, FieldId, FieldRef, FieldType, Number, Value,
+    AddressIndex, ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate, Date,
+    Document, EntityId, FieldId, FieldRef, FieldType, Number, Value,
 };
 
 impl DesignerRuntime {
@@ -2068,18 +2071,15 @@ fn export_a1_maps(
                 )
             })
             .collect();
-        let first = 1 + usize::from(sheet.has_header) + offset(sheet);
-        let last = present.len() + first - 1;
+        let header = usize::from(sheet.has_header) + offset(sheet);
+        let first = header + 1;
         let quoted = sheet.name.replace('\'', "''");
         for (definition, letters, field) in &definitions {
-            let range = if present.is_empty() {
-                String::new()
-            } else {
-                format!("'{quoted}'!${letters}${first}:${letters}${last}")
-            };
+            let kind = field.map(|field| field.field_type.clone());
+            let mapping = ExportColumn::for_grid(&quoted, letters, (header, present.len()), kind);
             columns.insert(
                 ColumnRef::new(sheet.schema_id.clone(), definition.field_id.clone()),
-                ExportColumn::new(range, field.map(|field| field.field_type.clone())),
+                mapping,
             );
         }
         for (row_index, entity) in present.iter().enumerate() {
@@ -2603,9 +2603,6 @@ pub(super) trait A1Geometry {
         document: &Document,
         references: &mut FormulaReferences,
     ) -> Result<String, DesignerError>;
-    fn range_extrema(&self) -> bool {
-        false
-    }
     fn aggregate(
         &mut self,
         argument: &str,
@@ -2671,14 +2668,25 @@ impl A1Geometry for ImportA1Geometry<'_> {
         document: &Document,
         references: &mut FormulaReferences,
     ) -> Result<String, DesignerError> {
-        let (sheet, column, _, _) =
-            whole_column_argument(argument, current, self.sources, self.numeric_columns, true)
-                .ok_or_else(|| tracker_error("aggregate range must cover one whole data column"))?;
-        let suffix = match aggregate {
-            tachiko_workspace_engine::RangeAggregateFunction::Sum => "total",
-            _ => aggregate.suffix(),
-        };
-        column_source(suffix, column, sheet, self.metadata, document, references)
+        use tachiko_workspace_engine::RangeAggregateFunction as Function;
+        if !matches!(aggregate, Function::Min | Function::Max) {
+            if let Some((sheet, column, _, _)) =
+                whole_column_argument(argument, current, self.sources, self.numeric_columns, true)
+            {
+                let suffix = if aggregate == Function::Sum {
+                    "total"
+                } else {
+                    aggregate.suffix()
+                };
+                return column_source(suffix, column, sheet, self.metadata, document, references);
+            }
+        }
+        formula_cells::import_positional_aggregate(
+            self,
+            (argument, current, aggregate),
+            document,
+            references,
+        )
     }
     fn column(
         &mut self,
@@ -2895,11 +2903,9 @@ fn translate_a1_inner(
                         }
                     }
                     let call = skip_spaces(source, cursor);
-                    if let Some((aggregate, argument, consumed)) = formula_cells::aggregate_call(
-                        &name,
-                        &source[call..],
-                        geometry.range_extrema(),
-                    )? {
+                    if let Some((aggregate, argument, consumed)) =
+                        formula_cells::aggregate_call(&name, &source[call..])?
+                    {
                         cursor = call + consumed;
                         output.push_str(&geometry.aggregate(
                             argument,
@@ -5172,7 +5178,7 @@ fn export_in(
             .ok_or_else(|| tracker_error("formula stable target is outside the export mapping")),
         Expression::ColumnTotal(column) => export_column("SUM", column, columns),
         Expression::ColumnAggregate { function, column } => {
-            export_column_aggregate(*function, column, columns)
+            export_column_aggregate(*function, column, columns, output.compact_binary)
         }
         Expression::Lookup {
             key,
@@ -5350,23 +5356,6 @@ fn export_column(
 ) -> Result<String, DesignerError> {
     let (range, _) = export_column_range(column, columns)?;
     Ok(format!("{name}({range})"))
-}
-
-fn export_column_aggregate(
-    function: ColumnAggregateFunction,
-    column: &ColumnRef,
-    columns: &BTreeMap<ColumnRef, ExportColumn>,
-) -> Result<String, DesignerError> {
-    let name = match function {
-        ColumnAggregateFunction::Average => "AVERAGE",
-        ColumnAggregateFunction::Count => "COUNT",
-        // Excel's range MIN/MAX is 0 over an all-blank column where Tachiko's
-        // fails, and import refuses it, so neither exports.
-        ColumnAggregateFunction::Minimum | ColumnAggregateFunction::Maximum => {
-            formula_cells::a1_extremum_name(function, columns.get(column))?
-        }
-    };
-    export_column(name, column, columns)
 }
 
 /// The exported range of a column a formula reads, with the declared type the

@@ -1,10 +1,10 @@
 use super::{
-    DesignerHost, ImportOptions, Json, NEXT, OCCURRENCE, SourceValue, export, export_xlsx,
-    import_csv, request_json, xml,
+    DesignerHost, ImportOptions, Json, NEXT, OCCURRENCE, SourceValue, SourceWorkbook, export,
+    export_xlsx, import_csv, request_json, xml,
 };
 use serde_json::json;
 
-fn workbook(data: &[u8], formulas: &[(&str, SourceValue)]) -> Vec<u8> {
+fn workbook(data: &[u8], formulas: &[(&str, SourceValue)]) -> SourceWorkbook {
     let mut source = import_csv(data, &ImportOptions::default()).unwrap();
     let sheet = &mut source.sheets[0];
     for row in &mut sheet.rows {
@@ -18,15 +18,16 @@ fn workbook(data: &[u8], formulas: &[(&str, SourceValue)]) -> Vec<u8> {
         row[1].formula = Some((*formula).into());
         row[1].value = cached.clone();
     }
-    export_xlsx(&source).unwrap()
+    source
 }
 
-fn import(host: &mut DesignerHost, bytes: &[u8]) -> Json {
+fn import(host: &mut DesignerHost, bytes: &[u8], sheet_count: usize) -> Json {
     let reply = host.spreadsheet(
         &serde_json::to_vec(&json!({
             "type":"import", "format":"xlsx", "install":true, "occurrence_id":OCCURRENCE,
             "csv_options":{"delimiter":",", "header":true},
-            "selection":{"column_types":[["text","number","number"]], "extra_columns":[[]]},
+            "selection":{"column_types":vec![["text","number","number"]; sheet_count],
+                "extra_columns":vec![Vec::<Json>::new(); sheet_count]},
         }))
         .unwrap(),
         bytes,
@@ -42,7 +43,7 @@ fn collection(imported: &Json) -> &str {
         .unwrap()
 }
 
-fn assert_formula(host: &mut DesignerHost, table: &Json, row: usize, text: &str, value: f64) {
+fn assert_formula(host: &mut DesignerHost, table: &Json, row: usize, (text, value): (&str, f64)) {
     let fields = table["columns"].as_array().unwrap();
     let rows = table["rows"].as_array().unwrap();
     let target = &rows[row]["fields"][1]["target"];
@@ -107,14 +108,14 @@ const DATA: &[u8] = b"Item,Qty,Other\na,1,1\nb,2,1\nc,3,1\nd,4,1\ne,5,1\nf,6,1\n
 
 #[test]
 fn uncached_sum_tracks_edits_and_insertion_through_native_reopen_and_xlsx() {
-    let bytes = workbook(DATA, &[("SUM(B2:B9)", SourceValue::Empty)]);
+    let bytes = export_xlsx(&workbook(DATA, &[("SUM(B2:B9)", SourceValue::Empty)])).unwrap();
     assert_export(&bytes, "B10", "<f>SUM(B2:B9)</f>");
     assert!(!xml(&bytes, "xl/worksheets/sheet1.xml").contains("<f>SUM(B2:B9)</f><v>"));
     let mut host = DesignerHost::new();
-    let imported = import(&mut host, &bytes);
+    let imported = import(&mut host, &bytes, 1);
     let table = &imported["opened"]["table"];
     let rows = &table["rows"];
-    assert_formula(&mut host, table, 8, "=SUM(B2:B9)", 36.0);
+    assert_formula(&mut host, table, 8, ("=SUM(B2:B9)", 36.0));
 
     let target = &rows[8]["fields"][1]["target"];
     edit_qty(
@@ -151,31 +152,27 @@ fn uncached_sum_tracks_edits_and_insertion_through_native_reopen_and_xlsx() {
         &mut host,
         &opened["response"]["payload"]["table"],
         9,
-        "=SUM(B2:B10)",
-        61.0,
+        ("=SUM(B2:B10)", 61.0),
     );
 
     let (reply, bytes) = export(&mut host, "resident/0", collection(&imported), "xlsx");
     assert_eq!(reply["status"], "ok", "{reply}");
     let bytes = bytes.unwrap();
     assert_export(&bytes, "B11", "<f>SUM(B2:B10)</f><v>61</v>");
-    let reimported = import(&mut host, &bytes);
+    let reimported = import(&mut host, &bytes, 1);
     assert_formula(
         &mut host,
         &reimported["opened"]["table"],
         9,
-        "=SUM(B2:B10)",
-        61.0,
+        ("=SUM(B2:B10)", 61.0),
     );
 }
 
 #[test]
 fn untouched_and_sorted_imports_export_same_positions_with_current_cache() {
     let mut host = DesignerHost::new();
-    let imported = import(
-        &mut host,
-        &workbook(DATA, &[("SUM(B2:B9)", SourceValue::Empty)]),
-    );
+    let bytes = export_xlsx(&workbook(DATA, &[("SUM(B2:B9)", SourceValue::Empty)])).unwrap();
+    let imported = import(&mut host, &bytes, 1);
     let collection = collection(&imported);
     let reply = host.spreadsheet(
         &serde_json::to_vec(&json!({
@@ -211,21 +208,21 @@ fn all_five_functions_round_trip_with_a_blank_in_the_span() {
         ("MIN", 1.0, "1"),
         ("MAX", 9.0, "9"),
     ];
-    let formulas =
-        functions.map(|(name, _, _)| (format!("{name}(B2:B9)"), SourceValue::Empty));
+    let formulas = functions.map(|(name, _, _)| (format!("{name}(B2:B9)"), SourceValue::Empty));
     let formulas = formulas
         .each_ref()
         .map(|(formula, cached)| (formula.as_str(), cached.clone()));
-    let bytes = workbook(
+    let source = workbook(
         b"Item,Qty,Other\na,1,1\nb,2,1\nc,3,1\nd,,1\ne,5,1\nf,7,1\ng,9,1\nh,8,1\nSum,,1\nMean,,1\nCount,,1\nMin,,1\nMax,,1\n",
         &formulas,
     );
+    let bytes = export_xlsx(&source).unwrap();
     let mut host = DesignerHost::new();
-    let imported = import(&mut host, &bytes);
+    let imported = import(&mut host, &bytes, 1);
     let (reply, bytes) = export(&mut host, "resident/0", collection(&imported), "xlsx");
     assert_eq!(reply["status"], "ok", "{reply}");
     let bytes = bytes.unwrap();
-    let reimported = import(&mut host, &bytes);
+    let reimported = import(&mut host, &bytes, 1);
     for (index, (formula, (_, value, cache))) in formulas.iter().zip(functions).enumerate() {
         let formula = formula.0;
         assert_export(
@@ -237,8 +234,7 @@ fn all_five_functions_round_trip_with_a_blank_in_the_span() {
             &mut host,
             &reimported["opened"]["table"],
             8 + index,
-            &format!("={formula}"),
-            value,
+            (&format!("={formula}"), value),
         );
     }
 }
@@ -247,10 +243,11 @@ fn all_five_functions_round_trip_with_a_blank_in_the_span() {
 fn unsupported_range_shapes_keep_their_cache_and_existing_finding() {
     let mut host = DesignerHost::new();
     for formula in ["SUM(B2:C9)", "SUM('Other'!B2:B9)", "SUM(B1:B9)"] {
-        let imported = import(
-            &mut host,
-            &workbook(DATA, &[(formula, SourceValue::Number { value: 77.0 })]),
-        );
+        let mut source = workbook(DATA, &[(formula, SourceValue::Number { value: 77.0 })]);
+        let mut other = workbook(DATA, &[]).sheets.remove(0);
+        other.name = "Other".into();
+        source.sheets.push(other);
+        let imported = import(&mut host, &export_xlsx(&source).unwrap(), 2);
         let table = &imported["opened"]["table"];
         assert_eq!(
             table["rows"][8]["fields"][1]["stored"]["value"].as_f64(),
