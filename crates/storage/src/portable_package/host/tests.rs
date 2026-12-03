@@ -35,7 +35,7 @@ fn old_source_dispatch_precedes_v3_layout_and_payload_interpretation() {
         std::process::id()
     ));
     fs::create_dir(&root).unwrap();
-    for version in [1, 2, 4] {
+    for version in [1, 2, 5] {
         fs::write(
             root.join("manifest.json"),
             format!("{{\"format\":\"tachiko.roproj\",\"format_version\":{version}}}"),

@@ -1,0 +1,93 @@
+use std::collections::BTreeSet;
+use tachiko_semantic_core::{Document, Expression, FieldRef, SchemaId, Value};
+
+use super::{ConflictFacetV2, MergeConflictV2, MergeValueV2};
+use crate::{ConflictKind, ConflictTarget};
+
+pub(super) fn add_conflicts(
+    base: &Document,
+    left: &Document,
+    right: &Document,
+    conflicts: &mut Vec<MergeConflictV2>,
+) {
+    let mut fields = conflicting_fields(base, left, right);
+    fields.extend(conflicting_fields(base, right, left));
+    for (field, schema) in fields {
+        let fact = |value: Option<&Value>| value.cloned().map(MergeValueV2::FieldValue).into();
+        conflicts.push(MergeConflictV2 {
+            document: base.id.clone(),
+            target: ConflictTarget::StoredEntityField {
+                entity: field.entity.clone(),
+                schema,
+                field: field.field.clone(),
+            },
+            facet: ConflictFacetV2::StoredValue,
+            kind: ConflictKind::PositionalOrderChange,
+            base: fact(value_at(base, &field)),
+            left: fact(value_at(left, &field)),
+            right: fact(value_at(right, &field)),
+        });
+    }
+}
+
+fn conflicting_fields(
+    base: &Document,
+    order: &Document,
+    formula: &Document,
+) -> BTreeSet<(FieldRef, SchemaId)> {
+    let changed = changed_row_facts(base, order, formula);
+    let mut fields = BTreeSet::new();
+    for row in formula.entities.values() {
+        for (field, value) in &row.fields {
+            let Value::Formula(expression) = value else {
+                continue;
+            };
+            let target = FieldRef::new(row.id.clone(), field.clone());
+            if changes_range_in(expression, value_at(base, &target), &changed) {
+                fields.insert((target, row.schema.clone()));
+            }
+        }
+    }
+    fields
+}
+
+fn changes_range_in(
+    expression: &Expression,
+    prior: Option<&Value>,
+    changed: &BTreeSet<&SchemaId>,
+) -> bool {
+    let prior = match prior {
+        Some(Value::Formula(expression)) => expression.range_uses(),
+        _ => Vec::new(),
+    };
+    expression
+        .range_uses()
+        .into_iter()
+        .any(|span| changed.contains(&span.0.schema) && !prior.contains(&span))
+}
+
+fn changed_row_facts<'a>(
+    base: &'a Document,
+    edited: &'a Document,
+    formula: &'a Document,
+) -> BTreeSet<&'a SchemaId> {
+    let membership = |row: &'a tachiko_semantic_core::Entity| (&row.schema, row.rank.as_ref());
+    let changed = |row: &'a tachiko_semantic_core::Entity| {
+        let fact = |document: &'a Document| document.entities.get(&row.id).map(membership);
+        let after = fact(edited);
+        (after != fact(base) && after != fact(formula)).then_some(&row.schema)
+    };
+    base.entities
+        .values()
+        .chain(edited.entities.values())
+        .filter_map(changed)
+        .collect()
+}
+
+fn value_at<'a>(document: &'a Document, field: &FieldRef) -> Option<&'a Value> {
+    document
+        .entities
+        .get(&field.entity)?
+        .fields
+        .get(&field.field)
+}

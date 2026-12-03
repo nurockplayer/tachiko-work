@@ -26,7 +26,7 @@ pub(super) fn export_formula(
     (location, live_lookup): (&str, bool),
 ) -> Result<String, String> {
     let owner_type = field_type(document, owner);
-    if *owner_type == FieldType::Date {
+    if *owner_type == FieldType::Date && !matches!(expression, Expression::DateConstructor(_)) {
         return Err("Date formula definitions are outside the native XLSX formula grammar".into());
     }
     if let Some(reason) = value_only_reason(

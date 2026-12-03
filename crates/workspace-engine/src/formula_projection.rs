@@ -62,3 +62,62 @@ pub(super) fn local_failure_diagnostic(
         format!("formula '{formula}' {message}"),
     )
 }
+
+pub(super) fn drop_expression_iteratively(expression: Expression) {
+    let mut stack = vec![expression];
+    while let Some(expression) = stack.pop() {
+        match expression {
+            Expression::Add { left, right }
+            | Expression::Subtract { left, right }
+            | Expression::Multiply { left, right }
+            | Expression::Divide { left, right }
+            | Expression::Minimum { left, right }
+            | Expression::Maximum { left, right }
+            | Expression::Compare { left, right, .. }
+            | Expression::Days {
+                end: left,
+                start: right,
+            }
+            | Expression::IfError {
+                value: left,
+                fallback: right,
+            } => stack.extend([*right, *left]),
+            Expression::If {
+                condition,
+                then_value,
+                else_value,
+            } => stack.extend([*else_value, *then_value, *condition]),
+            Expression::And(arguments) | Expression::Or(arguments) => stack.extend(arguments),
+            Expression::DateConstructor(arguments) => stack.extend(*arguments),
+            Expression::Not(value)
+            | Expression::Abs(value)
+            | Expression::Round { value, .. }
+            | Expression::RoundUp { value, .. }
+            | Expression::RoundDown { value, .. }
+            | Expression::DatePart { operand: value, .. }
+            | Expression::Weekday { operand: value, .. }
+            | Expression::IsBlank(value)
+            | Expression::TextFormat { value, .. } => stack.push(*value),
+            Expression::Lookup {
+                key, if_missing, ..
+            } => stack.extend(std::iter::once(*key).chain(if_missing.map(|value| *value))),
+            Expression::ColumnConditional { criteria, .. } => {
+                stack.extend(
+                    criteria
+                        .into_iter()
+                        .filter_map(|criterion| criterion.value.map(|expression| *expression)),
+                );
+            }
+            Expression::Number(_)
+            | Expression::TextLiteral(_)
+            | Expression::DeletedReference {}
+            | Expression::Reference(_)
+            | Expression::SameRowReference(_)
+            | Expression::AnchoredReference(_)
+            | Expression::AnchoredSameRowReference(_)
+            | Expression::ColumnTotal(_)
+            | Expression::ColumnAggregate { .. }
+            | Expression::RangeAggregate { .. } => {}
+        }
+    }
+}

@@ -354,7 +354,7 @@ fn value_for_kind(kind: SemanticValueKind) -> Value {
     }
 }
 
-/// Blank optional Number and Date slots can take a formula.
+/// Blank optional Number, Date, and Text slots can take a formula.
 fn assert_blank_formula_capability(capabilities: &FieldCapabilities, authorable: bool) {
     assert_eq!(
         capability(
@@ -373,13 +373,13 @@ fn assert_blank_formula_capability(capabilities: &FieldCapabilities, authorable:
     );
 }
 
-/// Formula authoring may fill a blank optional Number or Date slot; the generic value
+/// Formula authoring may fill a blank optional Number, Date, or Text slot; the generic value
 /// path still refuses to initialize any absent slot as a formula.
 fn assert_missing_formula_admission(document: &Document, target: FieldRef, authorable: bool) {
-    let source = if document.schemas["source"].fields["optional"].field_type == FieldType::Date {
-        "[.published]"
-    } else {
-        "1"
+    let source = match document.schemas["source"].fields["optional"].field_type {
+        FieldType::Date => "[.published]",
+        FieldType::Text => r#""filled""#,
+        _ => "1",
     };
     let mut lifecycle = lifecycle();
     grant_formula_propose(&mut lifecycle);
@@ -496,7 +496,10 @@ fn absent_optional_discovery_matches_all_typed_initializers_and_preserves_absenc
             );
             assert_eq!(result.is_ok(), input_kind == kind, "{result:?}");
         }
-        let authorable = matches!(field_type, FieldType::Number | FieldType::Date);
+        let authorable = matches!(
+            field_type,
+            FieldType::Number | FieldType::Date | FieldType::Text
+        );
         assert_blank_formula_capability(&capabilities, authorable);
         for (family, input) in [
             (
@@ -793,73 +796,40 @@ fn discovery_and_mutation_share_formula_edit_and_formula_target_rules() {
 #[test]
 fn discovery_and_formula_propose_share_formula_target_rule() {
     let document = document();
-    let formula_field = field_ref("computed");
-    let capabilities = capabilities_for(&document, &formula_field);
-    assert_eq!(
-        &capability(
-            &capabilities,
-            OperationFamily::FormulaUpdate,
-            FieldCapabilityInput::Formula,
-        )
-        .applicability,
-        &FieldCapabilityApplicability::Applicable
-    );
-
     let mut lifecycle = lifecycle();
     grant_formula_propose(&mut lifecycle);
-    let patch = lifecycle
-        .propose_formula_update(
-            &DocumentScopeId::from("game-occurrence"),
-            &document,
+    for (field, source) in [("computed", "[row.amount] + 3"), ("label", r#""Bulk""#)] {
+        let target = field_ref(field);
+        let capabilities = capabilities_for(&document, &target);
+        assert_eq!(
+            capability(
+                &capabilities,
+                OperationFamily::FormulaUpdate,
+                FieldCapabilityInput::Formula,
+            )
+            .applicability,
+            FieldCapabilityApplicability::Applicable
+        );
+        let patch = lifecycle
+            .propose_formula_update(
+                &DocumentScopeId::from("game-occurrence"),
+                &document,
+                &SemanticRevision::from("r1"),
+                FormulaUpdateRequest::new(
+                    ProposalId::from(field),
+                    SemanticRevision::from("r1"),
+                    target,
+                    source,
+                    PrincipalId::from("agent"),
+                ),
+                NOW,
+            )
+            .expect("an applicable FormulaUpdate must reach the authoritative Propose path");
+        assert_eq!(
+            patch.exact_change().base_revision(),
             &SemanticRevision::from("r1"),
-            FormulaUpdateRequest::new(
-                ProposalId::from("formula-update-parity"),
-                SemanticRevision::from("r1"),
-                formula_field,
-                "[row.amount] + 3",
-                PrincipalId::from("agent"),
-            ),
-            NOW,
-        )
-        .expect("an applicable FormulaUpdate must reach the authoritative Propose path");
-    assert_eq!(
-        patch.exact_change().base_revision(),
-        &SemanticRevision::from("r1")
-    );
-
-    let text_field = field_ref("label");
-    let text_capabilities = capabilities_for(&document, &text_field);
-    assert_eq!(
-        &capability(
-            &text_capabilities,
-            OperationFamily::FormulaUpdate,
-            FieldCapabilityInput::Formula,
-        )
-        .applicability,
-        &FieldCapabilityApplicability::Inapplicable {
-            reason: FieldCapabilityInapplicability::NonNumericFormulaField,
-        }
-    );
-    let error = lifecycle
-        .propose_formula_update(
-            &DocumentScopeId::from("game-occurrence"),
-            &document,
-            &SemanticRevision::from("r1"),
-            FormulaUpdateRequest::new(
-                ProposalId::from("formula-update-nonnumeric"),
-                SemanticRevision::from("r1"),
-                text_field,
-                "42",
-                PrincipalId::from("agent"),
-            ),
-            NOW,
-        )
-        .expect_err("a nonnumeric FormulaUpdate target must be rejected");
-    assert!(matches!(
-        error,
-        PatchLifecycleError::CommandRejected { source }
-            if matches!(source.as_ref(), tachiko_workspace_engine::WorkspaceError::NonNumericFormulaField { .. })
-    ));
+        );
+    }
 }
 
 #[test]

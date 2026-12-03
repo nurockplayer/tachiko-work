@@ -3,11 +3,26 @@ use std::{collections::BTreeMap, fmt::Write};
 use tachiko_formula_engine::CellFailureCode;
 
 use super::{
-    FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck, OutputProfile, REL,
-    Result, SourceCell, SourceSheet, SourceValue, SourceWorkbook, column_name, escape,
-    escape_xstring, fail, finding, future_ooxml_formula, grid_visibility,
+    FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck, NumberFormatKind,
+    OutputProfile, REL, Result, SourceCell, SourceSheet, SourceValue, SourceWorkbook, Xml,
+    column_name, escape, escape_xstring, fail, finding, future_ooxml_formula, grid_visibility,
     native_tables_compatibility, output_style, worksheet_path, xml_part,
 };
+
+fn formula_format_supported(format: NumberFormatKind, date_cache: bool) -> bool {
+    matches!(
+        (format, date_cache),
+        (NumberFormatKind::Number, _) | (NumberFormatKind::Date, true)
+    )
+}
+
+pub(super) fn source_formula_format_supported(cell: &Xml, format: NumberFormatKind) -> bool {
+    formula_format_supported(format, cell.attr("t") == Some("d"))
+}
+
+pub(super) fn export_formula_format_supported(cell: &SourceCell, format: NumberFormatKind) -> bool {
+    formula_format_supported(format, matches!(cell.value, SourceValue::Date { .. }))
+}
 
 /// Cached XLSX errors by zero-based row and column, including the header.
 pub(crate) type CachedErrors = BTreeMap<(usize, usize), CellFailureCode>;

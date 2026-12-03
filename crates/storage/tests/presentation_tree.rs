@@ -13,8 +13,9 @@ use tachiko_semantic_core::{
     Schema, SchemaId, StyleId, TablePresentation,
 };
 use tachiko_storage::{
-    CanonicalRoProjectV3, ROPROJ_V3_PRESENTATION_PATH, decode_roproj_v3_with_presentation,
-    encode_presentation, encode_roproj_v3, encode_roproj_v3_with_presentation, publish_roproj_v3,
+    CanonicalRoProjectV3, ROPROJ_V3_PRESENTATION_PATH, decode_presentation, decode_roproj_current,
+    decode_roproj_v3_with_presentation, encode_presentation, encode_roproj_current,
+    encode_roproj_v3, encode_roproj_v3_with_presentation, publish_roproj_v3,
     read_canonical_roproj_v3,
 };
 
@@ -367,4 +368,82 @@ fn admission_refuses_width_for_unknown_field() {
             .to_vec(),
     ));
     refused(entries);
+}
+
+const XLSX_LAYOUT: &str = include_str!("fixtures/xlsx-source-layout/title-and-total.jsonl");
+const XLSX_SPACER: &str = include_str!("fixtures/xlsx-source-layout/spacer-only.jsonl");
+
+#[test]
+fn xlsx_source_layout_is_canonical_and_requires_v4() {
+    let document = document();
+    for member in [XLSX_LAYOUT, XLSX_SPACER] {
+        let store = decode_presentation(member.as_bytes()).unwrap();
+        let tree = encode_roproj_current(&document, &store).unwrap();
+        assert_eq!(
+            tree.file(ROPROJ_V3_PRESENTATION_PATH),
+            Some(member.as_bytes())
+        );
+        assert!(
+            std::str::from_utf8(tree.file("manifest.json").unwrap())
+                .unwrap()
+                .contains("\"format_version\": 4")
+        );
+        assert_eq!(decode_roproj_current(&tree).unwrap(), document);
+        assert_eq!(tree.presentation().unwrap(), store);
+        assert!(CanonicalRoProjectV3::try_from_files(files(&tree)).is_err());
+        assert!(encode_roproj_v3_with_presentation(&document, &store).is_err());
+        assert!(
+            CanonicalRoProjectV3::try_from_current_files_with_profile(
+                files(&tree),
+                |_| Ok::<_, ()>(())
+            )
+            .is_ok()
+        );
+    }
+    assert_eq!(
+        encode_roproj_current(&document, &store()).unwrap(),
+        encode_roproj_v3_with_presentation(&document, &store()).unwrap()
+    );
+}
+
+#[test]
+fn xlsx_source_layout_admission_rejects_invalid_members() {
+    for (valid, invalid) in [
+        ("\"header_row\":3", "\"header_row\":0"),
+        ("\"header_row\":3", "\"header_row\":3,\"header_row\":3"),
+        ("\"title_row\":1", "\"title_row\":3"),
+        ("\"total_row\":5", "\"total_row\":4"),
+        ("\"total_row\":5", "\"total_row\":null"),
+        ("\"total_row\":5", "\"total_row\":1048577"),
+        ("\"total_row\":5", "\"total_row\":5,\"spacer\":2"),
+        ("\"Amount\"", "\"Item\""),
+        ("\"Amount\"", "\"\""),
+    ] {
+        let invalid = XLSX_LAYOUT.replace(valid, invalid);
+        assert!(
+            decode_presentation(invalid.as_bytes()).is_err(),
+            "{invalid}"
+        );
+    }
+    let v3 = encode_roproj_v3(&document()).unwrap();
+    let mut entries = files(&v3);
+    entries.push((
+        ROPROJ_V3_PRESENTATION_PATH.into(),
+        XLSX_LAYOUT.as_bytes().to_vec(),
+    ));
+    assert!(
+        CanonicalRoProjectV3::try_from_current_files_with_profile(entries, |_| Ok::<_, ()>(()))
+            .is_err()
+    );
+
+    let store = decode_presentation(XLSX_LAYOUT.as_bytes()).unwrap();
+    let v4 = encode_roproj_current(&document(), &store).unwrap();
+    let mut entries = files(&v4);
+    entries.last_mut().unwrap().1 = XLSX_LAYOUT
+        .replace("\"f2\":\"Amount\"", "\"missing\":\"Amount\"")
+        .into_bytes();
+    assert!(
+        CanonicalRoProjectV3::try_from_current_files_with_profile(entries, |_| Ok::<_, ()>(()))
+            .is_err()
+    );
 }

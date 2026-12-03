@@ -6,6 +6,7 @@ use tachiko_workspace_engine::{Document, EntityId, FieldRef, Value};
 
 use crate::interop_adapter::xlsx_cells::CachedErrors;
 use crate::interop_adapter::{CellStyle, SourceCell, SourceValue};
+use crate::interop_document::export_calculated_scalar;
 use crate::{CollectionSpec, ColumnSpec, DesignerError, DesignerRuntime};
 
 use super::formula_fidelity::lookup_recalculates;
@@ -103,23 +104,14 @@ fn formula_value(
     target: &FieldRef,
     format: ProjectionFormat,
 ) -> Result<(SourceValue, Option<CellFailureCode>), DesignerError> {
-    let value = match outcome {
-        FormulaCalculationOutcome::Value(number) => SourceValue::Number {
-            value: number.get(),
-        },
-        FormulaCalculationOutcome::Date(date) => SourceValue::Date {
-            value: date.to_string(),
-        },
-        FormulaCalculationOutcome::Text(text) => SourceValue::Text {
-            value: text.clone(),
-        },
-        FormulaCalculationOutcome::Boolean(value) => SourceValue::Boolean { value: *value },
+    match outcome {
         FormulaCalculationOutcome::CellFailure(failure) if format == ProjectionFormat::Xlsx => {
-            return Ok((SourceValue::Empty, Some(failure.code)));
+            Ok((SourceValue::Empty, Some(failure.code)))
         }
-        other => return Err(unavailable(other, spec, target)),
-    };
-    Ok((value, None))
+        _ => export_calculated_scalar(outcome)
+            .map(|value| (value, None))
+            .ok_or_else(|| unavailable(outcome, spec, target)),
+    }
 }
 
 fn unavailable(
