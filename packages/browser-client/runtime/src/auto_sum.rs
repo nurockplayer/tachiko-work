@@ -179,7 +179,8 @@ fn sum_candidate<'a>(
             .entities
             .get_mut(entity)
             .expect("ranked row exists")
-            .rank = rank.clone();
+            .rank
+            .clone_from(rank);
     }
     candidate.entities.insert(row.id.clone(), row.clone());
     Cow::Owned(candidate)
