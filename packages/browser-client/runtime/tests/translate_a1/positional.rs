@@ -5,6 +5,9 @@ use super::{
     request,
 };
 
+#[path = "stored_sort.rs"]
+mod stored_sort;
+
 fn runtime(document: Document) -> DesignerRuntime {
     DesignerRuntime::from_document(document, "00000000-0000-4000-8000-000000000979").unwrap()
 }

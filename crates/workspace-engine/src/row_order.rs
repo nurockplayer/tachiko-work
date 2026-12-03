@@ -1,10 +1,16 @@
-//! Stored-order allocation for atomic row insertion (ADR-0048).
+//! Stored-order allocation for atomic row edits (ADR-0048).
 
 use crate::{
     Document, Entity, RowRank, SchemaId, compare_row_order, patch_lifecycle::SemanticCommand,
 };
 
 const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/// Assign ranks in the requested order and return exact forward/inverse facts.
+#[must_use]
+pub fn plan_reorder(rows: &[&Entity]) -> (Vec<SemanticCommand>, Vec<SemanticCommand>) {
+    rebalance(rows, &mut [], 0)
+}
 
 /// Assign new rows their insertion order and return exact forward/inverse rank
 /// facts for existing rows. The caller publishes these with the new entities.

@@ -56,7 +56,7 @@ pub(crate) fn display_text(
         ViewValue::Text(text) => Some(text.clone()),
         ViewValue::Boolean(flag) => Some(if *flag { "true" } else { "false" }.to_owned()),
         ViewValue::Date(date) => Some(format_date(*date, date_format)),
-        ViewValue::Reference => None,
+        ViewValue::Reference | ViewValue::Failure => None,
     }
 }
 
