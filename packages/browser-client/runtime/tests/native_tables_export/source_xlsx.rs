@@ -296,6 +296,191 @@ fn pack(parts: BTreeMap<String, Vec<u8>>) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+const SCORE_FORMULA: &str = r#"IF(E2>81,"high","low")"#;
+
+fn contacts(extra_cells: &str, footer: &str) -> Vec<u8> {
+    let mut members = parts(BUDGET);
+    let book = std::str::from_utf8(&members["xl/workbook.xml"]).unwrap();
+    members.insert(
+        "xl/workbook.xml".into(),
+        book.replace("Budget", "Contacts").into_bytes(),
+    );
+    let xml = format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<dimension ref="A1:E7"/><sheetData>
+<row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>Note</t></is></c><c r="C1" t="inlineStr"><is><t>Units</t></is></c><c r="D1" t="inlineStr"><is><t>Result</t></is></c><c r="E1" t="inlineStr"><is><t>Score</t></is></c></row>
+<row r="2"><c r="C2"><v>2</v></c>{extra_cells}<c r="E2"><v>80</v></c></row>
+<row r="3"><c r="E3"><v>81</v></c></row>
+<row r="4"><c r="E4"><v>82</v></c></row>
+<row r="5"><c r="E5"><v>83</v></c></row>
+<row r="6"><c r="E6" t="str"><f>{SCORE_FORMULA}</f><v>low</v></c></row>
+{footer}</sheetData></worksheet>"#
+    );
+    members.insert(FIRST_SHEET.into(), xml.into_bytes());
+    pack(members)
+}
+
+fn open_contacts(bytes: &[u8], result_type: &str, score_type: &str) -> (DesignerHost, Value) {
+    open_with_selection(
+        bytes,
+        false,
+        &json!({
+            "column_types":[["text","text","number",result_type,score_type]],
+            "extra_columns":[[]]
+        }),
+    )
+}
+
+fn contacts_cell(table: &Value, row: usize, column: usize) -> &Value {
+    let field = &table["columns"][column]["id"];
+    table["rows"][row]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|cell| cell["target"]["field"] == *field)
+        .unwrap()
+}
+
+fn edit_contact(host: &mut DesignerHost, opened: &Value, row: usize, column: usize, input: &Value) {
+    let ids = &opened["metadata"]["sheets"][0];
+    ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"edit_cells", "expected_revision":"resident/0",
+            "edits":[{"target":{"entity":ids["rows"][row]["entity_id"], "field":ids["columns"][column]["field_id"]},"input":input}]
+        }))
+        .unwrap(),
+    ));
+}
+
+#[test]
+fn xlsx_mixed_auto_keeps_live_score_and_overwrites_blank_cell() {
+    let original = contacts("", "");
+    let source = import_xlsx(&original).unwrap();
+    assert_eq!(column_type(&source.sheets[0], 4), "text");
+    let (mut host, opened) = open_contacts(&original, "text", "auto");
+    let table = &opened["opened"]["table"];
+    for (row, score) in [80.0, 81.0, 82.0, 83.0].into_iter().enumerate() {
+        assert_eq!(
+            contacts_cell(table, row, 4)["stored"],
+            json!({"kind":"number","value":score})
+        );
+    }
+    let score = contacts_cell(table, 4, 4);
+    assert!(score["formula"]["source"].is_string());
+    assert_eq!(
+        score["calculated"]["result"],
+        json!({"kind":"text","value":"low"})
+    );
+
+    edit_contact(
+        &mut host,
+        &opened,
+        4,
+        1,
+        &json!({"kind":"text","value":"B6 found"}),
+    );
+    let expected = ok(&host.observe_occurrence());
+    let saved = send(
+        &mut host,
+        &json!({"type":"export_xlsx_overwrite","expected":expected}),
+        &[],
+    );
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+    let (mut host, reopened) = open_contacts(&bytes, "text", "auto");
+    let mut expected = source.sheets;
+    expected[0].rows[4][1].value = SourceValue::Text {
+        value: "B6 found".into(),
+    };
+    assert_eq!(import_xlsx(&bytes).unwrap().sheets, expected);
+
+    edit_contact(
+        &mut host,
+        &reopened,
+        0,
+        4,
+        &json!({"kind":"number","input":"90"}),
+    );
+    let table = ok(&host.request(br#"{"type":"query_table","collection":"sheet_1"}"#));
+    assert_eq!(
+        contacts_cell(&table, 4, 4)["calculated"]["result"],
+        json!({"kind":"text","value":"high"})
+    );
+
+    let (mut host, explicit) = open_contacts(&original, "text", "text");
+    let saved = edit_existing_and_save(
+        &mut host,
+        &explicit["metadata"]["sheets"][0],
+        1,
+        "Explicit Text",
+    );
+    assert_import_changes_refused(&saved, "Contacts!E2");
+}
+
+#[test]
+fn xlsx_mixed_auto_keeps_legacy_formula_without_cache() {
+    let original = contacts(r#"<c r="D2"><f>IF(C2>=2,E2,"Retail")</f></c>"#, "");
+    let (_, opened) = open_contacts(&original, "text", "auto");
+    let table = &opened["opened"]["table"];
+    assert_eq!(
+        contacts_cell(table, 0, 4)["stored"],
+        json!({"kind":"text","value":"80"})
+    );
+    let dependent = contacts_cell(table, 0, 3);
+    assert!(dependent["formula"]["source"].is_string());
+    assert_eq!(
+        dependent["calculated"]["result"],
+        json!({"kind":"text","value":"80"})
+    );
+}
+
+#[test]
+fn xlsx_mixed_auto_keeps_full_column_countif_live() {
+    let original = contacts(r#"<c r="D2"><f>COUNTIF(E2:E6,">81")</f><v>2</v></c>"#, "");
+    let (_, opened) = open_contacts(&original, "number", "auto");
+    let table = &opened["opened"]["table"];
+    assert_eq!(contacts_cell(table, 0, 4)["stored"]["kind"], "number");
+    let count = contacts_cell(table, 0, 3);
+    assert!(count["formula"]["source"].is_string());
+    assert_eq!(count["calculated"]["value"], 2.0);
+}
+
+#[test]
+fn xlsx_mixed_auto_keeps_recognized_footer() {
+    let original = contacts(
+        "",
+        r#"<row r="7"><c r="A7" t="inlineStr"><is><t>Total</t></is></c><c r="C7"><f>SUM(C2:C6)</f><v>2</v></c></row>"#,
+    );
+    assert!(
+        import_xlsx(&original).unwrap().sheets[0]
+            .layout
+            .summary_row
+            .is_some()
+    );
+    let (mut host, opened) = open_contacts(&original, "text", "auto");
+    assert_eq!(
+        contacts_cell(&opened["opened"]["table"], 0, 4)["stored"]["kind"],
+        "number"
+    );
+    let reply = send(
+        &mut host,
+        &json!({"type":"export","expected_revision":"resident/0","metadata":opened["metadata"],"format":"xlsx","collection":"sheet_1"}),
+        &[],
+    );
+    ok(&reply.reply);
+    let reopened = import_xlsx(&reply.bytes.unwrap()).unwrap();
+    assert_eq!(
+        reopened.sheets[0]
+            .layout
+            .summary_row
+            .as_ref()
+            .unwrap()
+            .cells[0]
+            .column,
+        2
+    );
+}
+
 fn budget_with_blank(original: &[u8]) -> Vec<u8> {
     let mut members = parts(original);
     let xml = std::str::from_utf8(&members[FIRST_SHEET]).unwrap();

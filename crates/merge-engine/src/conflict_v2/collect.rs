@@ -11,6 +11,7 @@ pub(super) fn collect_conflicts(
     super::add_complete_subject_conflicts(base, left, right, conflicts);
     super::add_entity_subject_conflicts(base, left, right, conflicts);
     super::add_rank_conflicts(base, left, right, conflicts);
+    super::positional_order::add_conflicts(base, left, right, conflicts);
     super::add_constraint_conflicts(base, left, right, conflicts);
     super::add_name_conflicts(base, left, right, conflicts);
     super::add_field_order_conflicts(base, left, right, conflicts);

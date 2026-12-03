@@ -1,12 +1,18 @@
 //! Shared requests for native and browser spreadsheet bridges.
+use std::borrow::Cow;
+
 use serde::Deserialize;
 
 use crate::interop_adapter::{ImportOptions, SourceWorkbook};
 use crate::source_reuse::InspectedSource;
 use crate::{
-    DesignerError, DesignerProfile, DesignerResponse, DesignerRuntime, ImportSelection,
-    InteropMetadata, NativeBudgetExportPresentation, NativeTrackerExportPresentation,
+    DesignerError, DesignerProfile, DesignerResponse, DesignerRuntime, ImportFieldType,
+    ImportSelection, InteropMetadata, NativeBudgetExportPresentation,
+    NativeTrackerExportPresentation, import_workbook,
+    interop_document::import_admitted_workbook_working_size,
 };
+
+mod mixed_xlsx;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -99,6 +105,63 @@ pub(super) struct SpreadsheetImport {
 }
 
 impl SpreadsheetImport {
+    pub(super) fn candidate(
+        &self,
+        workbook: SourceWorkbook,
+    ) -> Result<(DesignerRuntime, DesignerResponse), DesignerError> {
+        if self
+            .selection
+            .extra_columns
+            .iter()
+            .flatten()
+            .any(|column| column.field_type == ImportFieldType::Auto)
+        {
+            return Err(crate::tracker_error(
+                "Auto is only an XLSX source column selection",
+            ));
+        }
+        if self
+            .selection
+            .column_types
+            .iter()
+            .flatten()
+            .any(|kind| *kind == ImportFieldType::Auto)
+        {
+            if !matches!(self.format, SpreadsheetFormat::Xlsx) {
+                return Err(crate::tracker_error(
+                    "Auto is only an XLSX source column selection",
+                ));
+            }
+            return mixed_xlsx::admit(self, &workbook);
+        }
+        self.admit(Cow::Owned(workbook), &self.selection)
+    }
+
+    fn admit(
+        &self,
+        workbook: Cow<'_, SourceWorkbook>,
+        selection: &ImportSelection,
+    ) -> Result<(DesignerRuntime, DesignerResponse), DesignerError> {
+        match self.profile {
+            None => {
+                let (candidate, opened) =
+                    import_workbook(&workbook, selection, &self.occurrence_id)?;
+                Ok((candidate, DesignerResponse::Imported(Box::new(opened))))
+            }
+            Some(DesignerProfile::WorkingSize) => {
+                let (candidate, opened) = import_admitted_workbook_working_size(
+                    workbook,
+                    selection,
+                    &self.occurrence_id,
+                )?;
+                Ok((
+                    candidate,
+                    DesignerResponse::ImportedWindow(Box::new(opened)),
+                ))
+            }
+        }
+    }
+
     pub(super) fn overwrite_source<'a>(
         &'a self,
         bytes: &'a [u8],

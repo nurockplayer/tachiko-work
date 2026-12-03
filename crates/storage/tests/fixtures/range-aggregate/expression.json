@@ -1,0 +1,1 @@
+{"op":"range_aggregate","args":{"function":"sum","schema":"schema","field":"number","first_row":1,"last_row":2}}

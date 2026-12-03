@@ -19,6 +19,7 @@ mod facts;
 mod field_order_conflicts;
 mod field_order_selection;
 mod field_subject;
+mod positional_order;
 mod profile_admission;
 mod selected_constraints;
 

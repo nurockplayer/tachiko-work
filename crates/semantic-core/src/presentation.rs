@@ -14,7 +14,7 @@ pub use fill::CellFill;
 
 use rule_condition_node::validate_rule_condition_node;
 use rule_prune::node_references_survive_prune;
-pub use table::TablePresentation;
+pub use table::{TablePresentation, XlsxSourceLayout};
 use table::{prune_table, validate_table};
 
 use std::{

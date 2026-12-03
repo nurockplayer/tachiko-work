@@ -5,9 +5,9 @@ use super::interop_adapter::{
     CellStyle, SourceCell, SourceColumn, SourceLayout, SourceSheet, SourceValue, SourceWorkbook,
 };
 use super::{
-    CalculationProjection, DesignerRequest, DesignerResponse, DesignerRuntime, FieldTarget,
-    ImportFieldType, ImportSelection, NewTableColumnInput, RowInitializer, ScalarEditInput,
-    TableProjection, import_workbook,
+    CalculationProjection, Date, DesignerRequest, DesignerResponse, DesignerRuntime, FieldTarget,
+    ImportFieldType, ImportSelection, NewTableColumnInput, PasteCellInput, RowInitializer,
+    ScalarEditInput, StoredValueProjection, TableProjection, import_workbook,
 };
 
 const OCCURRENCE: &str = "00000000-0000-4000-8000-000000000598";
@@ -93,6 +93,129 @@ fn history(runtime: &mut DesignerRuntime, redo: bool) {
             DesignerRequest::Undo { expected_revision }
         })
         .unwrap();
+}
+
+fn formula_fixture(index: usize, source: &str) -> (DesignerRuntime, String, FieldTarget) {
+    let (mut runtime, collection, ids) = fixture();
+    insert_named_row(&mut runtime, &collection, &ids[0], "Initial name");
+    let target = FieldTarget {
+        entity: row_ids(&runtime, &collection)[0].clone(),
+        field: ids[index].clone(),
+    };
+    runtime
+        .handle(DesignerRequest::FormulaUpdate {
+            expected_revision: runtime.current_revision().into(),
+            target: target.clone(),
+            source: source.into(),
+        })
+        .unwrap();
+    (runtime, collection, target)
+}
+
+fn assert_formula_overwrite_and_undo(
+    runtime: &mut DesignerRuntime,
+    collection: &str,
+    index: usize,
+    request: DesignerRequest,
+    replacement: &StoredValueProjection,
+    result: &StoredValueProjection,
+) {
+    let before = table(runtime, collection).rows[0].fields[index].clone();
+    assert!(before.formula.is_some());
+    assert!(matches!(
+        before.calculated.as_ref(),
+        Some(CalculationProjection::Value { result: Some(actual), .. }) if actual == result
+    ));
+
+    runtime.handle(request).unwrap();
+    let after = &table(runtime, collection).rows[0].fields[index];
+    assert_eq!(after.stored.as_ref(), Some(replacement));
+    assert!(after.formula.is_none());
+
+    history(runtime, false);
+    let restored = &table(runtime, collection).rows[0].fields[index];
+    assert_eq!(restored.formula, before.formula);
+    assert_eq!(restored.calculated, before.calculated);
+}
+
+fn overwrite_text_formula(paste: bool) {
+    let (mut runtime, collection, target) = formula_fixture(0, "=IF(1=1,\"Bulk\",\"Retail\")");
+    let expected_revision = runtime.current_revision().into();
+    let request = if paste {
+        DesignerRequest::PasteCells {
+            expected_revision,
+            collection: collection.clone(),
+            start_entity: Some(target.entity),
+            start_field: target.field,
+            rows: vec![vec![PasteCellInput::from("Acme")]],
+        }
+    } else {
+        DesignerRequest::EditScalar {
+            expected_revision,
+            target,
+            input: ScalarEditInput::Text {
+                value: "Acme".into(),
+            },
+        }
+    };
+    assert_formula_overwrite_and_undo(
+        &mut runtime,
+        &collection,
+        0,
+        request,
+        &StoredValueProjection::Text {
+            value: "Acme".into(),
+        },
+        &StoredValueProjection::Text {
+            value: "Bulk".into(),
+        },
+    );
+}
+
+#[test]
+fn typed_formula_overwrite_text_edit() {
+    overwrite_text_formula(false);
+}
+
+#[test]
+fn typed_formula_overwrite_text_paste() {
+    overwrite_text_formula(true);
+}
+
+#[test]
+fn typed_formula_overwrite_date_edit() {
+    let (mut runtime, collection, target) = formula_fixture(1, "=DATE(2026,12,1)");
+    let expected_revision = runtime.current_revision().to_owned();
+    assert!(
+        runtime
+            .handle(DesignerRequest::EditScalar {
+                expected_revision: expected_revision.clone(),
+                target: target.clone(),
+                input: ScalarEditInput::Date {
+                    value: "abc".into(),
+                },
+            })
+            .is_err()
+    );
+    assert_eq!(runtime.current_revision(), expected_revision);
+    assert_formula_overwrite_and_undo(
+        &mut runtime,
+        &collection,
+        1,
+        DesignerRequest::EditScalar {
+            expected_revision,
+            target,
+            input: ScalarEditInput::Date {
+                value: "2026-12-24".into(),
+            },
+        },
+        &StoredValueProjection::Date {
+            value: Date::parse("2026-12-24").unwrap(),
+        },
+        &StoredValueProjection::Date {
+            value: Date::parse("2026-12-01").unwrap(),
+        },
+    );
 }
 
 #[test]

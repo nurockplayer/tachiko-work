@@ -7,6 +7,8 @@ mod evaluation;
 mod full_calculation;
 use full_calculation::full_calculation_parts;
 mod lookup_binding;
+mod range_aggregate;
+pub use range_aggregate::{extract_cell_dependencies, extract_dependencies};
 mod parser;
 mod partitioned;
 mod typed_nodes;
@@ -35,7 +37,7 @@ use std::sync::Arc;
 use tachiko_semantic_core::{
     AddressIndex, AddressIndexError, ColumnAddress, ColumnCriterion, ColumnRef, ComparisonOperator,
     ConditionalAggregate, Date, Document, Expression, FieldAddress, FieldRef, FieldType,
-    MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, Number, Value,
+    MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, Number, SchemaId, Value,
 };
 use thiserror::Error;
 
@@ -546,12 +548,9 @@ fn bind_node(
         | UnboundExpression::Days { .. }
         | UnboundExpression::TextLiteral(_)
         | UnboundExpression::TextFormat { .. }
-        | UnboundExpression::DateConstructor(_) => {
-            typed_nodes::bind(document, index, owner, expression)?
-        }
-        UnboundExpression::IsBlank(reference) => Expression::IsBlank(Box::new(
-            bind_blank_reference(document, index, owner, reference)?,
-        )),
+        | UnboundExpression::DateConstructor(_)
+        | UnboundExpression::RangeAggregate { .. }
+        | UnboundExpression::IsBlank(_) => typed_nodes::bind(document, index, owner, expression)?,
     })
 }
 
@@ -891,13 +890,9 @@ fn render_bound(
         | Expression::Days { .. }
         | Expression::TextLiteral(_)
         | Expression::TextFormat { .. }
-        | Expression::DateConstructor(_) => {
-            typed_nodes::render(expression, owner, addresses, columns)
-        }
-        Expression::IsBlank(value) => format!(
-            "ISBLANK({})",
-            render_bound(value, owner, addresses, columns)
-        ),
+        | Expression::DateConstructor(_)
+        | Expression::RangeAggregate { .. }
+        | Expression::IsBlank(_) => typed_nodes::render(expression, owner, addresses, columns),
     }
 }
 
@@ -1039,34 +1034,6 @@ fn direct_references(owner: &FieldRef, expression: &Expression) -> BTreeSet<Fiel
         .collect()
 }
 
-/// Extract the deterministic static dependency set from a bound expression.
-///
-/// Same-row references resolve against `owner`, and a column total expands to
-/// that column on every entity of the document's current schema, so the set is
-/// exactly the stable value nodes the formula reads. Because a column total's
-/// expansion follows current row membership, retained incremental state
-/// re-extracts it whenever a row of that schema changes.
-#[must_use]
-pub fn extract_dependencies(
-    document: &Document,
-    owner: &FieldRef,
-    expression: &Expression,
-) -> BTreeSet<FieldRef> {
-    let mut dependencies = expression
-        .reference_uses(owner)
-        .into_iter()
-        .map(|(reference, _)| reference)
-        .collect::<BTreeSet<_>>();
-    for column in expression.column_totals() {
-        for (entity_id, entity) in &document.entities {
-            if entity.schema == column.schema {
-                dependencies.insert(FieldRef::new(entity_id.clone(), column.field.clone()));
-            }
-        }
-    }
-    dependencies
-}
-
 /// A successful, runtime-only formula result.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CalculatedValue {
@@ -1199,9 +1166,8 @@ impl RetainedCalculationState {
     ///
     /// The caller owns conservative impact classification. When that cannot be
     /// proved, discard this state and call [`Self::rebuild`] instead. Column
-    /// totals make row membership part of a formula's dependencies; the
-    /// caller only lists changed rows, and this update re-extracts every
-    /// column total those rows can affect.
+    /// totals and positional ranges depend on row membership. This update
+    /// re-extracts their dependencies in the schemas of the changed rows.
     #[must_use]
     pub fn update(
         &mut self,
@@ -1228,7 +1194,7 @@ impl RetainedCalculationState {
             .cloned()
             .collect::<BTreeSet<_>>();
         let dirty_roots =
-            &Self::with_column_total_roots(document, &self.calculation.graph, dirty_roots);
+            &Self::with_row_membership_roots(document, &self.calculation.graph, dirty_roots);
         let before_root_formulas = dirty_roots
             .iter()
             .filter(|field| self.calculation.graph.is_formula(field))
@@ -1327,12 +1293,9 @@ impl RetainedCalculationState {
         );
     }
 
-    /// A column total's dependencies are the schema's current rows, so a
-    /// changed row can change the dependency set of a formula that is not
-    /// itself dirty. Promote every column-total formula that read a root
-    /// before (old graph) or totals a root's schema now, so its dependencies
-    /// are re-extracted rather than left stale.
-    fn with_column_total_roots(
+    /// Promote formulas whose source rows may have changed. A previously
+    /// unoccupied range position has no cell edge to reach its reader.
+    fn with_row_membership_roots(
         document: &Document,
         graph: &DependencyGraph,
         dirty_roots: &BTreeSet<FieldRef>,
@@ -1353,6 +1316,13 @@ impl RetainedCalculationState {
                 }
             }
         }
+        roots.extend(
+            graph
+                .range_sources
+                .iter()
+                .filter(|(_, schemas)| !schemas.is_disjoint(&root_schemas))
+                .map(|(reader, _)| reader.clone()),
+        );
         roots
     }
 
@@ -2039,16 +2009,9 @@ fn calculation_value<'document>(
         .filter(|value| matches!(value, Value::Number(_) | Value::Date(_) | Value::Formula(_)))
 }
 
-/// The cells and columns one formula reads, from a document snapshot.
-fn formula_uses(
-    document: &Document,
-    field: &FieldRef,
-) -> Option<(BTreeSet<FieldRef>, BTreeSet<ColumnRef>)> {
+fn formula_expression<'a>(document: &'a Document, field: &FieldRef) -> Option<&'a Expression> {
     match calculation_value(document, field) {
-        Some(Value::Formula(expression)) => Some((
-            direct_references(field, expression),
-            extract_column_totals(expression),
-        )),
+        Some(Value::Formula(expression)) => Some(expression),
         Some(
             Value::Number(_)
             | Value::Text(_)
@@ -2067,11 +2030,13 @@ fn formula_uses(
 /// the columns it reads. `cell_readers` and `column_readers` invert those
 /// edges; `column_slots` holds every entity of a read column's schema (blank
 /// slots included), exactly the set [`extract_dependencies`] expands to, and
-/// `slot_columns` maps a slot back to its column.
+/// `slot_columns` maps a slot back to its column. `range_sources` tracks the
+/// schemas whose stored row positions a formula reads, even when none are occupied.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct DependencyGraph {
     reference_uses: PartitionedMap<FieldRef, PartitionedSet<FieldRef>>,
     column_uses: PartitionedMap<FieldRef, BTreeSet<ColumnRef>>,
+    range_sources: PartitionedMap<FieldRef, BTreeSet<SchemaId>>,
     cell_readers: PartitionedMap<FieldRef, PartitionedSet<FieldRef>>,
     column_readers: PartitionedMap<ColumnRef, PartitionedSet<FieldRef>>,
     column_slots: PartitionedMap<ColumnRef, PartitionedSet<FieldRef>>,
@@ -2084,6 +2049,7 @@ struct DependencyGraph {
 struct GraphBuilder {
     reference_uses: Vec<(FieldRef, BTreeSet<FieldRef>)>,
     column_uses: Vec<(FieldRef, BTreeSet<ColumnRef>)>,
+    range_sources: Vec<(FieldRef, BTreeSet<SchemaId>)>,
     cell_readers: BTreeMap<FieldRef, BTreeSet<FieldRef>>,
     column_readers: BTreeMap<ColumnRef, BTreeSet<FieldRef>>,
     column_slots: BTreeMap<ColumnRef, BTreeSet<FieldRef>>,
@@ -2092,13 +2058,12 @@ struct GraphBuilder {
 }
 
 impl GraphBuilder {
-    fn insert_edges(
-        &mut self,
-        document: &Document,
-        formula: &FieldRef,
-        references: BTreeSet<FieldRef>,
-        columns: BTreeSet<ColumnRef>,
-    ) {
+    fn insert_edges(&mut self, document: &Document, formula: &FieldRef, expression: &Expression) {
+        let references = extract_cell_dependencies(document, formula, expression);
+        let columns = extract_column_totals(expression);
+        if let Some(schemas) = range_aggregate::source_schemas(expression) {
+            self.range_sources.push((formula.clone(), schemas));
+        }
         for reference in &references {
             self.cell_readers
                 .entry(reference.clone())
@@ -2133,6 +2098,7 @@ impl GraphBuilder {
                 self.reference_uses.into_iter().map(|(k, v)| (k, v.into())),
             ),
             column_uses: PartitionedMap::from_sorted_iter(self.column_uses),
+            range_sources: PartitionedMap::from_sorted_iter(self.range_sources),
             cell_readers: PartitionedMap::from_sorted_iter(
                 self.cell_readers.into_iter().map(|(k, v)| (k, v.into())),
             ),
@@ -2157,23 +2123,17 @@ impl DependencyGraph {
                 .insert(entity_id.clone(), entity.schema.clone());
         }
         for (formula, expression) in formulas {
-            builder.insert_edges(
-                document,
-                formula,
-                direct_references(formula, expression),
-                extract_column_totals(expression),
-            );
+            builder.insert_edges(document, formula, expression);
         }
         builder.finish()
     }
 
-    fn insert_edges(
-        &mut self,
-        document: &Document,
-        formula: &FieldRef,
-        references: BTreeSet<FieldRef>,
-        columns: BTreeSet<ColumnRef>,
-    ) {
+    fn insert_edges(&mut self, document: &Document, formula: &FieldRef, expression: &Expression) {
+        let references = extract_cell_dependencies(document, formula, expression);
+        let columns = extract_column_totals(expression);
+        if let Some(schemas) = range_aggregate::source_schemas(expression) {
+            self.range_sources.insert(formula.clone(), schemas);
+        }
         for reference in &references {
             self.cell_readers
                 .get_or_default(reference)
@@ -2238,8 +2198,9 @@ impl DependencyGraph {
                 }
             }
         }
-        if let Some((references, columns)) = formula_uses(document, root) {
-            self.insert_edges(document, root, references, columns);
+        self.range_sources.remove(root);
+        if let Some(expression) = formula_expression(document, root) {
+            self.insert_edges(document, root, expression);
         }
     }
 
@@ -2485,6 +2446,7 @@ impl DependencyGraph {
     fn entry_count(&self) -> usize {
         self.reference_uses.len()
             + self.column_uses.len()
+            + self.range_sources.len()
             + self
                 .cell_readers
                 .values()
@@ -2531,7 +2493,7 @@ fn pregraph_failures(
             continue;
         }
         let mut pending = vec![*expression];
-        let mut invalid_lookup = false;
+        let mut invalid_lookup = !range_aggregate::valid_sources(document, expression);
         while let Some(node) = pending.pop() {
             if let Expression::Lookup {
                 key,

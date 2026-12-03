@@ -21,7 +21,6 @@ use crate::interop_adapter::{
     OutputProfile, SourceWorkbook, export_csv_for_profile, export_xlsx_for_profile,
     import_csv_profile, import_xlsx_source,
 };
-use crate::interop_document::import_admitted_workbook_working_size;
 use crate::{
     DesignerError, DesignerProfile, DesignerResponse, DesignerRuntime, DesignerWireReply,
     FailureProjection, MAX_PROJECT_TRANSFER_BYTES, MAX_WIRE_REQUEST_BYTES,
@@ -33,7 +32,7 @@ use crate::{
 };
 use crate::{
     InteropMetadata, NativeBudgetExportPresentation, NativeTrackerExportPresentation,
-    SpreadsheetExportProjection, import_workbook,
+    SpreadsheetExportProjection,
 };
 
 mod candidate_identity;
@@ -700,33 +699,10 @@ fn import_spreadsheet(
         import_source(project, format, options, working)
     })?;
     let original = request.overwrite_source(project, &workbook);
-    let mut result = match request.profile {
-        None => {
-            let (candidate, imported) =
-                import_workbook(&workbook, &request.selection, &request.occurrence_id)?;
-            SpreadsheetResult {
-                inspected_source: None,
-                profile: candidate.profile,
-                response: DesignerResponse::Imported(Box::new(imported)),
-                candidate: request.install.then_some(candidate),
-                export: None,
-            }
-        }
-        Some(DesignerProfile::WorkingSize) => {
-            let (candidate, imported) = import_admitted_workbook_working_size(
-                workbook,
-                &request.selection,
-                &request.occurrence_id,
-            )?;
-            SpreadsheetResult {
-                inspected_source: None,
-                profile: candidate.profile,
-                response: DesignerResponse::ImportedWindow(Box::new(imported)),
-                candidate: request.install.then_some(candidate),
-                export: None,
-            }
-        }
-    };
+    let mut result = SpreadsheetResult::opened(request.candidate(workbook)?);
+    if !request.install {
+        result.candidate = None;
+    }
     crate::spreadsheet_overwrite::remember(result.candidate.as_mut(), original, &result.response);
     Ok(result)
 }
