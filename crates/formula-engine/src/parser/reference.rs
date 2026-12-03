@@ -1,4 +1,7 @@
-use tachiko_semantic_core::{ColumnAggregateFunction, FieldKey, is_valid_identifier};
+use tachiko_semantic_core::{
+    ColumnAddress, ColumnAggregateFunction, FieldAddress, FieldKey, RangeAggregateFunction,
+    is_valid_identifier, valid_row_span,
+};
 
 use super::{FormulaParseError, Parser, UnboundExpression};
 
@@ -6,6 +9,7 @@ pub(super) enum Suffix {
     Cell,
     Total,
     Aggregate(ColumnAggregateFunction),
+    Range(RangeAggregateFunction, u32, u32),
 }
 
 impl Parser<'_> {
@@ -41,6 +45,13 @@ impl Parser<'_> {
         inner: &'reference str,
         close: usize,
     ) -> Result<(&'reference str, Suffix), FormulaParseError> {
+        if let Some((column, rest)) = inner.split_once(':') {
+            if let Some((function, bounds)) = rest.split_once(':') {
+                return parse_range_suffix(function, bounds)
+                    .map(|suffix| (column, suffix))
+                    .ok_or_else(|| self.error("invalid range aggregate or row bounds"));
+            }
+        }
         // `[schema.field:total]` keeps the column identity so the total never
         // depends on which rows happen to exist.
         Ok(match inner.rsplit_once(':') {
@@ -62,6 +73,14 @@ impl Parser<'_> {
     }
 }
 
+fn parse_range_suffix(function: &str, bounds: &str) -> Option<Suffix> {
+    let (first, last) = bounds.split_once(':')?;
+    let first = first.parse().ok()?;
+    let last = last.parse().ok()?;
+    let function = RangeAggregateFunction::from_name(function)?;
+    valid_row_span(first, last).then_some(Suffix::Range(function, first, last))
+}
+
 pub(super) fn invalid_identifier_position(identifier: &str, start: usize) -> usize {
     let mut characters = identifier.char_indices();
     let Some((_, first)) = characters.next() else {
@@ -77,4 +96,26 @@ pub(super) fn invalid_identifier_position(identifier: &str, start: usize) -> usi
                 && !matches!(character, '_' | '-')
         })
         .map_or(start, |(offset, _)| start + offset)
+}
+
+impl Suffix {
+    pub(super) fn expression(self, entity: &str, field: &str, anchored: bool) -> UnboundExpression {
+        match self {
+            Suffix::Range(function, first_row, last_row) => UnboundExpression::RangeAggregate {
+                function,
+                column: ColumnAddress::new(entity, field),
+                first_row,
+                last_row,
+            },
+            Suffix::Total => UnboundExpression::ColumnTotal(ColumnAddress::new(entity, field)),
+            Suffix::Aggregate(function) => UnboundExpression::ColumnAggregate {
+                function,
+                column: ColumnAddress::new(entity, field),
+            },
+            Suffix::Cell if anchored => {
+                UnboundExpression::AnchoredReference(FieldAddress::new(entity, field))
+            }
+            Suffix::Cell => UnboundExpression::Reference(FieldAddress::new(entity, field)),
+        }
+    }
 }

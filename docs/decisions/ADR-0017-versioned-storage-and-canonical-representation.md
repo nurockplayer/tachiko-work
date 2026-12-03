@@ -6,6 +6,9 @@ Accepted
 
 Decision issues: #25, #37, #38, #96
 
+[ADR-0050](ADR-0050-additive-roproj-v4-window.md) names `.roproj/v4` as
+the next editable representation version.
+
 ## Narrow pre-release amendment — ADR-0043
 
 [ADR-0043](ADR-0043-native-display-names-separate-from-keys.md) supersedes only

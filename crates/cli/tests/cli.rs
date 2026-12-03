@@ -1757,7 +1757,12 @@ fn formula_set_rejects_parse_reference_cycle_and_target_errors_without_output() 
             "[iron_sword.dps] + 1",
             "dependency cycle",
         ),
-        ("target", "iron_sword.name", "1 + 2", "not numeric"),
+        (
+            "target",
+            "iron_sword.name",
+            "1 + 2",
+            "formula type mismatch",
+        ),
     ] {
         let output_path = temp.path().join(format!("{name}.ro"));
         let output = run(&[

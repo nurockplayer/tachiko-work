@@ -1,22 +1,21 @@
 rule	path	item	ceiling
-body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	118
-body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	89
-body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	107
-body	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	110
+body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	108
+body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	81
+body	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	96
 body	crates/storage/src/roproj/v3.rs	write_definition	65
-body	crates/storage/src/roproj/v3.rs	write_expression	215
-branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	30
-branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	29
-branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	35
+body	crates/storage/src/roproj/v3.rs	write_expression	182
+branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic	27
+branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::into_semantic	27
+branches	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits	30
 branches	crates/storage/src/roproj/v3.rs	decode_entities	14
 branches	crates/storage/src/roproj/v3.rs	validate_conditional	15
-branches	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	46
+branches	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	21
 branches	crates/storage/src/roproj/v3.rs	validate_text_literals	14
-branches	crates/storage/src/roproj/v3.rs	write_expression	48
+branches	crates/storage/src/roproj/v3.rs	write_expression	46
 branches	crates/storage/src/roproj/v3.rs	write_schema	14
-depth	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	5
+depth	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	4
 depth	crates/storage/src/roproj/v3.rs	write_constraint	4
-file	crates/storage/src/roproj/v3.rs		2903
+file	crates/storage/src/roproj/v3.rs		2827
 reason	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic allow(clippy::too_many_lines)	1
 reason	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits allow(clippy::too_many_lines)	1
 reason	crates/storage/src/roproj/v3.rs	deserialize_round_digits allow(clippy::cast_possible_truncation,clippy::cast_sign_loss)	1

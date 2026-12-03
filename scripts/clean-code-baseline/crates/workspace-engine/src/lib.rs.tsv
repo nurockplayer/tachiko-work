@@ -1,5 +1,4 @@
 rule	path	item	ceiling
-body	crates/workspace-engine/src/lib.rs	drop_expression_iteratively	63
 body	crates/workspace-engine/src/lib.rs	explain_field	61
 body	crates/workspace-engine/src/lib.rs	formula_diagnostics	87
 branches	crates/workspace-engine/src/lib.rs	explain_field	17
@@ -9,7 +8,7 @@ branches	crates/workspace-engine/src/lib.rs	parse_scalar	13
 branches	crates/workspace-engine/src/lib.rs	preflight_changed_formula_projections	13
 branches	crates/workspace-engine/src/lib.rs	runtime_value	13
 depth	crates/workspace-engine/src/lib.rs	preflight_formula_projections	4
-file	crates/workspace-engine/src/lib.rs		3985
+file	crates/workspace-engine/src/lib.rs		3933
 inline-test	crates/workspace-engine/src/lib.rs	evaluation_counters[cfg(test)]	91
 inline-test	crates/workspace-engine/src/lib.rs	planning_counters[cfg(test)]	52
 pub	crates/workspace-engine/src/lib.rs		177

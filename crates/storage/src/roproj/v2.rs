@@ -1,5 +1,7 @@
 //! Storage-owned `.roproj/v2` DTOs and canonical tree codec.
 
+mod from_semantic;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
@@ -1042,62 +1044,6 @@ const CONDITIONAL_EXPRESSION_REFUSAL: &str = "conditional and rounding formula e
 const LOOKUP_EXPRESSION_REFUSAL: &str = "lookups, conditional aggregates and deleted references are not representable in frozen .roproj/v2; use .roproj/v3";
 const COLUMN_TOTAL_REFUSAL: &str =
     "column totals are not representable in frozen .roproj/v2; use .roproj/v3 or direct-ro/v2";
-
-impl ExpressionV2 {
-    fn from_semantic(expression: &Expression) -> Result<Self, FormatError> {
-        Ok(match expression {
-            Expression::Number(number) => Self::Number(NumberV2(number.get())),
-            Expression::Reference(target) => Self::Reference(FieldRefV2::from_semantic(target)),
-            Expression::SameRowReference(_)
-            | Expression::AnchoredReference(_)
-            | Expression::AnchoredSameRowReference(_) => {
-                return invalid_representation(SAME_ROW_REFERENCE_REFUSAL.to_owned());
-            }
-            Expression::Compare { .. }
-            | Expression::If { .. }
-            | Expression::And(_)
-            | Expression::Or(_)
-            | Expression::Not(_)
-            | Expression::Round { .. }
-            | Expression::IfError { .. }
-            | Expression::Abs(_)
-            | Expression::RoundUp { .. }
-            | Expression::RoundDown { .. }
-            | Expression::DatePart { .. }
-            | Expression::Weekday { .. }
-            | Expression::Days { .. }
-            | Expression::IsBlank(_) => {
-                return invalid_representation(CONDITIONAL_EXPRESSION_REFUSAL.to_owned());
-            }
-            Expression::Lookup { .. }
-            | Expression::ColumnConditional { .. }
-            | Expression::DeletedReference {} => {
-                return invalid_representation(LOOKUP_EXPRESSION_REFUSAL.to_owned());
-            }
-            Expression::ColumnTotal(_) | Expression::ColumnAggregate { .. } => {
-                return invalid_representation(COLUMN_TOTAL_REFUSAL.to_owned());
-            }
-            Expression::Add { left, right } => {
-                Self::Add(BinaryArgumentsV2::from_semantic(left, right)?)
-            }
-            Expression::Subtract { left, right } => {
-                Self::Subtract(BinaryArgumentsV2::from_semantic(left, right)?)
-            }
-            Expression::Multiply { left, right } => {
-                Self::Multiply(BinaryArgumentsV2::from_semantic(left, right)?)
-            }
-            Expression::Divide { left, right } => {
-                Self::Divide(BinaryArgumentsV2::from_semantic(left, right)?)
-            }
-            Expression::Minimum { left, right } => {
-                Self::Minimum(BinaryArgumentsV2::from_semantic(left, right)?)
-            }
-            Expression::Maximum { left, right } => {
-                Self::Maximum(BinaryArgumentsV2::from_semantic(left, right)?)
-            }
-        })
-    }
-}
 
 impl FieldRefV2 {
     fn from_semantic(reference: &FieldRef) -> Self {

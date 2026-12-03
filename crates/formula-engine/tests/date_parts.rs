@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
 
 use tachiko_formula_engine::{
-    CalculationOutcome, bind_expression, calculate_complete, parse_expression, project_expression,
+    CalculatedValue, CalculationOutcome, FormulaBindError, bind_expression, calculate_complete,
+    parse_expression, project_expression,
 };
 use tachiko_semantic_core::{
     Date, Document, DocumentId, Entity, EntityId, EntityKey, FieldConstraint, FieldDefinition,
     FieldId, FieldKey, FieldRef, FieldType, Number, Schema, SchemaId, SchemaKey, Value,
+    validate_document,
 };
 
 fn definition(id: &str, field_type: FieldType, required: bool) -> FieldDefinition {
@@ -47,6 +49,16 @@ fn document() -> Document {
         definition("text", FieldType::Text, false),
     );
     fields.insert(
+        FieldId::from("category"),
+        definition("category", FieldType::Text, true),
+    );
+    values.insert(FieldId::from("category"), Value::Text("Bulk".into()));
+    fields.insert(
+        "quantity".into(),
+        definition("quantity", FieldType::Number, true),
+    );
+    values.insert("quantity".into(), Value::Number(Number::new(4.0).unwrap()));
+    fields.insert(
         FieldId::from("output"),
         definition("output", FieldType::Number, true),
     );
@@ -79,7 +91,19 @@ fn document() -> Document {
 }
 
 fn calculate(source: &str) -> CalculationOutcome {
+    calculate_typed(source, FieldType::Number)
+}
+
+fn calculate_typed(source: &str, kind: FieldType) -> CalculationOutcome {
     let mut document = document();
+    document
+        .schemas
+        .get_mut("schema")
+        .unwrap()
+        .fields
+        .get_mut("output")
+        .unwrap()
+        .field_type = kind;
     let owner = FieldRef::new("r", "output");
     let expression =
         bind_expression(&document, &owner, &parse_expression(source).unwrap()).unwrap();
@@ -89,7 +113,208 @@ fn calculate(source: &str) -> CalculationOutcome {
         .unwrap()
         .fields
         .insert(FieldId::from("output"), Value::Formula(expression));
+    let diagnostics = validate_document(&document);
+    assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
     calculate_complete(&document)
+}
+
+#[test]
+fn typed_excel_functions_calculate_in_declared_columns() {
+    for (source, expected) in [
+        (r#"IF(4 >= 4, "Bulk", "Retail")"#, "Bulk"),
+        (r#"IF(3 >= 4, "Bulk", "Retail")"#, "Retail"),
+        (
+            r#"IF([.category]="Bulk", "Wholesale", "Retail")"#,
+            "Wholesale",
+        ),
+        (
+            r#"IF("RETAIL"=[r.category], "Wholesale", "Retail")"#,
+            "Retail",
+        ),
+        (
+            r#"IF([.category]<>"BULK", "Retail", "Wholesale")"#,
+            "Wholesale",
+        ),
+        (r#"IF(4 >= 4, "Got ""it""", "Retail")"#, "Got \"it\""),
+        (r#"TEXT([.d], "mmm yyyy")"#, "Nov 2026"),
+        (
+            r#"TEXT(DATE(2026,11,1), "dddd ddd mmmm mm dd d yy yyyy")"#,
+            "Sunday Sun November 11 01 1 26 2026",
+        ),
+        (r#"TEXT(12.5, "0")"#, "13"),
+        (r#"TEXT(12.345, "0.00")"#, "12.35"),
+        (r##"TEXT(-1234, "#,##0")"##, "-1,234"),
+        (r#"TEXT(0.125, "0%")"#, "13%"),
+        (r#"TEXT(10, "0.00"" USD""")"#, "10.00 USD"),
+    ] {
+        assert_typed_value(
+            source,
+            FieldType::Text,
+            CalculatedValue::Text(expected.into()),
+        );
+    }
+    for source in ["DATE(2026,11,1)", "DATE(126,10,32)"] {
+        assert_typed_value(
+            source,
+            FieldType::Date,
+            CalculatedValue::Date(Date::new(2026, 11, 1).unwrap()),
+        );
+    }
+}
+
+#[test]
+fn date_constructor_offset_binds_in_a_date_column() {
+    assert_typed_value(
+        "DATE(2026,11,1)+7",
+        FieldType::Date,
+        CalculatedValue::Date(Date::new(2026, 11, 8).unwrap()),
+    );
+}
+
+#[test]
+fn date_constructor_difference_binds_in_a_number_column() {
+    assert_typed_value(
+        "DATE(2026,11,8)-DATE(2026,11,1)",
+        FieldType::Number,
+        CalculatedValue::Number(Number::new(7.0).unwrap()),
+    );
+}
+
+#[test]
+fn nested_text_if_comparison_binds_in_a_number_column() {
+    assert_typed_value(
+        r#"IF(IF(1=1,"Bulk","Retail")="Bulk",1,0)"#,
+        FieldType::Number,
+        CalculatedValue::Number(Number::new(1.0).unwrap()),
+    );
+}
+
+#[test]
+fn if_branches_read_the_referenced_field_type() {
+    for (source, expected) in [
+        (r#"IF(4>=4,[.category],"Retail")"#, "Bulk"),
+        (r#"IF(1=1,[r.category],"Retail")"#, "Bulk"),
+        (r#"IF(3>=4,[r.category],"Retail")"#, "Retail"),
+    ] {
+        assert_typed_value(
+            source,
+            FieldType::Text,
+            CalculatedValue::Text(expected.into()),
+        );
+    }
+    assert_typed_value(
+        "IF(4>=4,[.quantity],0)",
+        FieldType::Number,
+        CalculatedValue::Number(Number::new(4.0).unwrap()),
+    );
+}
+
+#[test]
+fn typed_functions_and_comparisons_use_reference_types() {
+    assert_typed_value(
+        r#"IF([.category]=[r.category],"Equal","Different")"#,
+        FieldType::Text,
+        CalculatedValue::Text("Equal".into()),
+    );
+    assert_typed_value(
+        "DATE(2026,11,[.quantity])",
+        FieldType::Date,
+        CalculatedValue::Date(Date::new(2026, 11, 4).unwrap()),
+    );
+    let mut document = document();
+    let output = document
+        .schemas
+        .get_mut("schema")
+        .unwrap()
+        .fields
+        .get_mut("output")
+        .unwrap();
+    output.field_type = FieldType::Text;
+    for source in [
+        r"IF(4>=4,[.quantity],0)",
+        r#"TEXT([.category],"0")"#,
+        r#"TEXT(DATE([.d],11,1),"0")"#,
+        r#"IF([.category]=[.quantity],"Equal","Different")"#,
+    ] {
+        let bound = bind_expression(
+            &document,
+            &FieldRef::new("r", "output"),
+            &parse_expression(source).unwrap(),
+        );
+        assert!(
+            matches!(bound, Err(FormulaBindError::TypeMismatch { .. })),
+            "{source}: {bound:?}"
+        );
+    }
+}
+
+#[test]
+fn if_accepts_unknown_auto_references_and_reads_known_auto_types() {
+    let mut document = document();
+    let fields = &mut document.schemas.get_mut("schema").unwrap().fields;
+    fields.get_mut("category").unwrap().field_type = FieldType::Auto;
+    fields.get_mut("opt").unwrap().field_type = FieldType::Auto;
+    fields.get_mut("output").unwrap().field_type = FieldType::Text;
+    let owner = FieldRef::new("r", "output");
+    for source in [
+        r#"IF(4>=4,[.category],"Retail")"#,
+        r#"IF(3>=4,[.opt],"Bulk")"#,
+    ] {
+        let expression =
+            bind_expression(&document, &owner, &parse_expression(source).unwrap()).unwrap();
+        document
+            .entities
+            .get_mut("r")
+            .unwrap()
+            .fields
+            .insert("output".into(), Value::Formula(expression));
+        let CalculationOutcome::Complete(result) = calculate_complete(&document) else {
+            panic!("calculation failed: {source}");
+        };
+        assert_eq!(
+            result.calculated_value(&owner),
+            Some(CalculatedValue::Text("Bulk".into()))
+        );
+    }
+}
+
+#[test]
+fn blank_optional_text_equals_only_empty_string() {
+    for source in [
+        r#"IF([.text]="Bulk", "Wholesale", "Retail")"#,
+        r#"IF([.text]="", "Retail", "Wholesale")"#,
+    ] {
+        assert_typed_value(
+            source,
+            FieldType::Text,
+            CalculatedValue::Text("Retail".into()),
+        );
+    }
+}
+
+#[test]
+fn blank_optional_text_differs_from_nonempty_text() {
+    for source in [
+        r#"IF([.text]<>"Bulk", "Retail", "Wholesale")"#,
+        r#"IF(""<>[r.text], "Wholesale", "Retail")"#,
+    ] {
+        assert_typed_value(
+            source,
+            FieldType::Text,
+            CalculatedValue::Text("Retail".into()),
+        );
+    }
+}
+
+fn assert_typed_value(source: &str, kind: FieldType, expected: CalculatedValue) {
+    let CalculationOutcome::Complete(result) = calculate_typed(source, kind) else {
+        panic!("calculation failed: {source}");
+    };
+    assert_eq!(
+        result.calculated_value(&FieldRef::new("r", "output")),
+        Some(expected),
+        "{source}"
+    );
 }
 
 #[test]

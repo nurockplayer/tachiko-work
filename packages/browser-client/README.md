@@ -37,6 +37,18 @@ Structure, classified values and implied displays publish in one revision and
 Undo/Redo together. Invalid input and capacity/lifecycle refusals leave the
 document and history unchanged. Existing `paste_cells` calls are unchanged.
 
+## Stored table sort
+
+Send `{type: "sort_table", expected_revision, collection, sort, filters?}`
+through `trackerCommand`. Supply one or more `ViewSortKey` entries in priority
+order. The optional `ViewFilter` list limits the sort to matching rows, while
+hidden rows retain their stored positions. Equal keys preserve stored order,
+and blanks sort last in both directions.
+
+The command publishes one revision and one Undo step. Positional formulas
+recalculate over their existing bounds. A sort that would create a dependency
+cycle returns `formula_cycle` and leaves the current revision in place.
+
 ## Range-based cell styles
 
 `setCellStyleRange(expectedRevision, collection, row, rowCount, fields, changes)`

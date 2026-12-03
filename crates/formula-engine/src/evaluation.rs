@@ -7,6 +7,7 @@ mod failed_reference_columns;
 mod lookup;
 mod lookup_key;
 mod sum_partials;
+mod typed_functions;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -145,7 +146,7 @@ impl ColumnCache {
             let Some(value) = entity.fields.get(&column.field) else {
                 continue;
             };
-            let Some(cell) = criterion_cell(value, entity_id, column, values) else {
+            let Ok(Some(cell)) = criterion_cell(value, entity_id, &column.field, values) else {
                 index.scan = true;
                 continue;
             };
@@ -164,14 +165,12 @@ impl ColumnCache {
         if self.lookup_indexes.contains_key(column) {
             return;
         }
-        let auto =
-            document.schemas[&column.schema].fields[&column.field].field_type == FieldType::Auto;
         let mut index = BTreeMap::new();
         for (entity_id, entity) in &document.entities {
             if entity.schema != column.schema {
                 continue;
             }
-            match lookup_key::cell_key(entity_id, entity, column, values, auto) {
+            match lookup_key::cell_key(entity_id, entity, column, values) {
                 Ok(Some(key)) => {
                     index.entry(key).or_insert_with(|| entity_id.clone());
                 }
@@ -251,6 +250,10 @@ impl<V: ValueStore> Evaluation<'_, V> {
         expression: &Expression,
     ) -> Result<CalculatedValue, CalculationFailure> {
         match expression {
+            Expression::TextLiteral(_)
+            | Expression::TextFormat { .. }
+            | Expression::DateConstructor(_)
+            | Expression::RangeAggregate { .. } => self.calculated_typed(expression),
             Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
                 self.calculated_reference(reference)
             }
@@ -281,28 +284,7 @@ impl<V: ValueStore> Evaluation<'_, V> {
                 let left = arithmetic_operand(self.calculated(left)?)?;
                 let right = arithmetic_operand(self.calculated(right)?)?;
                 let subtract = matches!(expression, Expression::Subtract { .. });
-                match (left, right) {
-                    (CalculatedValue::Number(a), CalculatedValue::Number(b)) => {
-                        number_result(if subtract {
-                            a.get() - b.get()
-                        } else {
-                            a.get() + b.get()
-                        })
-                        .map(CalculatedValue::Number)
-                    }
-                    (CalculatedValue::Date(a), CalculatedValue::Date(b)) if subtract => {
-                        number_result(f64::from(days_from_civil(a) - days_from_civil(b)))
-                            .map(CalculatedValue::Number)
-                    }
-                    (CalculatedValue::Date(date), CalculatedValue::Number(days)) => {
-                        shift_date(date, if subtract { -days.get() } else { days.get() })
-                            .map(CalculatedValue::Date)
-                    }
-                    (CalculatedValue::Number(days), CalculatedValue::Date(date)) if !subtract => {
-                        shift_date(date, days.get()).map(CalculatedValue::Date)
-                    }
-                    _ => Err(CalculationFailure::TypeMismatch),
-                }
+                typed_functions::add_subtract(left, right, subtract)
             }
             _ => self
                 .number_expression(expression)
@@ -315,25 +297,21 @@ impl<V: ValueStore> Evaluation<'_, V> {
         reference: &FieldRef,
     ) -> Result<CalculatedValue, CalculationFailure> {
         if let Some(value) = self.values.calculated_value(reference) {
-            Ok(value)
-        } else if super::field_type(self.document, reference) == Some(&FieldType::Auto) {
-            match self.document.entities[&reference.entity]
-                .fields
-                .get(&reference.field)
-            {
-                Some(Value::Text(text)) => Ok(CalculatedValue::Text(text.clone())),
-                Some(Value::Boolean(value)) => Ok(CalculatedValue::Boolean(*value)),
-                None => Ok(CalculatedValue::Number(Number::default())),
-                Some(
-                    Value::Formula(_) | Value::Number(_) | Value::Date(_) | Value::Reference(_),
-                ) => Err(CalculationFailure::FailedDependencies {
-                    dependencies: BTreeSet::from([reference.clone()]),
-                }),
+            return Ok(value.clone());
+        }
+        match self.document.entities[&reference.entity]
+            .fields
+            .get(&reference.field)
+        {
+            Some(Value::Text(text)) => Ok(CalculatedValue::Text(text.clone())),
+            Some(Value::Boolean(value)) => Ok(CalculatedValue::Boolean(*value)),
+            None if super::field_type(self.document, reference) == Some(&FieldType::Auto) => {
+                Ok(CalculatedValue::Number(Number::default()))
             }
-        } else {
-            self.reference(reference).map(CalculatedValue::Number)
+            _ => self.reference(reference).map(CalculatedValue::Number),
         }
     }
+
     // Static dependencies still govern scheduling, cycles, and invalidation.
     // Failure propagation follows only the branches that are actually read;
     // a column read names its first failed cell in entity order. The
@@ -793,52 +771,35 @@ impl<V: ValueStore> Evaluation<'_, V> {
         &self,
         reference: &FieldRef,
     ) -> Result<CriterionTest, CalculationFailure> {
-        let cell = self
-            .document
-            .entities
-            .get(&reference.entity)
-            .and_then(|entity| entity.fields.get(&reference.field));
-        match cell {
+        let Some(entity) = self.document.entities.get(&reference.entity) else {
+            return Ok(CriterionTest::equal_number(0.0));
+        };
+        match self.criterion_cell(entity, &reference.field)? {
             // Excel compares a blank referenced cell as zero.
             None => Ok(CriterionTest::equal_number(0.0)),
-            Some(Value::Number(_) | Value::Formula(_)) => {
-                let Some(value) = self.values.number_value(reference) else {
-                    return Err(CalculationFailure::FailedDependencies {
-                        dependencies: BTreeSet::from([reference.clone()]),
-                    });
-                };
-                Ok(CriterionTest::equal_number(value.get()))
-            }
-            Some(Value::Text(text)) => {
+            Some(CriterionCell::Number(value)) => Ok(CriterionTest::equal_number(value)),
+            Some(CriterionCell::Text(text)) => {
                 CriterionTest::parse(text).map_err(|_| CalculationFailure::TypeMismatch)
             }
-            Some(Value::Boolean(boolean)) => Ok(CriterionTest::equal_boolean(*boolean)),
-            Some(Value::Date(date)) => Ok(CriterionTest::equal_date(*date)),
-            Some(Value::Reference(_)) => Err(CalculationFailure::TypeMismatch),
+            Some(CriterionCell::Boolean(boolean)) => Ok(CriterionTest::equal_boolean(boolean)),
+            Some(CriterionCell::Date(date)) => Ok(CriterionTest::equal_date(date)),
         }
     }
 
-    fn criterion_cell<'a>(
-        &self,
+    pub(super) fn criterion_cell<'a>(
+        &'a self,
         entity: &'a tachiko_semantic_core::Entity,
         field: &tachiko_semantic_core::FieldId,
     ) -> Result<Option<CriterionCell<'a>>, CalculationFailure> {
-        match entity.fields.get(field) {
-            None => Ok(None),
-            Some(Value::Number(_) | Value::Formula(_)) => {
-                let reference = FieldRef::new(entity.id.clone(), field.clone());
-                let Some(value) = self.values.number_value(&reference) else {
-                    return Err(CalculationFailure::FailedDependencies {
-                        dependencies: BTreeSet::from([reference]),
-                    });
-                };
-                Ok(Some(CriterionCell::Number(value.get())))
+        let Some(value) = entity.fields.get(field) else {
+            return Ok(None);
+        };
+        let cell = criterion_cell(value, &entity.id, field, self.values).map_err(|reference| {
+            CalculationFailure::FailedDependencies {
+                dependencies: BTreeSet::from([reference]),
             }
-            Some(Value::Text(text)) => Ok(Some(CriterionCell::Text(text))),
-            Some(Value::Boolean(boolean)) => Ok(Some(CriterionCell::Boolean(*boolean))),
-            Some(Value::Date(date)) => Ok(Some(CriterionCell::Date(*date))),
-            Some(Value::Reference(_)) => Err(CalculationFailure::TypeMismatch),
-        }
+        })?;
+        cell.map(Some).ok_or(CalculationFailure::TypeMismatch)
     }
 
     fn binary(
@@ -890,7 +851,7 @@ impl<V: ValueStore> Evaluation<'_, V> {
         let reference = self.reference_operand(operand)?;
         if let Some(value) = self.values.calculated_value(&reference) {
             return match value {
-                CalculatedValue::Date(date) => Ok(date),
+                CalculatedValue::Date(date) => Ok(*date),
                 CalculatedValue::Number(_)
                 | CalculatedValue::Text(_)
                 | CalculatedValue::Boolean(_) => Err(CalculationFailure::TypeMismatch),
@@ -962,31 +923,6 @@ impl<V: ValueStore> Evaluation<'_, V> {
                 CalculatedValue::Text(_) => Err(CalculationFailure::TypeMismatch),
             },
         }
-    }
-
-    fn comparison_operand(
-        &mut self,
-        expression: &Expression,
-    ) -> Result<Option<CalculatedValue>, CalculationFailure> {
-        let reference = match expression {
-            Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
-                Some(reference.clone())
-            }
-            Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
-                Some(FieldRef::new(self.owner.entity.clone(), field.clone()))
-            }
-            _ => None,
-        };
-        if let Some(reference) = reference {
-            if super::field_type(self.document, &reference) == Some(&FieldType::Auto)
-                && !self.document.entities[&reference.entity]
-                    .fields
-                    .contains_key(&reference.field)
-            {
-                return Ok(None);
-            }
-        }
-        self.calculated(expression).map(Some)
     }
 }
 
@@ -1254,7 +1190,7 @@ pub fn average(values: &[f64]) -> f64 {
 }
 
 // Columns hold far fewer than 2^32 rows, so the count converts exactly.
-fn value_count(len: usize) -> f64 {
+pub(super) fn value_count(len: usize) -> f64 {
     f64::from(u32::try_from(len).unwrap_or(u32::MAX))
 }
 
@@ -1303,16 +1239,7 @@ fn exact_key(cell: CriterionCell<'_>) -> CriterionKey {
         .expect("a scalar cell has its own typed key")
 }
 
-fn calculated_criterion_cell(value: &CalculatedValue) -> CriterionCell<'_> {
-    match value {
-        CalculatedValue::Number(number) => CriterionCell::Number(number.get()),
-        CalculatedValue::Text(text) => CriterionCell::Text(text),
-        CalculatedValue::Boolean(value) => CriterionCell::Boolean(*value),
-        CalculatedValue::Date(value) => CriterionCell::Date(*value),
-    }
-}
-
-fn number_result(value: f64) -> Result<Number, CalculationFailure> {
+pub(super) fn number_result(value: f64) -> Result<Number, CalculationFailure> {
     Number::new(value).map_err(|_| CalculationFailure::NonFiniteResult)
 }
 

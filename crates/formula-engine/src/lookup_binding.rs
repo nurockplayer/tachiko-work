@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use tachiko_semantic_core::FormulaExpressionType;
+
 use super::{
     AddressIndex, CanonicalAuthoringProjectionError, ColumnAddress, ColumnRef,
     ConditionalAggregate, Document, Expression, FieldRef, FieldType, FormulaBindError,
-    FormulaExpressionType, UnboundExpression, bind_column_reference, bind_criterion_column,
-    bind_criterion_value, bind_node, field_type,
+    UnboundExpression, bind_column_reference, bind_criterion_column, bind_criterion_value,
+    bind_node, field_type,
 };
 
 fn lookup_key_type<'a>(
@@ -20,8 +22,11 @@ fn lookup_key_type<'a>(
             (&owner.entity, field)
         }
         _ => {
-            return (key.expression_type() == Some(FormulaExpressionType::Number))
-                .then_some(&FieldType::Number);
+            return matches!(
+                key.expression_type(),
+                Some(FormulaExpressionType::Number | FormulaExpressionType::Any)
+            )
+            .then_some(&FieldType::Number);
         }
     };
     let entity = document.entities.get(entity)?;
@@ -107,7 +112,13 @@ pub(super) fn project_columns(
 ) -> Result<BTreeMap<ColumnRef, ColumnAddress>, CanonicalAuthoringProjectionError> {
     let mut columns = BTreeMap::new();
     let mut unresolved_columns = BTreeSet::new();
-    let column_totals = extract_column_totals(expression);
+    let mut column_totals = extract_column_totals(expression);
+    column_totals.extend(
+        expression
+            .range_uses()
+            .into_iter()
+            .map(|(column, _, _, _)| column.clone()),
+    );
     let numeric_columns = if column_totals.is_empty() {
         BTreeSet::new()
     } else {
