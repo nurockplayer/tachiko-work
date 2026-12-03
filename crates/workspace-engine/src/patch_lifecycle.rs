@@ -22,7 +22,9 @@ use tachiko_diff_engine::{
     CANONICAL_SEMANTIC_DELTA_V2, CanonicalSemanticDelta, DiffScope, canonical_delta,
     canonical_delta_scoped,
 };
-use tachiko_formula_engine::{CalculatedValue, Calculation};
+use tachiko_formula_engine::{
+    CalculatedValue, Calculation, extract_cell_dependencies, extract_dependencies,
+};
 use tachiko_semantic_core::{
     FieldConstraint, KeyedGroupedSumDefinition, KeyedGroupedSumDefinitionId, Schema,
 };
@@ -652,8 +654,7 @@ fn value_approx_bytes(value: &Value) -> usize {
     }
 }
 
-/// Count formula nodes iteratively and add each node's own heap; admitted
-/// formulas are shallow but the walk never relies on the call stack.
+/// Walk formula nodes iteratively, counting each node and its own heap.
 fn expression_approx_bytes(expression: &Expression) -> usize {
     let mut nodes = 0usize;
     let mut nested = 0usize;
@@ -669,15 +670,16 @@ fn expression_approx_bytes(expression: &Expression) -> usize {
 /// Heap owned directly by one expression node, without its child nodes.
 fn expression_node_approx_bytes(node: &Expression) -> usize {
     match node {
+        Expression::TextLiteral(text) | Expression::TextFormat { format: text, .. } => text.len(),
         Expression::Reference(field) | Expression::AnchoredReference(field) => {
             field_approx_bytes(field)
         }
         Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
             field.as_str().len()
         }
-        Expression::ColumnTotal(column) | Expression::ColumnAggregate { column, .. } => {
-            column_ref_approx_bytes(column)
-        }
+        Expression::ColumnTotal(column)
+        | Expression::ColumnAggregate { column, .. }
+        | Expression::RangeAggregate { column, .. } => column_ref_approx_bytes(column),
         Expression::Lookup {
             key_column,
             result_column,
@@ -5861,25 +5863,7 @@ impl<'a> DisclosureDerivation<'a> {
                 }
                 Ok(())
             }
-            SemanticCommand::FormulaRestore(command) => {
-                self.insert_field_disclosure_for(OperationFamily::FormulaUpdate, command.target())?;
-                // A column total reads every entity of its schema, so the
-                // reference set expands against the admitted document. The
-                // command is built from host history where no document is at
-                // hand (the capacity edit path keeps none), so the expansion
-                // happens here, once both documents exist.
-                for (reference, _) in command.expression().reference_uses(command.target()) {
-                    self.insert_field_disclosure_for(OperationFamily::FormulaUpdate, &reference)?;
-                }
-                for column in command.expression().column_totals() {
-                    self.insert_column_disclosures(
-                        OperationFamily::FormulaUpdate,
-                        DisclosureDocumentSide::After,
-                        column,
-                    )?;
-                }
-                Ok(())
-            }
+            SemanticCommand::FormulaRestore(command) => self.insert_restore_disclosures(command),
             SemanticCommand::FormulaInverseRestore(command) => {
                 self.insert_field_disclosure_for(
                     OperationFamily::FormulaInverseRestore,
@@ -5966,7 +5950,7 @@ impl<'a> DisclosureDerivation<'a> {
                 // SetFieldValue command; arbitrary added fields remain closed.
                 // The formula exceptions are an authored formula update and
                 // the app-private restore of a formula the host cleared; both
-                // can only target an optional Number or Date slot through their own
+                // can only target an optional formula-capable slot through their own
                 // commands.
                 let definition = crate::field_definition(self.before, field)
                     .or_else(|error| {
@@ -5983,7 +5967,7 @@ impl<'a> DisclosureDerivation<'a> {
                 let existing = self.before.entities[&field.entity].fields.get(&field.field);
                 let formula_restore = matches!(
                     definition.field_type,
-                    FieldType::Auto | FieldType::Number | FieldType::Date
+                    FieldType::Auto | FieldType::Number | FieldType::Date | FieldType::Text
                 ) && !definition.required
                     && matches!(value, Value::Formula(_))
                     && families.contains(&OperationFamily::FormulaUpdate);
@@ -6141,7 +6125,7 @@ impl<'a> DisclosureDerivation<'a> {
                     .insert(DisclosureRequirement { family, scope });
             }
             Value::Formula(expression) => {
-                for (reference, _) in expression.reference_uses(owner) {
+                for reference in extract_cell_dependencies(self.after, owner, expression) {
                     self.insert_field_disclosure_in(
                         family,
                         FieldScopeSource::AfterThenBefore,
@@ -6213,6 +6197,30 @@ impl<'a> DisclosureDerivation<'a> {
         pending.extend(slots);
     }
 
+    fn insert_restore_disclosures(
+        &mut self,
+        command: &FormulaRestoreCommand,
+    ) -> Result<(), PatchLifecycleError> {
+        self.insert_field_disclosure_for(OperationFamily::FormulaUpdate, command.target())?;
+        // A column total reads every entity of its schema, so the
+        // reference set expands against the admitted document. The
+        // command is built from host history where no document is at
+        // hand (the capacity edit path keeps none), so the expansion
+        // happens here, once both documents exist.
+        let expression = command.expression();
+        for reference in extract_cell_dependencies(self.after, command.target(), expression) {
+            self.insert_field_disclosure_for(OperationFamily::FormulaUpdate, &reference)?;
+        }
+        for column in expression.column_totals() {
+            self.insert_column_disclosures(
+                OperationFamily::FormulaUpdate,
+                DisclosureDocumentSide::After,
+                column,
+            )?;
+        }
+        Ok(())
+    }
+
     fn insert_calculation_dependency_disclosures(
         &mut self,
         family: OperationFamily,
@@ -6220,10 +6228,9 @@ impl<'a> DisclosureDerivation<'a> {
         owner: &FieldRef,
         expression: &Expression,
     ) -> Result<(), PatchLifecycleError> {
-        let mut pending = expression
-            .reference_uses(owner)
+        let document = side.document(self.before, self.after);
+        let mut pending = extract_cell_dependencies(document, owner, expression)
             .into_iter()
-            .map(|(reference, _)| reference)
             .collect::<Vec<_>>();
         for column in expression.column_totals() {
             self.push_column_closure(family, side, column, &mut pending);
@@ -6252,12 +6259,7 @@ impl<'a> DisclosureDerivation<'a> {
                 return Err(PatchLifecycleError::ScopeDerivationFailed);
             };
             if let Value::Formula(expression) = value {
-                pending.extend(
-                    expression
-                        .reference_uses(&field)
-                        .into_iter()
-                        .map(|(reference, _)| reference),
-                );
+                pending.extend(extract_cell_dependencies(document, &field, expression));
                 for column in expression.column_totals() {
                     self.push_column_closure(family, side, column, &mut pending);
                 }
@@ -6358,10 +6360,10 @@ fn has_native_scalar_shape(document: &Document, schema: &super::Schema) -> bool 
                                         | Value::Boolean(_)
                                         | Value::Date(_)
                                         | Value::Formula(_)
-                                ) | (FieldType::Text, Value::Text(_))
+                                ) | (FieldType::Text, Value::Text(_) | Value::Formula(_))
                                     | (FieldType::Number, Value::Number(_) | Value::Formula(_))
                                     | (FieldType::Boolean, Value::Boolean(_))
-                                    | (FieldType::Date, Value::Date(_))
+                                    | (FieldType::Date, Value::Date(_) | Value::Formula(_))
                             )
                         })
                     })
@@ -6764,6 +6766,12 @@ fn expression_names_column(expression: &Expression, schema: &SchemaId, field: &F
     expression
         .column_totals()
         .into_iter()
+        .chain(
+            expression
+                .range_uses()
+                .into_iter()
+                .map(|(column, _, _, _)| column),
+        )
         .any(|column| &column.schema == schema && &column.field == field)
 }
 
@@ -6772,19 +6780,7 @@ fn expression_references(
     owner: &FieldRef,
     expression: &Expression,
 ) -> BTreeSet<FieldRef> {
-    let mut references = expression
-        .reference_uses(owner)
-        .into_iter()
-        .map(|(reference, _)| reference)
-        .collect::<BTreeSet<_>>();
-    for column in expression.column_totals() {
-        for (entity_id, entity) in &document.entities {
-            if entity.schema == column.schema {
-                references.insert(FieldRef::new(entity_id.clone(), column.field.clone()));
-            }
-        }
-    }
-    references
+    extract_dependencies(document, owner, expression)
 }
 
 fn scope_covers(granted: &ScopedSemanticSubject, required: &ScopedSemanticSubject) -> bool {

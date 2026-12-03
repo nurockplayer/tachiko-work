@@ -5,6 +5,7 @@ mod fill;
 mod record_header;
 mod style_members;
 mod table_maps;
+mod xlsx_layout;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,6 +21,7 @@ use self::fill::{FillV3, deserialize_fill, validate_clear_fill_bindings, write_f
 use self::record_header::read_record_header;
 use self::style_members::{write_borders, write_date_format, write_number_format};
 use self::table_maps::{write_column_styles, write_footer};
+use self::xlsx_layout::XlsxLayoutRecord;
 use crate::{
     FormatError,
     number_format::NumberFormatDto,
@@ -212,6 +214,7 @@ struct TableRecordV3 {
     column_widths: Option<BTreeMap<String, u32>>,
     hidden_rows: Option<Vec<String>>,
     hidden_fields: Option<Vec<String>>,
+    xlsx_source_layout: Option<XlsxLayoutRecord>,
 }
 
 #[derive(Deserialize)]
@@ -343,9 +346,14 @@ fn table_into_semantic(record: TableRecordV3) -> Result<(String, TablePresentati
         .into_iter()
         .map(|(field, width)| (FieldId::from(field), width))
         .collect();
+    let xlsx_source_layout = record
+        .xlsx_source_layout
+        .map(|layout| layout.into_layout(record.title.is_some(), !footer.is_empty()))
+        .transpose()?;
     let table = TablePresentation {
         title: record.title,
         footer,
+        xlsx_source_layout,
         column_styles,
         column_widths,
         hidden_rows: hidden_ids(record.hidden_rows, "hidden row")?,
@@ -584,6 +592,10 @@ fn write_table_record(
         "hidden_fields",
         table.hidden_fields.iter().map(FieldId::as_str),
     )?;
+    if let Some(layout) = &table.xlsx_source_layout {
+        member_head(output, &mut first, "xlsx_source_layout")?;
+        output.push_str(&serde_json::to_string(&XlsxLayoutRecord::from(layout))?);
+    }
     output.push('}');
     Ok(())
 }

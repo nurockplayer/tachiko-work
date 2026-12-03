@@ -937,35 +937,55 @@ fn constraint_review_requires_query_for_stored_formula_dependencies() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One narrow grant denial and authorized formula-result journey.
 fn constraint_review_requires_query_for_transitive_formula_dependencies() {
+    let original = transitive_formula_dependency_document();
+    let mut lifecycle = setup(true, false, true);
+    grant_target_and_intermediate_query(&mut lifecycle);
+    let id = propose(
+        &mut lifecycle,
+        &original,
+        "r1",
+        "transitive-review",
+        SemanticPatchBody::command(constraint(range(0.0, 50.0))),
+    )
+    .unwrap();
+    assert!(matches!(
+        lifecycle.preview_v2(
+            &scope(),
+            &original,
+            &rev("r1"),
+            &id,
+            &"editor".into(),
+            TrustedInstant::new(10),
+        ),
+        Err(PatchLifecycleError::DisclosureDenied)
+    ));
+
+    grant_terminal_dependency_query(&mut lifecycle);
+    let preview = lifecycle
+        .preview_v2(
+            &scope(),
+            &original,
+            &rev("r1"),
+            &id,
+            &"editor".into(),
+            TrustedInstant::new(10),
+        )
+        .unwrap();
+    assert_eq!(
+        preview.constraint_reviews[0]
+            .before
+            .iter()
+            .find(|value| value.field == FieldRef::new("formula", "field"))
+            .unwrap()
+            .calculated_number,
+        Some(Number::new(41.0).unwrap()),
+    );
+}
+
+fn transitive_formula_dependency_document() -> Document {
     let mut original = document(7.0);
-    original.schemas.get_mut("schema").unwrap().fields.insert(
-        "middle".into(),
-        FieldDefinition {
-            id: "middle".into(),
-            key: "middle".into(),
-            display_name: None,
-            number_format: None,
-            date_format: None,
-            field_type: FieldType::Number,
-            required: false,
-            constraint: FieldConstraint::None,
-        },
-    );
-    original.schemas.get_mut("schema").unwrap().fields.insert(
-        "secret".into(),
-        FieldDefinition {
-            id: "secret".into(),
-            key: "secret".into(),
-            display_name: None,
-            number_format: None,
-            date_format: None,
-            field_type: FieldType::Number,
-            required: false,
-            constraint: FieldConstraint::None,
-        },
-    );
+    add_transitive_formula_dependency_fields(&mut original);
     original
         .entities
         .get_mut("entity")
@@ -1004,8 +1024,39 @@ fn constraint_review_requires_query_for_transitive_formula_dependencies() {
             )]),
         },
     );
+    original
+}
 
-    let mut lifecycle = setup(true, false, true);
+fn add_transitive_formula_dependency_fields(original: &mut Document) {
+    original.schemas.get_mut("schema").unwrap().fields.insert(
+        "middle".into(),
+        FieldDefinition {
+            id: "middle".into(),
+            key: "middle".into(),
+            display_name: None,
+            number_format: None,
+            date_format: None,
+            field_type: FieldType::Number,
+            required: false,
+            constraint: FieldConstraint::None,
+        },
+    );
+    original.schemas.get_mut("schema").unwrap().fields.insert(
+        "secret".into(),
+        FieldDefinition {
+            id: "secret".into(),
+            key: "secret".into(),
+            display_name: None,
+            number_format: None,
+            date_format: None,
+            field_type: FieldType::Number,
+            required: false,
+            constraint: FieldConstraint::None,
+        },
+    );
+}
+
+fn grant_target_and_intermediate_query(lifecycle: &mut PatchLifecycle) {
     lifecycle
         .provision_grant(Grant::new(
             "target-and-intermediate-query".into(),
@@ -1031,26 +1082,9 @@ fn constraint_review_requires_query_for_transitive_formula_dependencies() {
             None,
         ))
         .unwrap();
-    let id = propose(
-        &mut lifecycle,
-        &original,
-        "r1",
-        "transitive-review",
-        SemanticPatchBody::command(constraint(range(0.0, 50.0))),
-    )
-    .unwrap();
-    assert!(matches!(
-        lifecycle.preview_v2(
-            &scope(),
-            &original,
-            &rev("r1"),
-            &id,
-            &"editor".into(),
-            TrustedInstant::new(10),
-        ),
-        Err(PatchLifecycleError::DisclosureDenied)
-    ));
+}
 
+fn grant_terminal_dependency_query(lifecycle: &mut PatchLifecycle) {
     lifecycle
         .provision_grant(Grant::new(
             "terminal-dependency-query".into(),
@@ -1067,25 +1101,6 @@ fn constraint_review_requires_query_for_transitive_formula_dependencies() {
             None,
         ))
         .unwrap();
-    let preview = lifecycle
-        .preview_v2(
-            &scope(),
-            &original,
-            &rev("r1"),
-            &id,
-            &"editor".into(),
-            TrustedInstant::new(10),
-        )
-        .unwrap();
-    assert_eq!(
-        preview.constraint_reviews[0]
-            .before
-            .iter()
-            .find(|value| value.field == FieldRef::new("formula", "field"))
-            .unwrap()
-            .calculated_number,
-        Some(Number::new(41.0).unwrap()),
-    );
 }
 
 #[test]

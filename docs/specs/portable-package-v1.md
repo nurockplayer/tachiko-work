@@ -13,7 +13,13 @@ documents beyond its limits.
 
 Package profile: `tachiko.portable-package/v1`
 
-Payload profile: `tachiko.roproj/v3`
+Payload profiles: `tachiko.roproj/v3` and `tachiko.roproj/v4`
+
+[ADR-0050](../decisions/ADR-0050-additive-roproj-v4-window.md) adds the
+[v4 payload](roproj-format-v4.md). For that profile, the canonical manifest
+declares payload version 4, every v3 tree requirement below applies to the
+inherited v4 tree, and the payload root uses `tachiko.roproj/v4` in its
+domain separator. The container version and v3 profile bytes stay the same.
 
 Authority: [ADR-0042](../decisions/ADR-0042-first-public-portable-package-over-roproj-v3.md); unchanged container rules originate in
 [ADR-0025 §3](../decisions/ADR-0025-portable-package-v1.md#3-canonical-zip32-profile)

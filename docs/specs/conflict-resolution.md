@@ -516,8 +516,8 @@ conflict contract.
 
 ## Row-rank v2 amendment — ADR-0048
 
-Rank storage and in-process v2 history are implemented; positional expressions
-and their `positional_order_change` conflict remain pending.
+Rank storage, in-process v2 history, and bound range aggregates are implemented.
+Position reads remain pending.
 
 V2 adds `rank` at facet rank 3 for the existing entity target (subject rank 3),
 after `schema` (facet rank 2). Its facts are PRESENT typed optional `RowRank`
@@ -532,3 +532,8 @@ conflicts retain the complete entity-subject evidence, including rank-only
 changes. Concurrent additions retain complete subjects and report unequal
 ranks on the rank facet. Conflict ordering remains target, facet, kind; all
 existing slots stay fixed. Frozen v1 merge refuses any ranked input.
+
+V2 reports `positional_order_change` on the formula's stored value when one
+branch inserts, deletes or changes a row rank for a table and the other branch
+introduces or changes a positional span in that table. The conflict retains
+the three stored value facts and leaves the bounds as authored.

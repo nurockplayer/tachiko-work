@@ -14,7 +14,8 @@ export type SourceValue = {kind: "empty"} | {kind: "text" | "date"; value: strin
 export type SourceStyle = { number_format: string | null; bold: boolean; italic?: boolean; fill: string | null; wrap: boolean; border: boolean; border_sides?: Array<"top" | "right" | "bottom" | "left">; alignment: string | null };
 export type SourceCell = { value: SourceValue; formula: string | null; style: SourceStyle };
 export type SourceWorkbook = { sheets: Array<{name: string; has_header: boolean; columns: Array<{name: string; width: number | null}>; rows: SourceCell[][]; layout?: SourceLayout}>; ledger: FidelityFinding[] };
-export type ImportSelection = { column_types: ImportFieldType[][]; extra_columns: Array<Array<{name: string; field_type: ImportFieldType}>> };
+/** For an untouched XLSX Text suggestion, `auto` asks Work to preserve source types when safe. */
+export type ImportSelection = { column_types: (ImportFieldType | "auto")[][]; extra_columns: Array<Array<{name: string; field_type: ImportFieldType}>> };
 export type InteropMetadata =
   | { version: 1; sheets: Array<{schema_id: string; name: string; has_header: boolean; columns: Array<{field_id: string; name: string; width: number | null}>; rows: Array<{entity_id: string; styles: SourceStyle[]}>}> }
   | { version: 2; sheets: Array<{schema_id: string; name: string; has_header: boolean; columns: Array<{field_id: string; name: string}>}> };

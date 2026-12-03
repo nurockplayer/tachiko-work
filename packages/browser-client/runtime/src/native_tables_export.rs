@@ -2,7 +2,7 @@
 //! supported formatting; the resident snapshot owns every value.
 use std::collections::{BTreeMap, BTreeSet};
 
-use tachiko_workspace_engine::{ColumnRef, Document, FieldRef, FieldType, Value};
+use tachiko_workspace_engine::{ColumnRef, Document, FieldId, FieldRef, FieldType, Value};
 
 use crate::interop_adapter::xlsx_cells::CachedErrors;
 use crate::interop_adapter::{
@@ -73,7 +73,10 @@ fn scalar_cell_mapping(value: Option<&Value>, column: &crate::ColumnSpec) -> boo
         None => !column.required,
         Some(Value::Text(_)) => column.field_type == FieldType::Text,
         Some(Value::Number(_)) => column.field_type == FieldType::Number,
-        Some(Value::Formula(_)) => matches!(column.field_type, FieldType::Number | FieldType::Date),
+        Some(Value::Formula(_)) => matches!(
+            column.field_type,
+            FieldType::Number | FieldType::Date | FieldType::Text
+        ),
         Some(Value::Boolean(_)) => column.field_type == FieldType::Boolean,
         Some(Value::Date(_)) => column.field_type == FieldType::Date,
         Some(Value::Reference(_)) => false,
@@ -350,6 +353,7 @@ fn project_sheet(
         ));
     }
     let mut headers = BTreeSet::new();
+    let source_layout = runtime.xlsx_source_layout(&spec.summary.id);
     let columns = spec
         .columns
         .iter()
@@ -369,30 +373,21 @@ fn project_sheet(
                     "CSV header could be interpreted as a spreadsheet formula; use typed XLSX.",
                 ));
             }
+            let label = source_layout
+                .filter(|_| !csv && !column.display_name_explicit)
+                .and_then(|layout| layout.headers.get(&column.id))
+                .unwrap_or(&column.display_name);
             let name = if csv {
-                mapped_name(&column.display_name, false, &mut headers)
+                mapped_name(label, false, &mut headers)
             } else {
-                native_tables_compatibility(
-                    NativeTablesCheck::Name {
-                        value: &column.display_name,
-                        worksheet: false,
-                        used: &mut headers,
-                        allocate: true,
-                    },
-                    &format!("collection {}/header/field {}", spec.summary.id, column.id),
-                )
-                .map_err(|finding| DesignerError::NativeTablesExport { finding })?
-                .name
+                xlsx_header(label, &mut headers, &spec.summary.id, &column.id)?
             };
-            if name != column.display_name {
+            if name != *label {
                 ledger.push(finding(
                     FidelityCategory::Converted,
                     "native_tables_header_name",
                     &format!("{}/{}", spec.summary.id, column.id),
-                    format!(
-                        "Header {:?} mapped to {name:?}; headers are never truncated.",
-                        column.display_name
-                    ),
+                    format!("Header {label:?} mapped to {name:?}; headers are never truncated."),
                 ));
             }
             Ok(SourceColumn {
@@ -414,6 +409,25 @@ fn project_sheet(
         })
         .collect::<Result<Vec<_>, _>>()?;
     project_sheet_rows(runtime, document, spec, format, (name, columns))
+}
+
+fn xlsx_header(
+    label: &str,
+    headers: &mut BTreeSet<String>,
+    collection: &str,
+    field: &FieldId,
+) -> Result<String, DesignerError> {
+    native_tables_compatibility(
+        NativeTablesCheck::Name {
+            value: label,
+            worksheet: false,
+            used: headers,
+            allocate: true,
+        },
+        &format!("collection {collection}/header/field {field}"),
+    )
+    .map(|checked| checked.name)
+    .map_err(|finding| DesignerError::NativeTablesExport { finding })
 }
 
 fn project_sheet_rows(

@@ -818,3 +818,178 @@ fn average_handles_cancelling_and_extreme_columns() {
         );
     }
 }
+
+#[test]
+fn positional_range_depends_on_the_stored_occupant_only() {
+    let mut document = document();
+    document.entities.get_mut("rent").unwrap().rank =
+        Some(tachiko_semantic_core::RowRank::new("A").unwrap());
+    let target = owner("summary", "total");
+    let expression = bind_expression(
+        &document,
+        &target,
+        &parse_expression("[plan.reserve:sum:1:1]").unwrap(),
+    )
+    .unwrap();
+    document
+        .entities
+        .get_mut("summary")
+        .unwrap()
+        .fields
+        .insert("total".into(), Value::Formula(expression));
+    let CalculationOutcome::Complete(calculation) = calculate_complete(&document) else {
+        panic!("range should calculate");
+    };
+    assert_eq!(
+        calculation.dependencies()[&target],
+        BTreeSet::from([owner("rent", "reserve")]),
+    );
+    assert_eq!(
+        calculation.value(&target),
+        Some(Number::new(12_000.0).unwrap())
+    );
+}
+
+#[test]
+fn positional_aggregates_refresh_when_a_row_joins_the_span() {
+    let target = owner("summary", "total");
+    for (function, added, before, after) in [
+        ("sum", 7.0, 15.0, 22.0),
+        ("average", 9.0, 3.0, 4.0),
+        ("count", 7.0, 5.0, 6.0),
+        ("min", 0.0, 1.0, 0.0),
+        ("max", 7.0, 5.0, 7.0),
+    ] {
+        let mut document = document();
+        document
+            .entities
+            .retain(|_, row| row.schema.as_str() != "plan");
+        for index in 1..=5 {
+            let id = format!("r{index}");
+            document.entities.insert(
+                id.as_str().into(),
+                plan_row(&id, &id, number(f64::from(index))),
+            );
+        }
+        let source = format!("[plan.reserve:{function}:1:9]");
+        let expression =
+            bind_expression(&document, &target, &parse_expression(&source).unwrap()).unwrap();
+        document
+            .entities
+            .get_mut("summary")
+            .unwrap()
+            .fields
+            .insert("total".into(), Value::Formula(expression));
+
+        for id in ["r6", "r2-middle"] {
+            let (mut retained, _) = RetainedCalculationState::rebuild(&document);
+            assert_eq!(retained.value(&target), Some(Number::new(before).unwrap()));
+            document
+                .entities
+                .insert(id.into(), plan_row(id, id, number(added)));
+            let _ = retained.update(&document, &row_roots(&document, id));
+            assert_eq!(
+                retained.value(&target),
+                Some(Number::new(after).unwrap()),
+                "{function} after adding {id}"
+            );
+            assert_eq!(retained.outcome(), calculate_complete(&document));
+            document.entities.remove(id);
+        }
+    }
+}
+
+#[test]
+fn auto_range_aggregates_follow_scalar_and_failure_rules() {
+    use tachiko_formula_engine::{CalculatedValue, CellFailureCode};
+    use tachiko_semantic_core::Date;
+
+    let mut fixture = document();
+    let schema = fixture.schemas.get_mut("plan").unwrap();
+    let reserve = schema.fields.get_mut("reserve").unwrap();
+    reserve.field_type = FieldType::Auto;
+    reserve.required = false;
+    fixture
+        .schemas
+        .get_mut("summary")
+        .unwrap()
+        .fields
+        .get_mut("total")
+        .unwrap()
+        .field_type = FieldType::Auto;
+    fixture
+        .schemas
+        .get_mut("summary")
+        .unwrap()
+        .fields
+        .get_mut("total")
+        .unwrap()
+        .required = false;
+
+    let day = Date::new(2026, 11, 30).unwrap();
+    for (id, value) in [
+        ("a", Some(number(4.0))),
+        ("b", Some(Value::Text("9".into()))),
+        ("c", Some(Value::Boolean(true))),
+        ("d", None),
+        ("e", Some(number(8.0))),
+        ("f", Some(Value::Date(day))),
+        ("g", Some(Value::Formula(Expression::DeletedReference {}))),
+    ] {
+        let mut row = plan_row(id, id, number(0.0));
+        row.fields.remove("reserve");
+        if let Some(value) = value {
+            row.fields.insert("reserve".into(), value);
+        }
+        fixture.entities.insert(id.into(), row);
+    }
+
+    let target = owner("summary", "total");
+    for (formula, expected, code) in [
+        (
+            "sum:1:6",
+            Some(CalculatedValue::Number(Number::new(512.0).unwrap())),
+            None,
+        ),
+        (
+            "average:4:6",
+            Some(CalculatedValue::Number(Number::new(8.0).unwrap())),
+            None,
+        ),
+        (
+            "count:1:8",
+            Some(CalculatedValue::Number(Number::new(4.0).unwrap())),
+            None,
+        ),
+        (
+            "min:3:6",
+            Some(CalculatedValue::Number(Number::new(8.0).unwrap())),
+            None,
+        ),
+        ("max:7:7", Some(CalculatedValue::Date(day)), None),
+        ("min:6:7", None, Some(CellFailureCode::Value)),
+        ("sum:8:8", None, Some(CellFailureCode::Reference)),
+        ("average:20:21", None, Some(CellFailureCode::DivisionByZero)),
+    ] {
+        let source = format!("[plan.reserve:{formula}]");
+        let expression =
+            bind_expression(&fixture, &target, &parse_expression(&source).unwrap()).unwrap();
+        fixture
+            .entities
+            .get_mut("summary")
+            .unwrap()
+            .fields
+            .insert("total".into(), Value::Formula(expression));
+        let CalculationOutcome::Complete(calculation) = calculate_complete(&fixture) else {
+            panic!("Auto range should complete: {source}");
+        };
+        assert_eq!(calculation.calculated_value(&target), expected, "{source}");
+        assert_eq!(
+            calculation
+                .cell_failure(&target)
+                .map(|failure| failure.code),
+            code,
+            "{source}"
+        );
+    }
+}

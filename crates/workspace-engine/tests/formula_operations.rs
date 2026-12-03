@@ -3,6 +3,7 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::game_balance_document;
+use tachiko_formula_engine::FormulaBindError;
 use tachiko_workspace_engine::{
     DiagnosticCode, Document, DocumentId, Expression, FieldId, FieldRef, Number, SemanticSubject,
     ValidationRole, Value, WorkspaceError, compare_documents,
@@ -707,7 +708,7 @@ fn formula_update_binding_failures_use_resolvable_field_query_scopes() {
 
     for (id, target, source) in [
         (
-            "nonnumeric-target",
+            "target-type-mismatch",
             FieldRef::new("iron_sword", "name"),
             "1",
         ),
@@ -738,8 +739,9 @@ fn formula_update_binding_failures_use_resolvable_field_query_scopes() {
             panic!("expected typed command rejection");
         };
         match (id, *source) {
-            ("nonnumeric-target", WorkspaceError::NonNumericFormulaField { field }) => {
+            ("target-type-mismatch", WorkspaceError::FormulaBinding { field, source }) => {
                 assert_eq!(field, FieldRef::new("iron_sword", "name"));
+                assert!(matches!(*source, FormulaBindError::TypeMismatch { .. }));
             }
             ("nonnumeric-reference", WorkspaceError::FormulaBinding { field, .. }) => {
                 assert_eq!(field, FieldRef::new("iron_sword", "dps"));
