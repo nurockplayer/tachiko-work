@@ -113,6 +113,37 @@ fn invoice_header_below_title_and_total_row_are_recognised() {
 }
 
 #[test]
+fn a_title_block_with_a_date_is_separated_from_the_header() {
+    for bytes in [
+        include_bytes!("excel_samples/11-見積書.xlsx").as_slice(),
+        include_bytes!("excel_samples/12-請求書.xlsx").as_slice(),
+    ] {
+        let workbook = import_xlsx_with(bytes, &ImportOptions::default()).unwrap();
+        let blocking: Vec<_> = workbook
+            .ledger
+            .iter()
+            .filter(|entry| entry.blocking)
+            .collect();
+        assert!(blocking.is_empty(), "{blocking:?}");
+        let sheet = &workbook.sheets[0];
+        assert_eq!(sheet.layout.rows_above_header, 3);
+        assert_eq!(sheet.columns[0].name, "品目");
+        assert_eq!(sheet.rows.len(), 2);
+        assert_eq!(
+            sheet.layout.summary_row,
+            Some(SummaryRow {
+                row: 7,
+                cells: vec![SummaryCell {
+                    column: 4,
+                    aggregate: SummaryAggregate::Total,
+                    formula: "SUM(E5:E6)".into(),
+                }],
+            })
+        );
+    }
+}
+
+#[test]
 fn household_totals_are_summary_rows_not_blockers() {
     let workbook = import_xlsx_with(&household(), &ImportOptions::default()).unwrap();
     assert_eq!(workbook.sheets.len(), 3);
