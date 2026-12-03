@@ -4275,32 +4275,26 @@ fn rows_above_header(rows: &[Vec<SourceCell>], width: usize) -> usize {
     if width < 2 {
         return 0;
     }
-    let lead = rows
+    // The first complete Text row is the only candidate. Keep formula-bearing
+    // rows in normal admission so their findings are preserved.
+    let Some(lead @ 1..) = rows
         .iter()
         .take(MAX_DETECTED_ROWS_ABOVE_HEADER + 1)
-        .take_while(|row| title_or_blank(row))
-        .count();
-    if lead == 0 || lead > MAX_DETECTED_ROWS_ABOVE_HEADER {
+        .take_while(|row| row.iter().all(|cell| cell.formula.is_none()))
+        .position(|row| {
+            row.iter()
+                .all(|cell| matches!(&cell.value, SourceValue::Text { value } if !value.is_empty()))
+        })
+    else {
+        return 0;
+    };
+    let first = rows[..lead].iter().find(|row| row.iter().any(present));
+    // Metadata may follow the title, but a blank row must separate the block
+    // from the header to distinguish it from an incomplete header over a record.
+    if rows[lead - 1].iter().any(present) || first.is_some_and(|row| !title_or_blank(row)) {
         return 0;
     }
-    // A title directly above the header could be an incomplete header such as
-    // `Name | (blank)` over a first record, so a blank row must separate them;
-    // other layouts choose `header_rows` explicitly.
-    if rows[lead - 1].iter().any(present) {
-        return 0;
-    }
-    // Detected rows are only skipped when a complete header follows them.
-    match rows.get(lead) {
-        Some(row)
-            if row.iter().all(|cell| {
-                cell.formula.is_none()
-                    && matches!(&cell.value, SourceValue::Text { value } if !value.is_empty())
-            }) =>
-        {
-            lead
-        }
-        _ => 0,
-    }
+    lead
 }
 
 /// Cell text that labels a trailing Total row, after trimming and ASCII lowercasing.

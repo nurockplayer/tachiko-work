@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Open XLSX title blocks followed by a blank separator and a complete header,
+  including quotations and invoices with live totals (#814).
 - Sort the stored rows of a table by one or more columns and undo the sort in
   one step. A filtered sort leaves hidden rows in their original positions.
   Positional formulas recalculate over the same bounds in the new order.
