@@ -11,6 +11,114 @@ use crate::FormulaCalculationOutcome;
 
 const DELETED_REFERENCE: &str = CellFailureCode::Reference.display();
 
+#[derive(Default)]
+pub(super) struct FormulaOutput {
+    pub(super) compact_binary: bool,
+    pub(super) present: BTreeSet<FieldRef>,
+}
+
+pub(crate) fn render_expression(
+    expression: &Expression,
+    owner: &FieldRef,
+    addresses: &BTreeMap<FieldRef, super::ExportCell>,
+    columns: &BTreeMap<super::ColumnRef, super::ExportColumn>,
+) -> Result<String, DesignerError> {
+    super::export_in(
+        expression,
+        owner,
+        addresses,
+        columns,
+        &FormulaOutput {
+            compact_binary: true,
+            ..FormulaOutput::default()
+        },
+    )
+}
+
+/// The field a direct reference names, resolved against the formula's owner.
+pub(super) fn direct_reference(argument: &Expression, owner: &FieldRef) -> Option<FieldRef> {
+    match argument {
+        Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
+            Some(reference.clone())
+        }
+        Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
+            Some(FieldRef::new(owner.entity.clone(), field.clone()))
+        }
+        _ => None,
+    }
+}
+
+/// The references known present in the else branch of `IF(condition, ...)`.
+pub(super) fn guarded_present(
+    condition: &Expression,
+    owner: &FieldRef,
+    present: &BTreeSet<FieldRef>,
+) -> BTreeSet<FieldRef> {
+    let mut present = present.clone();
+    if let Expression::IsBlank(argument) = condition {
+        present.extend(direct_reference(argument, owner));
+    }
+    present
+}
+
+pub(super) fn export_if(
+    condition: &Expression,
+    then_value: &Expression,
+    else_value: &Expression,
+    owner: &FieldRef,
+    addresses: &BTreeMap<FieldRef, super::ExportCell>,
+    columns: &BTreeMap<super::ColumnRef, super::ExportColumn>,
+    output: &FormulaOutput,
+) -> Result<String, DesignerError> {
+    let guarded = FormulaOutput {
+        compact_binary: output.compact_binary,
+        present: guarded_present(condition, owner, &output.present),
+    };
+    Ok(format!(
+        "IF({},{},{})",
+        super::export_in(condition, owner, addresses, columns, output)?,
+        super::export_in(then_value, owner, addresses, columns, output)?,
+        super::export_in(else_value, owner, addresses, columns, &guarded)?,
+    ))
+}
+
+pub(super) fn compact_binary(
+    left: &Expression,
+    operator: &str,
+    right: &Expression,
+    left_text: &str,
+    right_text: &str,
+) -> String {
+    let precedence = match operator {
+        "*" | "/" => 3,
+        "+" | "-" => 2,
+        _ => 1,
+    };
+    let left_text = if binary_precedence(left) < precedence
+        || (precedence == 1 && binary_precedence(left) == 1)
+    {
+        format!("({left_text})")
+    } else {
+        left_text.to_owned()
+    };
+    // Equal-precedence operators parse left to right, so keep right-hand grouping.
+    let right_text = if binary_precedence(right) <= precedence {
+        format!("({right_text})")
+    } else {
+        right_text.to_owned()
+    };
+    format!("{left_text}{operator}{right_text}")
+}
+
+fn binary_precedence(expression: &Expression) -> u8 {
+    match expression {
+        Expression::Compare { .. } => 1,
+        Expression::Add { .. } | Expression::Subtract { .. } => 2,
+        Expression::Multiply { .. } | Expression::Divide { .. } => 3,
+        _ => 4,
+    }
+}
+
 pub(super) fn copy_non_reference_token(
     source: &str,
     ch: char,

@@ -11,7 +11,11 @@ use crate::interop_adapter::xlsx_cells::CachedErrors;
 mod formula_cells;
 mod source_cells;
 mod working_import;
-use formula_cells::{copy_non_reference_token, export_formula_cell, prepare_import_formula_maps};
+use formula_cells::{
+    FormulaOutput, copy_non_reference_token, direct_reference, export_formula_cell,
+    guarded_present, prepare_import_formula_maps,
+};
+pub(crate) use formula_cells::render_expression;
 pub(crate) use formula_cells::{export_calculated_scalar, formula_string_length};
 use serde::{Deserialize, Serialize};
 use source_cells::{import_formula_placeholder, import_scalar, source_value};
@@ -5136,57 +5140,6 @@ pub(crate) fn export_expression(
     )
 }
 
-pub(crate) fn render_expression(
-    expression: &Expression,
-    owner: &FieldRef,
-    addresses: &BTreeMap<FieldRef, ExportCell>,
-    columns: &BTreeMap<ColumnRef, ExportColumn>,
-) -> Result<String, DesignerError> {
-    export_in(
-        expression,
-        owner,
-        addresses,
-        columns,
-        &FormulaOutput {
-            compact_binary: true,
-            ..FormulaOutput::default()
-        },
-    )
-}
-
-#[derive(Default)]
-struct FormulaOutput {
-    compact_binary: bool,
-    present: BTreeSet<FieldRef>,
-}
-
-/// The field a direct reference names, resolved against the formula's owner.
-fn direct_reference(argument: &Expression, owner: &FieldRef) -> Option<FieldRef> {
-    match argument {
-        Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
-            Some(reference.clone())
-        }
-        Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
-            Some(FieldRef::new(owner.entity.clone(), field.clone()))
-        }
-        _ => None,
-    }
-}
-
-/// The references known present in the else branch of `IF(condition, ...)`:
-/// those already known, plus the one `ISBLANK` tested.
-fn guarded_present(
-    condition: &Expression,
-    owner: &FieldRef,
-    present: &std::collections::BTreeSet<FieldRef>,
-) -> std::collections::BTreeSet<FieldRef> {
-    let mut present = present.clone();
-    if let Expression::IsBlank(argument) = condition {
-        present.extend(direct_reference(argument, owner));
-    }
-    present
-}
-
 #[allow(clippy::too_many_lines)] // One arm per closed-world expression node.
 fn export_in(
     expression: &Expression,
@@ -5295,21 +5248,9 @@ fn export_in(
             condition,
             then_value,
             else_value,
-        } => Ok(format!(
-            "IF({},{},{})",
-            export_in(condition, owner, addresses, columns, output)?,
-            export_in(then_value, owner, addresses, columns, output)?,
-            export_in(
-                else_value,
-                owner,
-                addresses,
-                columns,
-                &FormulaOutput {
-                    compact_binary: output.compact_binary,
-                    present: guarded_present(condition, owner, &output.present),
-                }
-            )?
-        )),
+        } => formula_cells::export_if(
+            condition, then_value, else_value, owner, addresses, columns, output,
+        ),
         Expression::And(conditions) => {
             export_function("AND", conditions, owner, addresses, columns, output)
         }
@@ -5576,37 +5517,11 @@ fn export_binary(
 ) -> Result<String, DesignerError> {
     let left_text = export_in(left, owner, addresses, columns, output)?;
     let right_text = export_in(right, owner, addresses, columns, output)?;
-    if !output.compact_binary {
-        return Ok(format!("({left_text}{operator}{right_text})"));
-    }
-
-    let precedence = match operator {
-        "*" | "/" => 3,
-        "+" | "-" => 2,
-        _ => 1,
-    };
-    let left_precedence = binary_precedence(left);
-    let left_text = if left_precedence < precedence || (precedence == 1 && left_precedence == 1) {
-        format!("({left_text})")
+    Ok(if output.compact_binary {
+        formula_cells::compact_binary(left, operator, right, &left_text, &right_text)
     } else {
-        left_text
-    };
-    // Equal-precedence operators parse left to right, so keep right-hand grouping.
-    let right_text = if binary_precedence(right) <= precedence {
-        format!("({right_text})")
-    } else {
-        right_text
-    };
-    Ok(format!("{left_text}{operator}{right_text}"))
-}
-
-fn binary_precedence(expression: &Expression) -> u8 {
-    match expression {
-        Expression::Compare { .. } => 1,
-        Expression::Add { .. } | Expression::Subtract { .. } => 2,
-        Expression::Multiply { .. } | Expression::Divide { .. } => 3,
-        _ => 4,
-    }
+        format!("({left_text}{operator}{right_text})")
+    })
 }
 
 #[cfg(test)]
