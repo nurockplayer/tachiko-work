@@ -720,8 +720,8 @@ fn constraint_approx_bytes(constraint: &FieldConstraint) -> usize {
 
 fn number_format_approx_bytes(number_format: &super::NumberFormat) -> usize {
     match &number_format.kind {
-        super::NumberFormatKind::Plain | super::NumberFormatKind::Percent => 0,
         super::NumberFormatKind::Currency { code } => code.len(),
+        _ => 0,
     }
 }
 

@@ -2,7 +2,7 @@
 
 mod current;
 mod typed;
-use current::check_expression_version;
+use current::check_document_version;
 pub use current::{decode_current, document_version, encode_current};
 
 use std::{
@@ -699,7 +699,7 @@ fn encode_with_collection_order(
     order: &[SchemaId],
     version: u32,
 ) -> Result<CanonicalRoProjectV3, FormatError> {
-    check_expression_version(document, version)?;
+    check_document_version(document, version)?;
     check_v3_document(document)?;
     validate_semantic_expression_limits(document)?;
     validate_keyed_grouped_sum_definitions(document).map_err(|error| {
@@ -902,7 +902,7 @@ fn decode_unvalidated(
         entities,
         keyed_grouped_sum_definitions: definitions,
     };
-    check_expression_version(&document, manifest.format_version)?;
+    check_document_version(&document, manifest.format_version)?;
     let order = manifest
         .collection_order
         .unwrap_or_default()

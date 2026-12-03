@@ -136,7 +136,10 @@ fn time_formats_require_v4_and_roundtrip() {
     );
     store.cells.insert(("row".into(), "n".into()), id.clone());
     store.styles.insert(id, style);
-    assert!(encode_roproj_v3_with_presentation(&doc, &store).is_err());
+    assert!(matches!(
+        encode_roproj_v3_with_presentation(&doc, &store),
+        Err(FormatError::UnsupportedTimeFormat)
+    ));
     assert_time_tree(&doc, &store);
     doc.schemas
         .get_mut("s")
@@ -145,8 +148,14 @@ fn time_formats_require_v4_and_roundtrip() {
         .get_mut("n")
         .unwrap()
         .number_format = Some(clock);
-    assert!(encode_roproj_v3(&doc).is_err());
-    assert!(to_canonical_string(&doc).is_err());
+    assert!(matches!(
+        encode_roproj_v3(&doc),
+        Err(FormatError::UnsupportedTimeFormat)
+    ));
+    assert!(matches!(
+        to_canonical_string(&doc),
+        Err(FormatError::UnsupportedTimeFormat)
+    ));
     assert_time_tree(&doc, &PresentationStore::default());
     assert_time_tree(&doc, &store);
 }
@@ -184,7 +193,10 @@ fn assert_time_tree(doc: &Document, store: &tachiko_semantic_core::PresentationS
     let read = CanonicalRoProjectV3::try_from_current_files(files(false)).unwrap();
     assert_eq!(tachiko_storage::decode_roproj_current(&read).unwrap(), *doc);
     assert_eq!(read.presentation().unwrap(), *store);
-    assert!(CanonicalRoProjectV3::try_from_current_files(files(true)).is_err());
+    assert!(matches!(
+        CanonicalRoProjectV3::try_from_current_files(files(true)),
+        Err(FormatError::UnsupportedTimeFormat)
+    ));
 }
 
 #[test]
@@ -237,11 +249,12 @@ fn field_reset(document: &mut Document) {
 }
 
 #[test]
-fn stored_kind_rejects_members_outside_its_variant() {
+fn direct_v2_rejects_new_kinds_and_members_outside_existing_variants() {
     let valid = to_canonical_string(&document()).unwrap();
     for kind in [
         r#"{"type":"plain","code":"USD"}"#,
         r#"{"type":"percent","code":"USD"}"#,
+        r#"{"type":"time","pattern":"hh:mm"}"#,
     ] {
         let mut json: serde_json::Value = serde_json::from_str(&valid).unwrap();
         json["schemas"]["s"]["fields"]["n"]["number_format"]["kind"] =

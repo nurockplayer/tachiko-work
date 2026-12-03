@@ -3,7 +3,10 @@
 //! This crate is app-local composition code. Its DTOs and WASM ABI are
 //! provisional delivery mechanics, not a public Semantic API or SDK contract.
 
+mod cell_input;
 mod insert_rows;
+mod time_format;
+use cell_input::{cell_edit_value, initial_value};
 mod move_cells;
 mod table_sort;
 pub use move_cells::{CellMove, PositionalCellMove};
@@ -6486,7 +6489,7 @@ impl DesignerRuntime {
                     "initializers must name each current row exactly once",
                 ));
             }
-            values.insert(entity, parse_column_initializer(&kind, &initializer.input)?);
+            values.insert(entity, initial_value(&kind, &initializer.input, None)?);
         }
         if required && values.len() != entities.len() {
             return Err(table_error(
@@ -8545,7 +8548,7 @@ impl DesignerRuntime {
                 }
             }
             auto_input::collect_display(&column.field_type, &field, &edit.input, &mut displays);
-            let value = cell_edit_value(column, old, &edit.input, &field)?;
+            let value = cell_edit_value(column, old, &edit.input, &field, &self.presentation)?;
             if value.as_ref() != old {
                 let (command, undo) = cell_edit_commands(&field, old, value.as_ref());
                 forward.push(command);
@@ -8928,7 +8931,7 @@ impl DesignerRuntime {
                     PasteCellInput::Typed(input) => input.clone(),
                 };
                 auto_input::collect_display(&column.field_type, &field, &input, &mut displays);
-                let value = cell_edit_value(column, old, &input, &field)?;
+                let value = cell_edit_value(column, old, &input, &field, &self.presentation)?;
                 if existing.is_some() && value.as_ref() != old {
                     fills.remove(&field.field);
                     let (command, undo) = cell_edit_commands(&field, old, value.as_ref());
@@ -9077,57 +9080,6 @@ fn cell_edit_commands(
             )],
         ),
         _ => (value_command(field, value), vec![value_command(field, old)]),
-    }
-}
-
-fn cell_edit_value(
-    column: &ColumnSpec,
-    old: Option<&Value>,
-    input: &ScalarEditInput,
-    field: &FieldRef,
-) -> Result<Option<Value>, DesignerError> {
-    if column.field_type == FieldType::Auto {
-        return auto_input::value(input);
-    }
-    if matches!(input, ScalarEditInput::Clear) {
-        // Clearing a formula cell removes its formula; a required column keeps
-        // the existing refusal because clearing would leave it blank.
-        if matches!(old, Some(Value::Reference(_))) {
-            return Err(DesignerError::UnsupportedScalarEdit {
-                field: field.clone(),
-            });
-        }
-        if column.required
-            || !matches!(
-                column.field_type,
-                FieldType::Auto
-                    | FieldType::Text
-                    | FieldType::Number
-                    | FieldType::Boolean
-                    | FieldType::Date
-            )
-        {
-            return Err(table_error("clear requires an optional column"));
-        }
-        return Ok(None);
-    }
-    if let Some(old) = old {
-        parse_scalar(old, &column.field_type, input, field).map(Some)
-    } else if !column.required
-        && matches!(
-            column.field_type,
-            FieldType::Auto
-                | FieldType::Text
-                | FieldType::Number
-                | FieldType::Boolean
-                | FieldType::Date
-        )
-    {
-        parse_column_initializer(&column.field_type, input).map(Some)
-    } else {
-        Err(DesignerError::UnsupportedScalarEdit {
-            field: field.clone(),
-        })
     }
 }
 
@@ -12784,7 +12736,11 @@ fn row_initializer_values(
         }
         values.insert(
             column.id.clone(),
-            parse_column_initializer(&column.field_type, &initializer.input)?,
+            initial_value(
+                &column.field_type,
+                &initializer.input,
+                column.number_format.as_ref(),
+            )?,
         );
     }
     if spec.columns.iter().any(|column| {
@@ -13189,56 +13145,6 @@ fn authored_date(input: &str) -> Option<Date> {
     Date::parse(&format!("{year}-{month:0>2}-{day:0>2}")).ok()
 }
 
-fn parse_scalar(
-    old: &Value,
-    field_type: &FieldType,
-    input: &ScalarEditInput,
-    field: &FieldRef,
-) -> Result<Value, DesignerError> {
-    match (old, input) {
-        (Value::Formula(_), _) => parse_column_initializer(field_type, input),
-        (Value::Number(_), ScalarEditInput::Number { input }) => authored_number(input)
-            .map(Value::Number)
-            .ok_or_else(|| DesignerError::InvalidNumberInput {
-                input: input.clone(),
-            }),
-        (Value::Text(_), ScalarEditInput::Text { value }) => Ok(Value::Text(value.clone())),
-        (Value::Boolean(_), ScalarEditInput::Boolean { value }) => Ok(Value::Boolean(*value)),
-        (Value::Date(_), ScalarEditInput::Date { value }) => authored_date(value)
-            .map(Value::Date)
-            .ok_or_else(|| DesignerError::InvalidDateInput {
-                input: value.clone(),
-            }),
-        _ => Err(DesignerError::UnsupportedScalarEdit {
-            field: field.clone(),
-        }),
-    }
-}
-
-fn parse_column_initializer(
-    field_type: &FieldType,
-    input: &ScalarEditInput,
-) -> Result<Value, DesignerError> {
-    if *field_type == FieldType::Auto {
-        return auto_input::value(input)?
-            .ok_or_else(|| table_error("blank Auto initializers must be omitted"));
-    }
-    match (field_type, input) {
-        (FieldType::Number, ScalarEditInput::Number { input }) => authored_number(input)
-            .map(Value::Number)
-            .ok_or_else(|| DesignerError::InvalidNumberInput {
-                input: input.clone(),
-            }),
-        (FieldType::Text, ScalarEditInput::Text { value }) => Ok(Value::Text(value.clone())),
-        (FieldType::Boolean, ScalarEditInput::Boolean { value }) => Ok(Value::Boolean(*value)),
-        (FieldType::Date, ScalarEditInput::Date { value }) => authored_date(value)
-            .map(Value::Date)
-            .ok_or_else(|| DesignerError::InvalidDateInput {
-                input: value.clone(),
-            }),
-        _ => Err(table_error("initializer type must match the column type")),
-    }
-}
 #[cfg(test)]
 mod tests {
     impl DesignerRuntime {

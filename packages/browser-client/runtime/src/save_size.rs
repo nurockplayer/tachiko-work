@@ -380,6 +380,12 @@ fn constraint_bytes(constraint: &FieldConstraint, indent: u64) -> u64 {
 /// re-emitted after every newline.
 fn number_format_bytes(format: &NumberFormat, indent: u64) -> u64 {
     let line = total([1, indent_bytes(indent)]);
+    let (kind, detail) = match &format.kind {
+        NumberFormatKind::Plain => ("plain", None),
+        NumberFormatKind::Percent => ("percent", None),
+        NumberFormatKind::Currency { code } => ("currency", Some(("code", code.as_str()))),
+        NumberFormatKind::Time { pattern } => ("time", Some(("pattern", pattern.as_str()))),
+    };
     total([
         1, // "{"
         line,
@@ -393,27 +399,10 @@ fn number_format_bytes(format: &NumberFormat, indent: u64) -> u64 {
         string_bytes("kind"),
         2,
         1, // "{"
-        match &format.kind {
-            NumberFormatKind::Plain => {
-                total([line, 4, string_bytes("type"), 2, string_bytes("plain")])
-            }
-            NumberFormatKind::Percent => {
-                total([line, 4, string_bytes("type"), 2, string_bytes("percent")])
-            }
-            NumberFormatKind::Currency { code } => total([
-                line,
-                4,
-                string_bytes("type"),
-                2,
-                string_bytes("currency"),
-                1,
-                line,
-                4,
-                string_bytes("code"),
-                2,
-                string_bytes(code),
-            ]),
-        },
+        total([line, 4, string_bytes("type"), 2, string_bytes(kind)]),
+        detail.map_or(0, |(key, value)| {
+            total([1, line, 4, string_bytes(key), 2, string_bytes(value)])
+        }),
         line,
         4, // "  },"
         line,

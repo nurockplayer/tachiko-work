@@ -103,13 +103,9 @@ fn time_formats_keep_a1_arithmetic_numeric() {
             }
         })
         .collect();
+    let revision = runtime.current_revision().to_owned();
     runtime
-        .insert_row(
-            (None, 1),
-            &runtime.current_revision().to_owned(),
-            &collection,
-            &inputs,
-        )
+        .insert_row((None, 1), &revision, &collection, &inputs)
         .unwrap();
     let row = runtime.query_table(&collection).unwrap().rows[0].id.clone();
     for (text, expected) in [("=C2-B2", 8.5 / 24.0), ("=(C2-B2)*24", 8.5)] {
@@ -129,10 +125,11 @@ fn assert_numeric_formula(
         entity: row.into(),
         field: columns[3].clone(),
     };
+    let table = runtime.query_table(collection).unwrap();
     let translation = runtime
         .translate_a1_formula(&super::TranslateA1FormulaInput {
             expected_revision: revision.clone(),
-            collection_id: collection.into(),
+            collection_id: table.collection.id,
             row_entity_id: row.into(),
             target_field_id: target.field.clone(),
             text: text.into(),
@@ -162,6 +159,25 @@ fn assert_numeric_formula(
         (calculated - expected).abs() < 1e-12,
         "{text} yielded {calculated}"
     );
+}
+
+#[test]
+fn time_formats_refuse_unknown_wire_patterns() {
+    let (runtime, collection, field) = fixture();
+    let request = serde_json::to_vec(&serde_json::json!({
+        "type": "set_column_number_format",
+        "expected_revision": runtime.current_revision(),
+        "collection": collection,
+        "field": field,
+        "number_format": {
+            "decimals": 0, "kind": {"type": "time", "pattern": "mm:ss"}, "thousands_separator": false
+        }
+    })).unwrap();
+    let reply = super::process_wire_request(&mut Some(runtime), &request);
+    let super::DesignerWireReply::Error { error } = serde_json::from_slice(&reply).unwrap() else {
+        panic!("an unknown time pattern must be refused");
+    };
+    assert_eq!(error.code, "invalid_request");
 }
 
 fn format() -> NumberFormat {

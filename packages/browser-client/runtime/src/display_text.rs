@@ -195,7 +195,19 @@ fn is_currency_code(code: &str) -> bool {
 }
 
 fn format_formatted(value: f64, format: &NumberFormat) -> String {
-    let percent = matches!(&format.kind, NumberFormatKind::Percent);
+    let (prefix, suffix, percent) = match &format.kind {
+        NumberFormatKind::Plain => (String::new(), "", false),
+        NumberFormatKind::Percent => (String::new(), "%", true),
+        NumberFormatKind::Currency { code } => {
+            let prefix = if value.is_finite() {
+                currency_prefix(code)
+            } else {
+                currency_word(code)
+            };
+            (prefix, "", false)
+        }
+        NumberFormatKind::Time { pattern } => return crate::time_format::display(value, *pattern),
+    };
     let decimals = usize::from(format.decimals);
     let body = if value.is_nan() {
         "NaN".to_owned()
@@ -210,19 +222,7 @@ fn format_formatted(value: f64, format: &NumberFormat) -> String {
     } else {
         ""
     };
-    match &format.kind {
-        NumberFormatKind::Plain => format!("{sign}{body}"),
-        NumberFormatKind::Percent => format!("{sign}{body}%"),
-        NumberFormatKind::Currency { code } => {
-            // A non-finite amount joins the code or symbol with no space.
-            let prefix = if value.is_finite() {
-                currency_prefix(code)
-            } else {
-                currency_word(code)
-            };
-            format!("{sign}{prefix}{body}")
-        }
-    }
+    format!("{sign}{prefix}{body}{suffix}")
 }
 
 fn format_finite_body(magnitude: f64, decimals: usize, percent: bool, grouping: bool) -> String {

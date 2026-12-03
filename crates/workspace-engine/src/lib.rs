@@ -57,12 +57,12 @@ pub use tachiko_semantic_core::{
     KeyedGroupedSumOrdersBinding, KeyedGroupedSumProductsBinding, MAX_DISPLAY_NAME_BYTES,
     MAX_STORED_ROW, Number, NumberFormat, NumberFormatError, NumberFormatKind, PresentationStore,
     RangeAggregateFunction, RowRank, Schema, SchemaId, SchemaKey, SemanticSubject,
-    StableDiagnosticObservation, Value, compare_row_order, display_name_failures,
-    prune_presentation, trim_display_name, valid_row_span, validate_presentation,
+    StableDiagnosticObservation, TimeFormatPattern, Value, compare_row_order,
+    display_name_failures, prune_presentation, trim_display_name, valid_row_span,
+    validate_presentation,
 };
 pub use tachiko_semantic_core::{CriterionOperandKind, CriterionTest, MAX_CONDITIONAL_CRITERIA};
 use thiserror::Error;
-
 pub mod analysis_operations;
 pub mod capability_discovery;
 pub mod formula_operations;

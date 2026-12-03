@@ -494,7 +494,13 @@ fn admit_value(
         }
         None => ScalarEditInput::Clear,
     };
-    cell_edit_value(original.column, original.value, &input, field)?;
+    cell_edit_value(
+        original.column,
+        original.value,
+        &input,
+        field,
+        &crate::PresentationStore::default(),
+    )?;
     Ok(())
 }
 

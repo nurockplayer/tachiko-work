@@ -111,10 +111,14 @@ export type FieldConstraintInput = FieldConstraint | { kind: "none" };
 
 export type DateFormat = "iso" | "mdy" | "dmy" | "ymd_slash" | "ymd_cjk" | "month_day_year" | "day_month_year";
 
-/** Display-only number formatting stored on a Number field. */
+/** Display-only number formatting stored on a Number or Auto column or cell. */
 export type NumberFormat = {
   decimals: number;
-  kind: { type: "plain" } | { type: "currency"; code: string } | { type: "percent" };
+  kind:
+    | { type: "plain" }
+    | { type: "currency"; code: string }
+    | { type: "percent" }
+    | { type: "time"; pattern: "h:mm" | "hh:mm" | "hh:mm:ss" | "[h]:mm" | "[h]:mm:ss" };
   thousands_separator: boolean;
 };
 

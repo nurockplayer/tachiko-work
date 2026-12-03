@@ -4,6 +4,7 @@ use super::{
     decode_presentation, decode_with_limit, encode_presented, invalid_representation,
     presentation_error, validate_presentation,
 };
+use crate::number_format::{document_uses_time, is_time};
 
 /// Decode a canonical v3 or v4 tree. Upgrading its semantic document is identity.
 ///
@@ -23,7 +24,7 @@ pub fn encode_current(
     document: &Document,
     store: &PresentationStore,
 ) -> Result<CanonicalRoProjectV3, FormatError> {
-    let version = if uses_v4_presentation(store) {
+    let version = if uses_xlsx_layout(store) || presentation_uses_time(store) {
         ROPROJ_V4_FORMAT_VERSION
     } else {
         document_version(document)
@@ -35,7 +36,13 @@ pub(super) fn check_presentation_version(
     store: &PresentationStore,
     version: u32,
 ) -> Result<(), FormatError> {
-    if version < ROPROJ_V4_FORMAT_VERSION && uses_v4_presentation(store) {
+    if version >= ROPROJ_V4_FORMAT_VERSION {
+        return Ok(());
+    }
+    if presentation_uses_time(store) {
+        return Err(FormatError::UnsupportedTimeFormat);
+    }
+    if uses_xlsx_layout(store) {
         return invalid_representation("XLSX source layout requires .roproj/v4".to_owned());
     }
     Ok(())
@@ -51,16 +58,32 @@ pub(super) fn admit_presentation(
     validate_presentation(&store, document).map_err(|error| presentation_error(&error))
 }
 
-fn uses_v4_presentation(store: &PresentationStore) -> bool {
+fn uses_xlsx_layout(store: &PresentationStore) -> bool {
     store
         .tables
         .values()
         .any(|table| table.xlsx_source_layout.is_some())
 }
 
-/// Lowest project format that can preserve the document's expression vocabulary.
+fn presentation_uses_time(store: &PresentationStore) -> bool {
+    store
+        .styles
+        .values()
+        .filter_map(|style| style.number_format.as_ref())
+        .any(is_time)
+}
+
+/// Lowest project format that can preserve the document without presentation.
 #[must_use]
 pub fn document_version(document: &Document) -> u32 {
+    if document_uses_time(document) || uses_v4_expressions(document) {
+        ROPROJ_V4_FORMAT_VERSION
+    } else {
+        ROPROJ_V3_FORMAT_VERSION
+    }
+}
+
+fn uses_v4_expressions(document: &Document) -> bool {
     for value in document
         .entities
         .values()
@@ -68,11 +91,11 @@ pub fn document_version(document: &Document) -> u32 {
     {
         if let Value::Formula(expression) = value {
             if expression_uses_v4(expression) {
-                return ROPROJ_V4_FORMAT_VERSION;
+                return true;
             }
         }
     }
-    ROPROJ_V3_FORMAT_VERSION
+    false
 }
 
 fn expression_uses_v4(expression: &Expression) -> bool {
@@ -91,11 +114,14 @@ fn expression_uses_v4(expression: &Expression) -> bool {
     }
     false
 }
-pub(super) fn check_expression_version(
-    document: &Document,
-    version: u32,
-) -> Result<(), FormatError> {
-    if version < ROPROJ_V4_FORMAT_VERSION && document_version(document) > version {
+pub(super) fn check_document_version(document: &Document, version: u32) -> Result<(), FormatError> {
+    if version >= ROPROJ_V4_FORMAT_VERSION {
+        return Ok(());
+    }
+    if document_uses_time(document) {
+        return Err(FormatError::UnsupportedTimeFormat);
+    }
+    if uses_v4_expressions(document) {
         return invalid_representation("this bound expression requires .roproj/v4".to_owned());
     }
     Ok(())
