@@ -55,7 +55,7 @@ fn sort_publishes_once_recalculates_reopens_and_undoes() {
             write_formula(&mut current, "r1", "=SUM(B2:B4)", geometry(&stored));
             assert_range(&mut current, "SUM(B2:B4)", 10);
         }
-        let before = if with_range { 1 } else { 0 };
+        let before = i32::from(with_range);
         let publication = checked(&mut current, sort_request());
         assert_eq!(publication["base_revision"], format!("resident/{before}"));
         assert_eq!(
