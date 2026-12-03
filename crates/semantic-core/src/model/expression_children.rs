@@ -32,7 +32,8 @@ impl Expression {
             | Self::AnchoredReference(_)
             | Self::AnchoredSameRowReference(_)
             | Self::ColumnTotal(_)
-            | Self::ColumnAggregate { .. } => Vec::new(),
+            | Self::ColumnAggregate { .. }
+            | Self::RangeAggregate { .. } => Vec::new(),
             Self::Lookup {
                 key, if_missing, ..
             } => std::iter::once(key.as_ref())
@@ -81,7 +82,8 @@ impl Expression {
             | Self::AnchoredReference(_)
             | Self::AnchoredSameRowReference(_)
             | Self::ColumnTotal(_)
-            | Self::ColumnAggregate { .. } => Vec::new(),
+            | Self::ColumnAggregate { .. }
+            | Self::RangeAggregate { .. } => Vec::new(),
             Self::Lookup {
                 key, if_missing, ..
             } => std::iter::once(key.as_mut())

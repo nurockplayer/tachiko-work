@@ -32,7 +32,7 @@ args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::restore_af
 args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::validate_execution_approval	6
 args	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::verify_publication	7
 body	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_change_disclosures	156
-body	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_command_disclosures	118
+body	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_command_disclosures	105
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchBodyIndex>::new	97
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::approve	69
 body	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::evaluate_candidate	80
@@ -53,7 +53,7 @@ body	crates/workspace-engine/src/patch_lifecycle.rs	command_payload_approx_bytes
 body	crates/workspace-engine/src/patch_lifecycle.rs	scope_covers	68
 branches	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_calculation_dependency_disclosures	14
 branches	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_change_disclosures	64
-branches	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_command_disclosures	32
+branches	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_command_disclosures	28
 branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchBodyIndex>::new	15
 branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::execute_profile	34
 branches	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::keyed_grouped_sum_query_disclosures	15
@@ -69,7 +69,7 @@ depth	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>:
 depth	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_command_disclosures	4
 depth	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::insert_keyed_grouped_sum_formula_roots	4
 depth	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_candidate	4
-file	crates/workspace-engine/src/patch_lifecycle.rs		6758
+file	crates/workspace-engine/src/patch_lifecycle.rs		6754
 inline-test	crates/workspace-engine/src/patch_lifecycle.rs	calculated_date_formula_impacts_reach_patch_evidence	21
 inline-test	crates/workspace-engine/src/patch_lifecycle.rs	disclosure_slot_walk_count[cfg(test)]	22
 inline-test	crates/workspace-engine/src/patch_lifecycle.rs	tests[cfg(test)]	1415

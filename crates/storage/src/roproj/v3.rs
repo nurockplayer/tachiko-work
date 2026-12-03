@@ -439,6 +439,7 @@ pub(crate) enum ExpressionV3 {
     TextLiteral(String),
     TextFormat(TextFormatArguments),
     DateConstructor(Box<[ExpressionV3; 3]>),
+    RangeAggregate(typed::RangeAggregateArgs),
     Reference(FieldRefV3),
     SameRowReference(String),
     AnchoredReference(FieldRefV3),
@@ -1298,6 +1299,11 @@ fn require_wire_operand(operand: &ExpressionV3, function: &str) -> Result<(), Fo
     Ok(())
 }
 
+fn require_formula_column_ids(column: &ColumnRefV3) -> Result<(), FormatError> {
+    require_id("formula schema id", &column.schema)?;
+    require_id("formula field id", &column.field)
+}
+
 impl ExpressionV3 {
     #[allow(clippy::too_many_lines)] // Closed expression dispatch.
     pub(crate) fn validate_ids_and_limits(&self) -> Result<(), FormatError> {
@@ -1325,13 +1331,11 @@ impl ExpressionV3 {
                 }
                 Self::ColumnTotal(column)
                 | Self::ColumnAggregate(ColumnAggregateArgsV3 { column, .. }) => {
-                    require_id("formula schema id", &column.schema)?;
-                    require_id("formula field id", &column.field)?;
+                    require_formula_column_ids(column)?;
                 }
                 Self::Lookup(arguments) => {
                     for column in [&arguments.key_column, &arguments.result_column] {
-                        require_id("formula schema id", &column.schema)?;
-                        require_id("formula field id", &column.field)?;
+                        require_formula_column_ids(column)?;
                     }
                     stack.push((&arguments.key, depth + 1));
                     if let Some(value) = &arguments.if_missing {
@@ -1385,7 +1389,8 @@ impl ExpressionV3 {
                 | Self::Weekday(_)
                 | Self::Days(_)
                 | Self::TextFormat(_)
-                | Self::DateConstructor(_) => {
+                | Self::DateConstructor(_)
+                | Self::RangeAggregate(_) => {
                     node.push_typed_children(depth, &mut stack)?;
                 }
                 Self::IsBlank(expression) => {
@@ -1418,10 +1423,7 @@ impl ExpressionV3 {
             )),
             Self::ColumnAggregate(args) => Expression::ColumnAggregate {
                 function: args.function,
-                column: ColumnRef::new(
-                    SchemaId::from(args.column.schema),
-                    FieldId::from(args.column.field),
-                ),
+                column: ColumnRef::new(args.column.schema, args.column.field),
             },
             Self::Lookup(args) => args.into_semantic()?,
             Self::ColumnConditional(args) => column_conditional_into_semantic(args)?,
@@ -1477,7 +1479,8 @@ impl ExpressionV3 {
             | Self::Days(_)
             | Self::TextLiteral(_)
             | Self::TextFormat(_)
-            | Self::DateConstructor(_)) => expression.typed_into_semantic()?,
+            | Self::DateConstructor(_)
+            | Self::RangeAggregate(_)) => expression.typed_into_semantic()?,
             Self::IsBlank(expression) => Expression::IsBlank(Box::new(expression.into_semantic()?)),
         })
     }
@@ -1844,10 +1847,9 @@ impl ExpressionV3 {
             | Expression::Days { .. }
             | Expression::TextLiteral(_)
             | Expression::TextFormat { .. }
-            | Expression::DateConstructor(_) => Self::typed_from_semantic(expression),
-            Expression::IsBlank(expression) => {
-                Self::IsBlank(Box::new(Self::from_semantic(expression)))
-            }
+            | Expression::DateConstructor(_)
+            | Expression::RangeAggregate { .. }
+            | Expression::IsBlank(_) => Self::typed_from_semantic(expression),
         }
     }
 }
@@ -2290,10 +2292,7 @@ pub(crate) fn write_expression(
         ExpressionV3::ColumnTotal(column) => {
             compact_member_string(output, "op", "column_total", true)?;
             compact_member_prefix(output, "args")?;
-            output.push('{');
-            compact_member_string(output, "schema", &column.schema, true)?;
-            compact_member_string(output, "field", &column.field, false)?;
-            output.push('}');
+            write_compact_column(output, column)?;
         }
         ExpressionV3::ColumnAggregate(args) => {
             compact_member_string(output, "op", "column_aggregate", true)?;
@@ -2301,10 +2300,8 @@ pub(crate) fn write_expression(
             output.push('{');
             compact_member_string(output, "function", args.function.wire_name(), true)?;
             compact_member_prefix(output, "column")?;
-            output.push('{');
-            compact_member_string(output, "schema", &args.column.schema, true)?;
-            compact_member_string(output, "field", &args.column.field, false)?;
-            output.push_str("}}");
+            write_compact_column(output, &args.column)?;
+            output.push('}');
         }
         ExpressionV3::Lookup(args) => {
             compact_member_string(output, "op", "lookup", true)?;
@@ -2436,7 +2433,8 @@ pub(crate) fn write_expression(
         | ExpressionV3::Days(_)
         | ExpressionV3::TextLiteral(_)
         | ExpressionV3::TextFormat(_)
-        | ExpressionV3::DateConstructor(_) => typed::write_typed(output, expression)?,
+        | ExpressionV3::DateConstructor(_)
+        | ExpressionV3::RangeAggregate(_) => typed::write_typed(output, expression)?,
         ExpressionV3::IsBlank(expression) => {
             compact_member_string(output, "op", "is_blank", true)?;
             compact_member_prefix(output, "args")?;

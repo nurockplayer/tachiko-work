@@ -250,19 +250,10 @@ impl<V: ValueStore> Evaluation<'_, V> {
         expression: &Expression,
     ) -> Result<CalculatedValue, CalculationFailure> {
         match expression {
-            Expression::TextLiteral(text) => Ok(CalculatedValue::Text(text.clone())),
-            Expression::TextFormat { value, format } => {
-                typed_functions::format(&self.calculated(value)?, format).map(CalculatedValue::Text)
-            }
-            Expression::DateConstructor(arguments) => {
-                let [year, month, day] = arguments.as_ref();
-                typed_functions::date(
-                    self.number(year)?.get(),
-                    self.number(month)?.get(),
-                    self.number(day)?.get(),
-                )
-                .map(CalculatedValue::Date)
-            }
+            Expression::TextLiteral(_)
+            | Expression::TextFormat { .. }
+            | Expression::DateConstructor(_)
+            | Expression::RangeAggregate { .. } => self.calculated_typed(expression),
             Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
                 self.calculated_reference(reference)
             }
@@ -795,7 +786,7 @@ impl<V: ValueStore> Evaluation<'_, V> {
         }
     }
 
-    fn criterion_cell<'a>(
+    pub(super) fn criterion_cell<'a>(
         &'a self,
         entity: &'a tachiko_semantic_core::Entity,
         field: &tachiko_semantic_core::FieldId,
@@ -1199,7 +1190,7 @@ pub fn average(values: &[f64]) -> f64 {
 }
 
 // Columns hold far fewer than 2^32 rows, so the count converts exactly.
-fn value_count(len: usize) -> f64 {
+pub(super) fn value_count(len: usize) -> f64 {
     f64::from(u32::try_from(len).unwrap_or(u32::MAX))
 }
 
@@ -1248,7 +1239,7 @@ fn exact_key(cell: CriterionCell<'_>) -> CriterionKey {
         .expect("a scalar cell has its own typed key")
 }
 
-fn number_result(value: f64) -> Result<Number, CalculationFailure> {
+pub(super) fn number_result(value: f64) -> Result<Number, CalculationFailure> {
     Number::new(value).map_err(|_| CalculationFailure::NonFiniteResult)
 }
 

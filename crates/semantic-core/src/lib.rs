@@ -35,8 +35,9 @@ pub use model::{
     ConditionalAggregate, Date, DatePartKind, Document, DocumentId, Entity, EntityId, EntityKey,
     Expression, FieldAddress, FieldConstraint, FieldDefinition, FieldId, FieldKey, FieldRef,
     FieldType, FormulaExpressionType, InvalidDate, InvalidNumber, InvalidRowRank,
-    MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, Number, NumberFormat, NumberFormatError,
-    NumberFormatKind, RowRank, Schema, SchemaId, SchemaKey, Value, compare_row_order,
+    MAX_EXPRESSION_DEPTH, MAX_EXPRESSION_NODES, MAX_STORED_ROW, Number, NumberFormat,
+    NumberFormatError, NumberFormatKind, RangeAggregateFunction, RowRank, Schema, SchemaId,
+    SchemaKey, Value, compare_row_order, valid_row_span,
 };
 pub use presentation::{
     BorderSide, CellAlignment, CellFill, CellStyle, ConditionalRule, DateFormat, FooterAggregate,

@@ -209,6 +209,21 @@ pub(super) fn export_typed(
 ) -> Result<String, DesignerError> {
     use super::{export_date_argument, export_function, export_in};
     match expression {
+        Expression::IsBlank(reference) => Ok(format!(
+            "ISBLANK({})",
+            export_in(reference, owner, addresses, columns, present)?
+        )),
+        Expression::RangeAggregate {
+            function,
+            column,
+            first_row,
+            last_row,
+        } => render_positional_range(
+            function.suffix(),
+            columns.get(column),
+            *first_row,
+            *last_row,
+        ),
         Expression::DatePart { part, operand } => Ok(format!(
             "{}({})",
             part.as_str().to_ascii_uppercase(),
@@ -245,5 +260,117 @@ pub(super) fn export_typed(
             present,
         ),
         _ => unreachable!("typed formula node"),
+    }
+}
+
+pub(super) fn aggregate_call<'a>(
+    name: &str,
+    source: &'a str,
+    range_extrema: bool,
+) -> Result<
+    Option<(
+        tachiko_workspace_engine::RangeAggregateFunction,
+        &'a str,
+        usize,
+    )>,
+    DesignerError,
+> {
+    use tachiko_workspace_engine::RangeAggregateFunction as Function;
+    let Some(function) = Function::from_name(name) else {
+        return Ok(None);
+    };
+    let extremum = matches!(function, Function::Min | Function::Max);
+    if !source.starts_with('(') || (extremum && !range_extrema) {
+        return Ok(None);
+    }
+    let (argument, consumed) = super::call_argument(source)
+        .ok_or_else(|| tracker_error("unterminated source formula call"))?;
+    Ok((!extremum || a1_range_argument(argument)).then_some((function, argument, consumed)))
+}
+
+fn a1_range_argument(argument: &str) -> bool {
+    let range = argument
+        .rsplit_once('!')
+        .map_or(argument, |(_, range)| range);
+    range.split_once(':').is_some_and(|(first, last)| {
+        super::parse_a1_address(first.trim()).is_ok()
+            && super::parse_a1_address(last.trim()).is_ok()
+    })
+}
+
+fn render_positional_range(
+    function: &str,
+    mapping: Option<&super::ExportColumn>,
+    first: u32,
+    last: u32,
+) -> Result<String, DesignerError> {
+    let (prefix, letters, header) = mapping
+        .and_then(|column| column.a1.as_ref())
+        .ok_or_else(|| tracker_error("positional range is outside the export mapping"))?;
+    Ok(format!(
+        "{}({prefix}{letters}{}:{letters}{})",
+        function.to_ascii_uppercase(),
+        *header + first as usize,
+        *header + last as usize
+    ))
+}
+
+pub(super) fn a1_extremum_name(
+    function: tachiko_workspace_engine::ColumnAggregateFunction,
+    mapping: Option<&super::ExportColumn>,
+) -> Result<&'static str, DesignerError> {
+    if mapping.is_none_or(|column| column.a1.is_none()) {
+        return Err(tracker_error(
+            "column minimum and maximum are outside the export mapping",
+        ));
+    }
+    Ok(
+        if function == tachiko_workspace_engine::ColumnAggregateFunction::Minimum {
+            "MIN"
+        } else {
+            "MAX"
+        },
+    )
+}
+
+/// One exported column's whole range, with the declared type a conditional
+/// criterion needs.
+#[derive(Clone)]
+pub(crate) struct ExportColumn {
+    pub(super) range: String,
+    pub(super) field_type: Option<FieldType>,
+    a1: Option<(String, String, usize)>,
+}
+
+impl ExportColumn {
+    pub(crate) fn new(range: String, field_type: Option<FieldType>) -> Self {
+        Self {
+            range,
+            field_type,
+            a1: None,
+        }
+    }
+
+    pub(crate) fn for_grid(
+        prefix: &str,
+        letters: &str,
+        header_row: usize,
+        whole_rows: usize,
+        field_type: super::FieldType,
+    ) -> Self {
+        let range = if whole_rows == 0 {
+            String::new()
+        } else {
+            format!(
+                "{prefix}${letters}${}:${letters}${}",
+                header_row + 1,
+                header_row + whole_rows,
+            )
+        };
+        Self {
+            range,
+            field_type: Some(field_type),
+            a1: Some((prefix.to_owned(), letters.to_owned(), header_row)),
+        }
     }
 }

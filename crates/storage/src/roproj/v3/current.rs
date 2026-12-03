@@ -80,7 +80,8 @@ fn expression_uses_v4(expression: &Expression) -> bool {
     while let Some(node) = pending.pop() {
         if matches!(
             node,
-            Expression::TextLiteral(_)
+            Expression::RangeAggregate { .. }
+                | Expression::TextLiteral(_)
                 | Expression::TextFormat { .. }
                 | Expression::DateConstructor(_)
         ) {
@@ -95,9 +96,7 @@ pub(super) fn check_expression_version(
     version: u32,
 ) -> Result<(), FormatError> {
     if version < ROPROJ_V4_FORMAT_VERSION && document_version(document) > version {
-        return invalid_representation(
-            "typed TEXT, DATE and text literal expressions require .roproj/v4".to_owned(),
-        );
+        return invalid_representation("this bound expression requires .roproj/v4".to_owned());
     }
     Ok(())
 }

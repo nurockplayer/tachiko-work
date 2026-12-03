@@ -11,6 +11,18 @@ are added. Members are required and written in the order shown.
 | `text_literal` | JSON string | Text, including doubled Excel quotes decoded to one quote. |
 | `text_format` | `{"value": <expression>, "format": <string>}` | Format a Number or Date with the supported spreadsheet format codes. |
 | `date_constructor` | `[<year>, <month>, <day>]` | Compute a Gregorian Date from three numeric expressions. |
+| `range_aggregate` | `{"function": <function>, "schema": <schema ID>, "field": <field ID>, "first_row": <integer>, "last_row": <integer>}` | Evaluate a vertical span in stored row order. |
+
+The [#814 lead decision](https://github.com/nurockplayer/tachiko-work/issues/814#issuecomment-7359743958)
+adds the [ADR-0048](../decisions/ADR-0048-stored-row-order-and-positional-ranges.md)
+range aggregate. Its function is `sum`, `average`, `count`, `min` or `max`.
+Both positions are inclusive and one-based, with
+`1 <= first_row <= last_row <= 1048576`. The field must exist in the named
+schema and be declared Number or Auto. Positions beyond the current row count
+read as blank. Strict admission rejects unknown, duplicate or missing members,
+invalid function names, invalid bounds and unresolved schema or field IDs.
+Row positions are durable; formula text, resolved dependency cells and results
+are derived.
 
 The inherited expression bounds apply to all new expression operands. V3
 rejects these discriminators. Current readers admit both versions through

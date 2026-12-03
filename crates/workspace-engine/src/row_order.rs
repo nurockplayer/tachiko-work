@@ -24,14 +24,17 @@ pub fn plan_insertion(
         .collect::<Vec<_>>();
     rows.sort_by(|left, right| compare_row_order(left, right));
     let unranked = rows.iter().all(|row| row.rank.is_none());
-    if !positional && unranked {
+    let preserve_positions = unranked
+        && append_changes_positions(&rows, new_rows)
+        && has_positional_reader(document, schema);
+    if unranked && !(positional || preserve_positions) {
         return (Vec::new(), Vec::new());
     }
     let left = index.checked_sub(1).map(|index| rows[index]);
     let right = rows.get(index).copied();
     // A rank cannot follow an unranked row. First positional insertion also
     // assigns every old row, even when the requested position is at an edge.
-    if !(positional && unranked) && left.is_none_or(|row| row.rank.is_some()) {
+    if !unranked && left.is_none_or(|row| row.rank.is_some()) {
         let lower = left.and_then(|row| row.rank.as_ref());
         let upper = right.and_then(|row| row.rank.as_ref());
         if let Some(ranks) = generate_ranks(lower, upper, new_rows.len()) {
@@ -42,6 +45,22 @@ pub fn plan_insertion(
         }
     }
     rebalance(&rows, new_rows, index)
+}
+
+fn append_changes_positions(rows: &[&Entity], appended: &[Entity]) -> bool {
+    rows.last()
+        .is_some_and(|last| appended.iter().any(|row| row.id < last.id))
+}
+
+fn has_positional_reader(document: &Document, schema: &SchemaId) -> bool {
+    document
+        .entities
+        .values()
+        .flat_map(|entity| entity.fields.values())
+        .any(|value| {
+            matches!(value, tachiko_semantic_core::Value::Formula(expression)
+            if expression.range_uses().iter().any(|(column, _, _, _)| column.schema == *schema))
+        })
 }
 
 fn generate_ranks(
