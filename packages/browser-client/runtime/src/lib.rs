@@ -2,7 +2,6 @@
 //!
 //! This crate is app-local composition code. Its DTOs and WASM ABI are
 //! provisional delivery mechanics, not a public Semantic API or SDK contract.
-
 mod insert_rows;
 mod move_cells;
 mod table_sort;
@@ -4256,7 +4255,8 @@ impl DesignerRuntime {
             } => Ok(DesignerResponse::Published(
                 self.remove_rows(&expected_revision, &entities)?,
             )),
-            DesignerRequest::InsertRow { .. } | DesignerRequest::SortTable { .. }
+            DesignerRequest::InsertRow { .. }
+            | DesignerRequest::SortTable { .. }
             | DesignerRequest::AutoSum { .. }
             | DesignerRequest::RemoveTableRows { .. } => self.dispatch_table_rows(request),
             DesignerRequest::Undo { expected_revision } => Ok(DesignerResponse::Published(
