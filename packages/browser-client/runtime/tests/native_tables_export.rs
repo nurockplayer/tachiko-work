@@ -2087,7 +2087,7 @@ fn assert_imported_typed_formulas_render_as_a1(bytes: &[u8]) {
             "occurrence_id": NEXT, "install": true,
         }))
         .unwrap(),
-        &bytes,
+        bytes,
     );
     let reply: Json = serde_json::from_slice(&imported.reply).unwrap();
     assert_eq!(reply["status"], "ok", "{reply}");
