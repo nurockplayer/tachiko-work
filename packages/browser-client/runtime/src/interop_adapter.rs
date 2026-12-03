@@ -1,12 +1,14 @@
 //! Private bounded file adapter. This module never evaluates formulas or executes source content.
 mod formula_inventory;
 mod grid_visibility;
+mod xlsx_header;
 use formula_inventory::{guarded_date_call, known_formula_function};
 pub use grid_visibility::{SourceLayout, SourceTitle};
 use grid_visibility::{
     column_grid, data_row_visibility, hidden_attribute, inventory_grid_attributes,
     inventory_hidden, visibility_finding, write_grid_columns,
 };
+use xlsx_header::rows_above_header;
 
 use crate::interop_document::quoted_sheet_name;
 use quick_xml::{
@@ -3696,7 +3698,7 @@ pub(crate) fn import_xlsx_profile(
             let retained_index = row_index - skipped;
             if retained_index - 1 > physical_row_limit {
                 let attempted = xlsx_attempted_data_rows(
-                    data,
+                    (data, xml.child("mergeCells")),
                     options.header_rows.get(sheet_index).copied().flatten(),
                     &styles,
                     &shared,
@@ -3848,7 +3850,7 @@ pub(crate) fn import_xlsx_profile(
                 }
                 row - 1
             }
-            None => rows_above_header(&rows, width),
+            None => rows_above_header(&rows, width, xml.child("mergeCells")),
         };
         if width == 0 {
             return fail("Worksheet has no cells");
@@ -4098,7 +4100,7 @@ fn max_physical_rows(limit: usize, options: &ImportOptions, sheet_index: usize) 
 // Used only on the early refusal path. Inspect the complete source extent and
 // exclusions with at most eleven preview rows and one row of cells in memory.
 fn xlsx_attempted_data_rows(
-    data: &Xml,
+    (data, merges): (&Xml, Option<&Xml>),
     header: Option<u32>,
     styles: &[CellStyle],
     shared: &[Result<String>],
@@ -4128,7 +4130,7 @@ fn xlsx_attempted_data_rows(
         row.resize(width, SourceCell::default());
     }
     let above = header.map_or_else(
-        || rows_above_header(&preview, width),
+        || rows_above_header(&preview, width, merges),
         |row| usize::try_from(row).unwrap_or(usize::MAX).saturating_sub(1),
     );
     let attempted = last.saturating_sub(above + 1);
@@ -4269,32 +4271,6 @@ fn title_or_blank(row: &[SourceCell]) -> bool {
         }
         _ => false,
     }
-}
-
-fn rows_above_header(rows: &[Vec<SourceCell>], width: usize) -> usize {
-    if width < 2 {
-        return 0;
-    }
-    // A full row could be a record. Stop there, or at any formula-bearing row.
-    let Some(lead @ 1..) = rows
-        .iter()
-        .take(MAX_DETECTED_ROWS_ABOVE_HEADER + 1)
-        .take_while(|row| row.iter().all(|cell| cell.formula.is_none()))
-        .position(|row| row.iter().all(present))
-    else {
-        return 0;
-    };
-    let first = rows[..lead].iter().find(|row| row.iter().any(present));
-    let text_header = rows[lead]
-        .iter()
-        .all(|cell| matches!(&cell.value, SourceValue::Text { value } if !value.is_empty()));
-    if !text_header
-        || rows[lead - 1].iter().any(present)
-        || first.is_some_and(|row| !title_or_blank(row))
-    {
-        return 0;
-    }
-    lead
 }
 
 /// Cell text that labels a trailing Total row, after trimming and ASCII lowercasing.
