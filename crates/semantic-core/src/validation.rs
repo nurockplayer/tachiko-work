@@ -712,6 +712,13 @@ fn validate_stored_value_constraint(
     }
 }
 
+#[derive(Clone, Copy)]
+struct FormulaValidationContext<'a> {
+    document: &'a Document,
+    owner: &'a FieldRef,
+    path: &'a str,
+}
+
 fn validate_expression(
     document: &Document,
     owner: &FieldRef,
@@ -719,8 +726,13 @@ fn validate_expression(
     path: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let context = FormulaValidationContext {
+        document,
+        owner,
+        path,
+    };
     for (reference, numeric) in expression.reference_uses(owner) {
-        validate_formula_reference(document, owner, &reference, numeric, path, diagnostics);
+        validate_formula_reference(context, &reference, numeric, diagnostics);
     }
     let mut pending = vec![expression];
     while let Some(node) = pending.pop() {
@@ -755,14 +767,7 @@ fn validate_expression(
                 aggregate,
                 criteria,
             } => {
-                validate_column_conditional(
-                    document,
-                    owner,
-                    aggregate,
-                    criteria,
-                    path,
-                    diagnostics,
-                );
+                validate_column_conditional(context, aggregate, criteria, diagnostics);
             }
             _ => {}
         }
@@ -771,13 +776,16 @@ fn validate_expression(
 }
 
 fn validate_column_conditional(
-    document: &Document,
-    owner: &FieldRef,
+    context: FormulaValidationContext<'_>,
     aggregate: &ConditionalAggregate,
     criteria: &[crate::ColumnCriterion],
-    path: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let FormulaValidationContext {
+        document,
+        owner,
+        path,
+    } = context;
     let mut schemas = std::collections::BTreeSet::new();
     match aggregate {
         ConditionalAggregate::Sum(column) | ConditionalAggregate::Average(column) => {
@@ -906,38 +914,36 @@ fn validate_date_operand(
 }
 
 fn validate_formula_reference(
-    document: &Document,
-    owner: &FieldRef,
+    context: FormulaValidationContext<'_>,
     reference: &FieldRef,
     numeric: bool,
-    path: &str,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    let Some(entity) = document.entities.get(&reference.entity) else {
+    let Some(entity) = context.document.entities.get(&reference.entity) else {
         diagnostics.push(
             core_diagnostic(
-                path,
+                context.path,
                 DiagnosticCode::MISSING_FORMULA_REFERENCE,
                 format!(
                     "formula target entity stable id '{}' does not exist",
                     reference.entity
                 ),
-                vec![SemanticSubject::EntityField(owner.clone())],
+                vec![SemanticSubject::EntityField(context.owner.clone())],
             )
             .with_related_subjects(vec![SemanticSubject::EntityField(reference.clone())]),
         );
         return;
     };
-    let Some(schema) = document.schemas.get(&entity.schema) else {
+    let Some(schema) = context.document.schemas.get(&entity.schema) else {
         diagnostics.push(
             core_diagnostic(
-                path,
+                context.path,
                 DiagnosticCode::MISSING_FORMULA_REFERENCE,
                 format!(
                     "formula target schema stable id '{}' does not exist",
                     entity.schema
                 ),
-                vec![SemanticSubject::EntityField(owner.clone())],
+                vec![SemanticSubject::EntityField(context.owner.clone())],
             )
             .with_related_subjects(vec![
                 SemanticSubject::EntityField(reference.clone()),
@@ -949,13 +955,13 @@ fn validate_formula_reference(
     let Some(definition) = schema.fields.get(&reference.field) else {
         diagnostics.push(
             core_diagnostic(
-                path,
+                context.path,
                 DiagnosticCode::MISSING_FORMULA_REFERENCE,
                 format!(
                     "formula target field stable id '{}' does not exist",
                     reference.field
                 ),
-                vec![SemanticSubject::EntityField(owner.clone())],
+                vec![SemanticSubject::EntityField(context.owner.clone())],
             )
             .with_related_subjects(vec![SemanticSubject::EntityField(reference.clone())]),
         );
@@ -968,8 +974,8 @@ fn validate_formula_reference(
             FieldType::Auto | FieldType::Number | FieldType::Date
         )
     {
-        let diagnostic = numeric_target_mismatch(path, owner, reference, field_type);
-        diagnostics.push(diagnostic);
+        let mismatch = numeric_target_mismatch(context.path, context.owner, reference, field_type);
+        diagnostics.push(mismatch);
     }
 }
 
@@ -1005,9 +1011,10 @@ mod issue_175_research {
 
     use super::{
         Diagnostic, DiagnosticCode, DiagnosticFact, Document, Expression, FieldRef, FieldType,
-        Schema, SemanticSubject, Value, core_diagnostic, field_type_name, is_valid_identifier,
-        key_mismatch_diagnostic, validate_column_operand, validate_field_order,
-        validate_formula_reference, validate_stored_value_constraint, value_type_name,
+        FormulaValidationContext, Schema, SemanticSubject, Value, core_diagnostic, field_type_name,
+        is_valid_identifier, key_mismatch_diagnostic, validate_column_operand,
+        validate_field_order, validate_formula_reference, validate_stored_value_constraint,
+        value_type_name,
     };
 
     /// Run the accepted semantic validator with a research-only cancellation poll.
@@ -1485,6 +1492,11 @@ mod issue_175_research {
         diagnostics: &mut Vec<Diagnostic>,
         cancelled: &mut impl FnMut() -> bool,
     ) -> ValidationControl {
+        let context = FormulaValidationContext {
+            document,
+            owner,
+            path,
+        };
         let mut pending = vec![(expression, true)];
         let mut nodes = 0usize;
         while let Some((node, numeric)) = pending.pop() {
@@ -1494,22 +1506,13 @@ mod issue_175_research {
             nodes += 1;
             match node {
                 Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
-                    validate_formula_reference(
-                        document,
-                        owner,
-                        reference,
-                        numeric,
-                        path,
-                        diagnostics,
-                    );
+                    validate_formula_reference(context, reference, numeric, diagnostics);
                 }
                 Expression::SameRowReference(field)
                 | Expression::AnchoredSameRowReference(field) => validate_formula_reference(
-                    document,
-                    owner,
+                    context,
                     &FieldRef::new(owner.entity.clone(), field.clone()),
                     numeric,
-                    path,
                     diagnostics,
                 ),
                 Expression::ColumnTotal(_)
@@ -1539,14 +1542,7 @@ mod issue_175_research {
                     aggregate,
                     criteria,
                 } => {
-                    super::validate_column_conditional(
-                        document,
-                        owner,
-                        aggregate,
-                        criteria,
-                        path,
-                        diagnostics,
-                    );
+                    super::validate_column_conditional(context, aggregate, criteria, diagnostics);
                     for criterion in criteria {
                         if let Some(expression) = &criterion.value {
                             pending.push((expression, !is_bare_reference(expression)));
