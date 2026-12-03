@@ -26,24 +26,30 @@ pub(super) fn rows_above_header(
     if !text_header || rows[lead - 1].iter().any(present) {
         return 0;
     }
-    if !rows[..lead]
+    let mut title_rows = rows[..lead]
         .iter()
         .enumerate()
-        .all(|(index, row)| title_or_blank(row) || dated_title(row, index, merges))
-    {
+        .filter(|(_, row)| row.iter().any(present));
+    // Keep single-title layouts. Multiple populated rows need a merge on each row.
+    let single_title = title_rows.clone().count() == 1;
+    if !title_rows.all(|(index, row)| {
+        (single_title && title_or_blank(row)) || merged_title(row, index, merges)
+    }) {
         return 0;
     }
     lead
 }
 
 // A merged text label in column A may have a single date outside its merge.
-fn dated_title(row: &[SourceCell], index: usize, merges: Option<&Xml>) -> bool {
-    let Some((date_column, date)) = row.iter().enumerate().rfind(|(_, cell)| present(cell)) else {
-        return false;
+fn merged_title(row: &[SourceCell], index: usize, merges: Option<&Xml>) -> bool {
+    let last = row.iter().rposition(present).expect("populated title row");
+    let boundary = if matches!(row[last].value, SourceValue::Date { .. }) {
+        last
+    } else {
+        row.len()
     };
-    let label = &row[..date_column];
-    matches!(date.value, SourceValue::Date { .. })
-        && label.first().is_some_and(present)
+    let label = &row[..boundary];
+    label.first().is_some_and(present)
         && title_or_blank(label)
         && merges
             .into_iter()
@@ -51,8 +57,7 @@ fn dated_title(row: &[SourceCell], index: usize, merges: Option<&Xml>) -> bool {
             .filter_map(|merge| merge.attr("ref")?.split_once(':'))
             .any(|(start, end)| {
                 coordinate(start).ok() == Some((index, 0))
-                    && coordinate(end).is_ok_and(|(row, column)| {
-                        row == index && (1..date_column).contains(&column)
-                    })
+                    && coordinate(end)
+                        .is_ok_and(|(row, column)| row == index && (1..boundary).contains(&column))
             })
 }
