@@ -1,6 +1,6 @@
 use tachiko_semantic_core::{
     AddressIndex, ColumnAddress, ColumnRef, CriterionCell, Date, Document, Entity, Expression,
-    FieldRef, FieldType, RangeAggregateFunction as Function, SchemaId, compare_row_order,
+    FieldRef, FieldType, Number, RangeAggregateFunction as Function, SchemaId, compare_row_order,
     valid_row_span,
 };
 
@@ -99,9 +99,7 @@ impl<V: ValueStore> Evaluation<'_, V> {
                 Err(error) => return Err(error),
             }
         }
-        let auto = self.document.schemas[&column.schema].fields[&column.field].field_type
-            == FieldType::Auto;
-        range_result(function, &numbers, &dates, auto)
+        range_result(function, &numbers, &dates)
     }
 }
 
@@ -109,7 +107,6 @@ fn range_result(
     function: Function,
     numbers: &[f64],
     dates: &[Date],
-    auto: bool,
 ) -> Result<CalculatedValue, CalculationFailure> {
     if function == Function::Count {
         return number_result(value_count(numbers.len() + dates.len()))
@@ -118,8 +115,11 @@ fn range_result(
     if !dates.is_empty() {
         return date_extremum(function, dates, numbers.is_empty()).map(CalculatedValue::Date);
     }
-    if numbers.is_empty() && function != Function::Sum {
-        return empty_aggregate(function, auto).map(CalculatedValue::Number);
+    if numbers.is_empty() {
+        return match function {
+            Function::Average => Err(CalculationFailure::DivisionByZero),
+            _ => Ok(CalculatedValue::Number(Number::default())),
+        };
     }
     number_result(match function {
         Function::Sum => exact_sum(numbers.iter().copied()),
@@ -146,17 +146,6 @@ fn date_extremum(
     }
     .copied()
     .ok_or(CalculationFailure::TypeMismatch)
-}
-
-fn empty_aggregate(
-    function: Function,
-    auto: bool,
-) -> Result<tachiko_semantic_core::Number, CalculationFailure> {
-    match (auto, function) {
-        (false, _) => Err(CalculationFailure::EmptyAggregate),
-        (true, Function::Average) => Err(CalculationFailure::DivisionByZero),
-        (true, _) => Ok(tachiko_semantic_core::Number::default()),
-    }
 }
 
 use std::collections::BTreeSet;

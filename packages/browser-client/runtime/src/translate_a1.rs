@@ -5,13 +5,14 @@ use serde::{Deserialize, Serialize};
 use tachiko_formula_engine::{bind_expression, parse_expression, project_expression};
 use tachiko_workspace_engine::patch_lifecycle::{ProposalId, SemanticRevision, TrustedInstant};
 use tachiko_workspace_engine::{
-    ColumnRef, Document, FieldRef, FieldType, RangeAggregateFunction, Value, valid_row_span,
+    ColumnRef, Document, FieldRef, FieldType, RangeAggregateFunction, Value,
 };
 
 use crate::interop_document::{
     A1ColumnMode, A1Geometry, ExportCell, ExportColumn, FormulaReferences, column_letters,
-    criterion_type, excel_extremum, parse_a1_address, render_expression, row_is_absolute,
-    translate_a1_with,
+    criterion_type, excel_extremum, parse_a1_address, positional_aggregate_source,
+    qualified_a1_range, render_expression, row_is_absolute, stored_a1_span, translate_a1_with,
+    vertical_a1_range,
 };
 use crate::{
     DesignerError, DesignerRuntime, FormulaUpdateRequest, constraint_failure, designer_lifecycle,
@@ -245,18 +246,11 @@ impl<'a> GridGeometry<'a> {
         document: &'doc Document,
     ) -> Result<GridColumn<'_, 'doc>, DesignerError> {
         let invalid = || refusal(A1RefusalCode::UnsupportedRange);
-        let argument = argument.trim();
-        let (sheet, range) = if let Some((name, range)) = argument.rsplit_once('!') {
-            (
-                self.sheet(&name.trim_matches('\'').replace("''", "'"))?,
-                range,
-            )
-        } else {
-            (current, argument)
-        };
-        let (first, last) = range.split_once(':').ok_or_else(invalid)?;
-        let (column, first_row) = parse_a1_address(first.trim()).map_err(|_| invalid())?;
-        let (last_column, last_row) = parse_a1_address(last.trim()).map_err(|_| invalid())?;
+        let (name, range) = qualified_a1_range(argument);
+        let sheet = name
+            .as_deref()
+            .map_or(Ok(current), |name| self.sheet(name))?;
+        let (column, first_row, last_row) = vertical_a1_range(range).ok_or_else(invalid)?;
         let grid = &self.sheets[sheet].1;
         let schema = document
             .schemas
@@ -264,9 +258,6 @@ impl<'a> GridGeometry<'a> {
             .ok_or_else(invalid)?;
         let field_id = grid.columns.get(column).ok_or_else(invalid)?;
         let field = schema.fields.get(field_id.as_str()).ok_or_else(invalid)?;
-        if column != last_column {
-            return Err(invalid());
-        }
         let stored_count = document
             .entities
             .values()
@@ -285,10 +276,6 @@ impl<'a> GridGeometry<'a> {
             rows: &grid.rows,
         })
     }
-}
-
-fn stored_position(zero_based_row: usize, header: usize) -> Option<u32> {
-    u32::try_from(zero_based_row.checked_sub(header)?.checked_add(1)?).ok()
 }
 
 impl A1Geometry for GridGeometry<'_> {
@@ -340,10 +327,6 @@ impl A1Geometry for GridGeometry<'_> {
         ))
     }
 
-    fn range_extrema(&self) -> bool {
-        true
-    }
-
     fn aggregate(
         &mut self,
         argument: &str,
@@ -367,13 +350,9 @@ impl A1Geometry for GridGeometry<'_> {
         if !matches!(column.field_type, FieldType::Number | FieldType::Auto) {
             return Err(refusal(A1RefusalCode::UnsupportedRange));
         }
-        let invalid = || refusal(A1RefusalCode::UnsupportedRange);
-        let first = stored_position(column.first_row, column.header_row).ok_or_else(invalid)?;
-        let last = stored_position(column.last_row, column.header_row).ok_or_else(invalid)?;
-        if !valid_row_span(first, last) {
-            return Err(invalid());
-        }
-        Ok(format!("[{address}:{suffix}:{first}:{last}]"))
+        let span = stored_a1_span(column.first_row, column.last_row, column.header_row)
+            .ok_or_else(|| refusal(A1RefusalCode::UnsupportedRange))?;
+        Ok(positional_aggregate_source(&address, aggregate, span))
     }
 
     fn column(
@@ -499,11 +478,6 @@ impl DesignerRuntime {
                 .count()
                 == grid.rows.len();
             let quoted = name.replace('\'', "''");
-            let prefix = if name.is_empty() {
-                String::new()
-            } else {
-                format!("'{quoted}'!")
-            };
             for (column, field_id) in grid.columns.iter().enumerate() {
                 let field = &schema.fields[field_id.as_str()];
                 let letters = column_letters(column);
@@ -511,11 +485,10 @@ impl DesignerRuntime {
                     .entry(ColumnRef::new(grid.collection_id.clone(), field_id.clone()))
                     .or_insert_with(|| {
                         ExportColumn::for_grid(
-                            &prefix,
+                            &quoted,
                             &letters,
-                            grid.header_row,
-                            grid.rows.len() * usize::from(whole),
-                            field.field_type.clone(),
+                            (grid.header_row, grid.rows.len() * usize::from(whole)),
+                            Some(field.field_type.clone()),
                         )
                     });
                 for (row, entity) in grid.rows.iter().enumerate() {

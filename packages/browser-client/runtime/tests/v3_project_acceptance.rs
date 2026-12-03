@@ -518,8 +518,21 @@ fn fixture_definition(schema: &str, fields: &[String]) -> KeyedGroupedSumDefinit
     }
 }
 
-#[allow(clippy::too_many_lines)] // One complete literal projection oracle keeps schema, identity and value assertions together.
 fn assert_opened_fixture(opened: &OpenedProjection, expected: &Document) {
+    assert_opened_fixture_bootstrap_and_columns(opened, expected);
+    let actual = collect_opened_fixture_rows(opened, expected);
+    let wanted: BTreeMap<_, _> = expected
+        .entities
+        .iter()
+        .map(|(id, entity)| (id.clone(), entity.fields.clone()))
+        .collect();
+    assert_eq!(
+        actual, wanted,
+        "public ingress must project independently specified typed values"
+    );
+}
+
+fn assert_opened_fixture_bootstrap_and_columns(opened: &OpenedProjection, expected: &Document) {
     let schema = expected.schemas.values().next().unwrap();
     let collection = CollectionSummary {
         id: schema.id.to_string(),
@@ -571,8 +584,14 @@ fn assert_opened_fixture(opened: &OpenedProjection, expected: &Document) {
         );
         assert!(column.dropdown_options.is_none());
     }
+}
+
+fn collect_opened_fixture_rows(
+    opened: &OpenedProjection,
+    expected: &Document,
+) -> BTreeMap<EntityId, BTreeMap<FieldId, Value>> {
     assert_eq!(opened.table.rows.len(), 2);
-    let actual: BTreeMap<_, _> = opened
+    opened
         .table
         .rows
         .iter()
@@ -622,16 +641,7 @@ fn assert_opened_fixture(opened: &OpenedProjection, expected: &Document) {
                 .collect();
             (EntityId::from(row.id.as_str()), values)
         })
-        .collect();
-    let wanted: BTreeMap<_, _> = expected
-        .entities
-        .iter()
-        .map(|(id, entity)| (id.clone(), entity.fields.clone()))
-        .collect();
-    assert_eq!(
-        actual, wanted,
-        "public ingress must project independently specified typed values"
-    );
+        .collect()
 }
 
 fn assert_live_fixture(

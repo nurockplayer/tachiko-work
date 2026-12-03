@@ -1,4 +1,3 @@
 rule	path	item	ceiling
 reason	packages/browser-client/runtime/tests/rectangular_capacity_acceptance.rs	fixture allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/tests/rectangular_capacity_acceptance.rs	native_rectangular_capacity_complete_lifecycle allow(clippy::too_many_lines)	1
-reason	packages/browser-client/runtime/tests/rectangular_capacity_acceptance.rs	native_required_mixed_65_to_64_refusal_preserves_resident_and_history allow(clippy::too_many_lines)	1
