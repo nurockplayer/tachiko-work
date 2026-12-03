@@ -27,7 +27,7 @@ impl DesignerRuntime {
             keep_entities,
         };
         validate_view_bounds(&view)?;
-        let sorted = self.build_view_order(spec, &view, true)?;
+        let sorted = self.build_view_order(spec, &view)?;
         let mut slots = sorted.clone();
         slots.sort_unstable();
         let document = self.session.document();
@@ -48,9 +48,8 @@ impl DesignerRuntime {
         &self,
         spec: &CollectionSpec,
         view: &TableView,
-        stored_sort: bool,
     ) -> Result<Vec<usize>, DesignerError> {
-        let plan = plan_view(spec, &spec.summary.id, view, stored_sort)?;
+        let plan = plan_view(spec, &spec.summary.id, view)?;
         let row_count = spec.entities.len();
         if plan.sort.is_empty() && plan.filters.is_empty() {
             // No filter can exclude a row and `spec.entities` is already the

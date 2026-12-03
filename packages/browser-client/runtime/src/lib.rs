@@ -2902,7 +2902,6 @@ fn plan_view(
     spec: &CollectionSpec,
     collection: &str,
     view: &TableView,
-    stored_sort: bool,
 ) -> Result<ViewPlan, DesignerError> {
     let mut builder = ViewPlanBuilder {
         spec,
@@ -2912,11 +2911,8 @@ fn plan_view(
     let mut sort = Vec::with_capacity(view.sort.len());
     for key in &view.sort {
         let column = builder.column(&key.field)?;
-        // Reference values have no defined order, so refuse the key instead of
-        // silently ordering every row by its entity-id tie-break.
-        if ViewKind::of(&column.field_type).is_none()
-            && !(stored_sort && column.field_type == FieldType::Auto)
-        {
+        // Reference values have no defined sort order.
+        if matches!(column.field_type, FieldType::Reference { .. }) {
             return Err(DesignerError::InvalidView {
                 message: format!(
                     "view sorting does not support reference column '{}'",
@@ -5373,8 +5369,7 @@ impl DesignerRuntime {
         }
         #[cfg(test)]
         view_index_counters::record_build();
-        let order =
-            Arc::from(self.build_view_order(self.collection_spec(collection)?, view, false)?);
+        let order = Arc::from(self.build_view_order(self.collection_spec(collection)?, view)?);
         self.view_index.insert(ViewIndexEntry {
             revision,
             collection: collection.to_owned(),
