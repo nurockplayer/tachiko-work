@@ -113,6 +113,37 @@ fn invoice_header_below_title_and_total_row_are_recognised() {
 }
 
 #[test]
+fn a_title_block_with_a_date_is_separated_from_the_header() {
+    for bytes in [
+        include_bytes!("excel_samples/11-見積書.xlsx").as_slice(),
+        include_bytes!("excel_samples/12-請求書.xlsx").as_slice(),
+    ] {
+        let workbook = import_xlsx_with(bytes, &ImportOptions::default()).unwrap();
+        let blocking: Vec<_> = workbook
+            .ledger
+            .iter()
+            .filter(|entry| entry.blocking)
+            .collect();
+        assert!(blocking.is_empty(), "{blocking:?}");
+        let sheet = &workbook.sheets[0];
+        assert_eq!(sheet.layout.rows_above_header, 3);
+        assert_eq!(sheet.columns[0].name, "品目");
+        assert_eq!(sheet.rows.len(), 2);
+        assert_eq!(
+            sheet.layout.summary_row,
+            Some(SummaryRow {
+                row: 7,
+                cells: vec![SummaryCell {
+                    column: 4,
+                    aggregate: SummaryAggregate::Total,
+                    formula: "SUM(E5:E6)".into(),
+                }],
+            })
+        );
+    }
+}
+
+#[test]
 fn household_totals_are_summary_rows_not_blockers() {
     let workbook = import_xlsx_with(&household(), &ImportOptions::default()).unwrap();
     assert_eq!(workbook.sheets.len(), 3);
@@ -830,6 +861,85 @@ fn an_incomplete_header_is_not_taken_for_a_title() {
             .iter()
             .any(|finding| finding.code == "rows_above_header_skipped")
     );
+}
+
+#[test]
+fn a_record_before_a_blank_row_is_not_skipped_as_title_metadata() {
+    let sheet = SourceSheet {
+        name: "People".into(),
+        has_header: false,
+        columns: ["A", "B"]
+            .into_iter()
+            .map(|name| SourceColumn {
+                name: name.into(),
+                width: None,
+                number_format: None,
+            })
+            .collect(),
+        rows: vec![
+            vec![text("Name"), SourceCell::default()],
+            vec![text("Alice"), number(123.0)],
+            vec![SourceCell::default(); 2],
+            vec![text("Bob"), text("Active")],
+            vec![text("Carol"), text("Pending")],
+        ],
+        layout: SourceLayout::default(),
+    };
+    let bytes = export_xlsx(&SourceWorkbook {
+        sheets: vec![sheet],
+        ledger: Vec::new(),
+    })
+    .unwrap();
+    let workbook = import_xlsx_with(&bytes, &ImportOptions::default()).unwrap();
+    assert_eq!(workbook.sheets[0].rows[0][0].value, text("Alice").value);
+    assert!(workbook.ledger.iter().any(|finding| {
+        finding.code == "invalid_header" && finding.location == "People!B1" && finding.blocking
+    }));
+}
+
+#[test]
+fn a_partial_record_before_a_blank_row_stays_in_the_import() {
+    assert_partial_record_kept(number(123.0));
+}
+
+#[test]
+fn a_text_only_record_before_a_blank_row_stays_in_the_import() {
+    assert_partial_record_kept(SourceCell::default());
+}
+
+fn assert_partial_record_kept(detail: SourceCell) {
+    let expected_detail = detail.value.clone();
+    let bytes = export_xlsx(&SourceWorkbook {
+        sheets: vec![SourceSheet {
+            name: "People".into(),
+            has_header: false,
+            columns: ["A", "B", "C"]
+                .into_iter()
+                .map(|name| SourceColumn {
+                    name: name.into(),
+                    width: None,
+                    number_format: None,
+                })
+                .collect(),
+            rows: vec![
+                vec![text("Name"), SourceCell::default(), SourceCell::default()],
+                vec![text("Alice"), detail, SourceCell::default()],
+                vec![SourceCell::default(); 3],
+                vec![text("Bob"), text("Active"), text("Sales")],
+            ],
+            layout: SourceLayout::default(),
+        }],
+        ledger: Vec::new(),
+    })
+    .unwrap();
+    let workbook = import_xlsx_with(&bytes, &ImportOptions::default()).unwrap();
+    let sheet = &workbook.sheets[0];
+    assert_eq!(sheet.layout.rows_above_header, 0);
+    assert_eq!(sheet.rows[0][0].value, text("Alice").value);
+    assert_eq!(sheet.rows[0][1].value, expected_detail);
+    assert!(workbook.ledger.iter().any(|finding| {
+        finding.code == "invalid_header" && finding.location == "People!B1" && finding.blocking
+    }));
 }
 
 #[test]
