@@ -4,6 +4,10 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Sort the stored rows of a table by one or more columns and undo the sort in
+  one step. A filtered sort leaves hidden rows in their original positions.
+  Positional formulas recalculate over the same bounds in the new order.
+
 - Typed formulas can use SUM, AVERAGE, COUNT, MIN and MAX over a vertical
   partial range. Formulas follow stored rows across insertions and deletions
   and survive native save and reopen.
