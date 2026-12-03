@@ -35,6 +35,8 @@ use crate::{
     SpreadsheetExportProjection,
 };
 
+mod candidate_identity;
+
 /// The browser request arena's spreadsheet metadata limit. The crate constant
 /// is WASM-only; it is mirrored here so the browser artifact stays unchanged.
 const MAX_SPREADSHEET_METADATA_REQUEST_BYTES: usize = 4 * 1024 * 1024;
@@ -417,18 +419,8 @@ impl DesignerHost {
             }
         } else if occurrence_id.len() > MAX_WIRE_REQUEST_BYTES {
             return request_too_large_reply(runtime.as_ref());
-        } else if let Ok(occurrence_id) = std::str::from_utf8(occurrence_id) {
-            match open(runtime, project, occurrence_id) {
-                Ok(response) => DesignerWireReply::Ok { response },
-                Err(error) => DesignerWireReply::Error {
-                    error: error.failure_projection(current_revision(runtime.as_ref())),
-                },
-            }
         } else {
-            DesignerWireReply::Error {
-                error: DesignerError::InvalidOccurrenceIdentity
-                    .failure_projection(current_revision(runtime.as_ref())),
-            }
+            candidate_identity::dispatch(runtime, project, occurrence_id, open)
         };
         encode_reply(&reply)
     }
