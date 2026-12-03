@@ -14,7 +14,7 @@ fn workbook(data: &[u8], formulas: &[(&str, SourceValue)]) -> SourceWorkbook {
             };
         }
     }
-    for (row, (formula, cached)) in sheet.rows[8..].iter_mut().zip(formulas) {
+    for (row, (formula, cached)) in sheet.rows.iter_mut().skip(8).zip(formulas) {
         row[1].formula = Some((*formula).into());
         row[1].value = cached.clone();
     }
@@ -271,6 +271,88 @@ fn empty_positional_extrema_export_zero_and_reimport_live() {
     let table = &reimported["opened"]["table"];
     assert_formula(&mut host, table, 8, ("=MIN(B2:B3)", 0.0));
     assert_formula(&mut host, table, 9, ("=MAX(B2:B3)", 0.0));
+}
+
+#[test]
+fn positional_sum_does_not_read_the_exported_presentation_footer() {
+    let mut source = workbook(b"Item,Qty,Other\na,1,1\nb,2,1\nc,3,1\nTotal,6,\n", &[]);
+    source.sheets[0].rows[3][1].formula = Some("SUM(B2:B4)".into());
+    let mut host = DesignerHost::new();
+    let imported = import(&mut host, &export_xlsx(&source).unwrap(), 1);
+    let table = &imported["opened"]["table"];
+    let rows = table["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    let target = &rows[0]["fields"][2]["target"];
+    let translated = request_json(
+        &mut host,
+        &json!({
+            "type":"translate_a1_formula", "expected_revision":"resident/0",
+            "collection_id":collection(&imported), "row_entity_id":target["entity"],
+            "target_field_id":target["field"], "text":"SUM(B2:B10)",
+            "geometry":{"header_row":1,
+                "rows":rows.iter().map(|row| &row["id"]).collect::<Vec<_>>(),
+                "columns":table["columns"].as_array().unwrap().iter().map(|field| &field["id"]).collect::<Vec<_>>()},
+        }),
+    );
+    request_json(
+        &mut host,
+        &json!({
+            "type":"formula_update", "expected_revision":"resident/0", "target":target,
+            "source":translated["response"]["payload"]["source"],
+        }),
+    );
+    assert_value(&mut host, "resident/1", target, 6.0);
+
+    let native = export(&mut host, "resident/1", collection(&imported), "xlsx");
+    let imported_export = host.spreadsheet(
+        &serde_json::to_vec(&json!({
+            "type":"export", "format":"xlsx", "expected_revision":"resident/1",
+            "collection":collection(&imported), "metadata":imported["metadata"],
+        }))
+        .unwrap(),
+        &[],
+    );
+    for bytes in [native.1.unwrap(), imported_export.bytes.unwrap()] {
+        assert_export(&bytes, "B5", "<f>SUM(B2:B4)</f><v>6</v>");
+        assert_export(&bytes, "C2", "<f>SUM(B2:B4)</f><v>6</v>");
+    }
+}
+
+#[test]
+fn positional_extrema_stay_live_after_deletion_makes_the_range_exact() {
+    for (name, value, cache) in [
+        ("MIN", 1.0, "1"),
+        ("MAX", 3.0, "3"),
+        ("SUM", 6.0, "6"),
+        ("AVERAGE", 2.0, "2"),
+        ("COUNT", 3.0, "3"),
+    ] {
+        let formula = format!("{name}(B2:B4)");
+        let mut source = workbook(b"Item,Qty,Other\na,1,1\nb,2,1\nc,3,1\nd,4,1\n", &[]);
+        source.sheets[0].rows[0][2].formula = Some(formula.clone());
+        let mut host = DesignerHost::new();
+        let imported = import(&mut host, &export_xlsx(&source).unwrap(), 1);
+        request_json(
+            &mut host,
+            &json!({
+                "type":"remove_rows", "expected_revision":"resident/0",
+                "entities":[imported["opened"]["table"]["rows"][3]["id"]],
+            }),
+        );
+
+        let (reply, bytes) = export(&mut host, "resident/1", collection(&imported), "xlsx");
+        assert_eq!(reply["status"], "ok", "{reply}");
+        let bytes = bytes.unwrap();
+        assert_export(&bytes, "C2", &format!("<f>{formula}</f><v>{cache}</v>"));
+        let reimported = import(&mut host, &bytes, 1);
+        let cell = &reimported["opened"]["table"]["rows"][0]["fields"][2];
+        assert!(cell["formula"]["source"].is_string(), "{formula}: {cell}");
+        assert_eq!(
+            cell["calculated"]["value"].as_f64(),
+            Some(value),
+            "{formula}"
+        );
+    }
 }
 
 #[test]
