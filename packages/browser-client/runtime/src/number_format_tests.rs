@@ -66,7 +66,14 @@ fn time_formats_control_scalar_entry_at_column_and_cell_levels() {
 fn assert_time_cell(runtime: &mut DesignerRuntime, collection: &str, value: f64, display: &str) {
     let revision = runtime.current_revision().to_owned();
     let window = runtime
-        .query_table_window(&revision, collection, &Default::default(), 0, 1, true)
+        .query_table_window(
+            &revision,
+            collection,
+            &super::TableView::default(),
+            0,
+            1,
+            true,
+        )
         .unwrap();
     assert_eq!(
         window.rows[0].fields[0].stored,
@@ -137,7 +144,7 @@ fn assert_numeric_formula(
                 header_row: 1,
                 rows: vec![row.into()],
                 columns: columns.to_vec(),
-                sheets: Default::default(),
+                sheets: std::collections::BTreeMap::new(),
             },
         })
         .unwrap();

@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use tachiko_semantic_core::{
-    Document, FieldConstraint, FieldDefinition, FieldType, NumberFormat, NumberFormatKind, Schema,
+    Document, FieldConstraint, FieldDefinition, FieldType, NumberFormat, NumberFormatKind,
+    PresentationStore, Schema,
 };
 use tachiko_storage::{
     CanonicalRoProjectV3, FormatError, ROPROJ_V3_PATHS, decode_roproj_v3, encode_roproj_v1,
@@ -106,14 +107,14 @@ fn absent_format_keeps_existing_direct_and_v3_bytes_exact() {
     );
     assert_eq!(encode_roproj_v3(&document).unwrap(), tree);
     assert_eq!(
-        tachiko_storage::encode_roproj_current(&document, &Default::default()).unwrap(),
+        tachiko_storage::encode_roproj_current(&document, &PresentationStore::default()).unwrap(),
         tree
     );
 }
 
 #[test]
 fn time_formats_require_v4_and_roundtrip() {
-    use tachiko_semantic_core::{CellStyle, Entity, PresentationStore};
+    use tachiko_semantic_core::{CellStyle, Entity};
     use tachiko_storage::encode_roproj_v3_with_presentation;
 
     let mut doc = document();
@@ -167,7 +168,7 @@ fn time_format(pattern: &str) -> NumberFormat {
     .unwrap()
 }
 
-fn assert_time_tree(doc: &Document, store: &tachiko_semantic_core::PresentationStore) {
+fn assert_time_tree(doc: &Document, store: &PresentationStore) {
     let tree = tachiko_storage::encode_roproj_current(doc, store).unwrap();
     assert!(
         str::from_utf8(tree.file("manifest.json").unwrap())
@@ -190,11 +191,15 @@ fn assert_time_tree(doc: &Document, store: &tachiko_semantic_core::PresentationS
             })
             .collect()
     };
-    let read = CanonicalRoProjectV3::try_from_current_files(files(false)).unwrap();
-    assert_eq!(tachiko_storage::decode_roproj_current(&read).unwrap(), *doc);
+    let (read, decoded) =
+        CanonicalRoProjectV3::try_from_current_files_with_profile(files(false), |_| {
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap();
+    assert_eq!(decoded, *doc);
     assert_eq!(read.presentation().unwrap(), *store);
     assert!(matches!(
-        CanonicalRoProjectV3::try_from_current_files(files(true)),
+        CanonicalRoProjectV3::try_from_files(files(true)),
         Err(FormatError::UnsupportedTimeFormat)
     ));
 }
