@@ -205,13 +205,13 @@ pub(super) fn export_typed(
     owner: &FieldRef,
     addresses: &BTreeMap<FieldRef, super::ExportCell>,
     columns: &BTreeMap<super::ColumnRef, super::ExportColumn>,
-    present: &BTreeSet<FieldRef>,
+    output: &super::FormulaOutput,
 ) -> Result<String, DesignerError> {
     use super::{export_date_argument, export_function, export_in};
     match expression {
         Expression::IsBlank(reference) => Ok(format!(
             "ISBLANK({})",
-            export_in(reference, owner, addresses, columns, present)?
+            export_in(reference, owner, addresses, columns, output)?
         )),
         Expression::RangeAggregate {
             function,
@@ -227,13 +227,13 @@ pub(super) fn export_typed(
         Expression::DatePart { part, operand } => Ok(format!(
             "{}({})",
             part.as_str().to_ascii_uppercase(),
-            export_date_argument(operand, owner, addresses, columns, present)?
+            export_date_argument(operand, owner, addresses, columns, output)?
         )),
         Expression::Weekday {
             operand,
             return_type,
         } => {
-            let operand = export_date_argument(operand, owner, addresses, columns, present)?;
+            let operand = export_date_argument(operand, owner, addresses, columns, output)?;
             if *return_type == 1 {
                 Ok(format!("WEEKDAY({operand})"))
             } else {
@@ -242,13 +242,13 @@ pub(super) fn export_typed(
         }
         Expression::Days { end, start } => Ok(format!(
             "DAYS({},{})",
-            export_date_argument(end, owner, addresses, columns, present)?,
-            export_date_argument(start, owner, addresses, columns, present)?
+            export_date_argument(end, owner, addresses, columns, output)?,
+            export_date_argument(start, owner, addresses, columns, output)?
         )),
         Expression::TextLiteral(text) => Ok(excel_string_literal(text)),
         Expression::TextFormat { value, format } => Ok(format!(
             "TEXT({},{})",
-            export_in(value, owner, addresses, columns, present)?,
+            export_in(value, owner, addresses, columns, output)?,
             excel_string_literal(format),
         )),
         Expression::DateConstructor(arguments) => export_function(
@@ -257,7 +257,7 @@ pub(super) fn export_typed(
             owner,
             addresses,
             columns,
-            present,
+            output,
         ),
         _ => unreachable!("typed formula node"),
     }

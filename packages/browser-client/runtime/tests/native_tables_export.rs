@@ -2011,19 +2011,22 @@ fn typed_excel_formulas_survive_portable_save_reopen_and_xlsx_export() {
             field("b-date", FieldType::Date, true),
             field("c-band", FieldType::Text, false),
             field("d-month", FieldType::Text, false),
+            field("e-total", FieldType::Number, false),
         ],
         vec![vec![
             Some(Value::Number(Number::new(4.0).unwrap())),
             Some(Value::Date(Date::new(2026, 11, 1).unwrap())),
             None,
             None,
+            None,
         ]],
     );
     let mut host = host_for(document);
     for (index, (field, text)) in [
-        ("b-date", "DATE(2026,11,1)"),
+        ("b-date", "DATE(2026,11,A2)"),
         ("c-band", r#"IF(A2>=4,"Bulk","Retail")"#),
         ("d-month", r#"TEXT(B2,"mmm yyyy")"#),
+        ("e-total", "A2*(A2+1)"),
     ]
     .into_iter()
     .enumerate()
@@ -2035,7 +2038,7 @@ fn typed_excel_formulas_survive_portable_save_reopen_and_xlsx_export() {
                 "type": "translate_a1_formula", "expected_revision": revision,
                 "collection_id": "typed", "row_entity_id": "typed-r000", "target_field_id": field,
                 "text": text, "geometry": {"header_row": 1, "rows": ["typed-r000"],
-                    "columns": ["a-qty", "b-date", "c-band", "d-month"]}
+                    "columns": ["a-qty", "b-date", "c-band", "d-month", "e-total"]}
             }),
         );
         let applied = request_json(
@@ -2048,7 +2051,7 @@ fn typed_excel_formulas_survive_portable_save_reopen_and_xlsx_export() {
         );
         assert_eq!(applied["status"], "ok", "{applied}");
     }
-    let HostReply { reply, bytes } = host.export_portable_ro(b"resident/3");
+    let HostReply { reply, bytes } = host.export_portable_ro(b"resident/4");
     let saved = bytes.unwrap_or_else(|| panic!("{}", String::from_utf8_lossy(&reply)));
     assert!(xml(&saved, "package.json").contains("\"payload_format_version\": 4"));
     let reopened: Json =
@@ -2059,7 +2062,7 @@ fn typed_excel_formulas_survive_portable_save_reopen_and_xlsx_export() {
     let bytes = bytes.unwrap();
     let sheet = xml(&bytes, "xl/worksheets/sheet1.xml");
     assert!(
-        sheet.contains("<f>DATE(2026,11,1)</f><v>2026-11-01</v>"),
+        sheet.contains("<f>DATE(2026,11,A2)</f><v>2026-11-04</v>"),
         "{sheet}"
     );
     assert!(sheet.contains("</f><v>Bulk</v>"), "{sheet}");
@@ -2076,7 +2079,7 @@ fn typed_excel_formulas_survive_portable_save_reopen_and_xlsx_export() {
     let imported = host.spreadsheet(
         &serde_json::to_vec(&json!({
             "type": "import", "format": "xlsx", "csv_options": {"delimiter": ",", "header": true},
-            "selection": {"column_types": [["number", "date", "text", "text"]], "extra_columns": [[]]},
+            "selection": {"column_types": [["number", "date", "text", "text", "number"]], "extra_columns": [[]]},
             "occurrence_id": NEXT, "install": true,
         }))
         .unwrap(),
@@ -2094,9 +2097,10 @@ fn typed_excel_formulas_survive_portable_save_reopen_and_xlsx_export() {
         .collect();
     let entity = &fields[0]["target"]["entity"];
     for (column, expected) in [
-        (1, "DATE(2026,11,1)"),
+        (1, "DATE(2026,11,A2)"),
         (2, r#"IF(A2>=4,"Bulk","Retail")"#),
         (3, r#"TEXT(B2,"mmm yyyy")"#),
+        (4, "A2*(A2+1)"),
     ] {
         let rendered = request_json(
             &mut host,
