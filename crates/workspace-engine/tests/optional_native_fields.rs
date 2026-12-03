@@ -439,6 +439,34 @@ fn optional_append_still_checks_values_and_the_complete_resulting_shape() {
 }
 
 #[test]
+fn typed_formulas_preserve_optional_schema_mutations() {
+    let mut doc = document();
+    doc.entities.get_mut("a").unwrap().fields.insert(
+        "label".into(),
+        Value::Formula(Expression::TextLiteral("Bulk".into())),
+    );
+    let mut session = ResidentWorkspaceSession::new("scope".into(), doc.clone());
+    let mut lifecycle = lifecycle();
+    round_trip(
+        &mut lifecycle,
+        &mut session,
+        vec![required(false)],
+        vec![required(true)],
+    );
+    let mut extra = doc.schemas["s"].fields["label"].clone();
+    extra.id = "extra".into();
+    extra.key = "extra".into();
+    extra.required = false;
+    doc.schemas
+        .get_mut("s")
+        .unwrap()
+        .fields
+        .insert("extra".into(), extra);
+    let (remove, append) = field_removal_pair(&doc, "extra");
+    round_trip(&mut lifecycle, &mut session, vec![append], vec![remove]);
+}
+
+#[test]
 fn optional_inverse_pairs_restore_blanks_and_requiredness_exactly() {
     let base = document();
     let mut lifecycle = lifecycle();

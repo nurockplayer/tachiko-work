@@ -4,8 +4,29 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Sort the stored rows of a table by one or more columns and undo the sort in
+  one step. A filtered sort leaves hidden rows in their original positions.
+  Positional formulas recalculate over the same bounds in the new order.
+
+- Typed formulas can use SUM, AVERAGE, COUNT, MIN and MAX over a vertical
+  partial range. Formulas follow stored rows across insertions and deletions
+  and survive native save and reopen.
+
+- Keep original value types in mixed XLSX columns selected as Auto when the
+  live formulas and totals can be preserved, so ordinary edits can save in
+  place (#1196).
+- Keep XLSX titles, spacer rows, original headers, and live totals when a
+  standalone `.ro` project is reopened and exported to XLSX (#1194).
+- Replace Text and Date formulas with plain values and restore them with Undo
+  (#1189).
 - Preserve the opened XLSX when saving edits to blank cells, appended rows,
   and cleared values in place (#978).
+- Type text-returning `IF`, `TEXT`, and `DATE` formulas. Save them in
+  `.roproj/v4` or a portable package with a v4 payload and keep live
+  Excel-equivalent formulas and their cached results on XLSX export.
+- Pack, unpack, and compare typed-formula `.roproj/v4` projects through the
+  CLI. Spreadsheet import reports a formula type mismatch when the selected
+  column type cannot hold a formula's cached result (#1177).
 - Keep exact-match lookup formulas in XLSX when Excel can reproduce the
   cached result, including Sheet N16's missing-key `#N/A`.
 

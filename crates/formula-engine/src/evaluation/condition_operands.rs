@@ -1,6 +1,6 @@
 use super::{
-    CalculationFailure, ComparisonOperator, Evaluation, Expression, FieldType, ValueStore, compare,
-    compare_order,
+    CalculatedValue, CalculationFailure, ComparisonOperator, Evaluation, Expression, FieldRef,
+    FieldType, ValueStore, compare,
 };
 use crate::field_type;
 
@@ -11,22 +11,55 @@ impl<V: ValueStore> Evaluation<'_, V> {
         left: &Expression,
         right: &Expression,
     ) -> Result<bool, CalculationFailure> {
-        if field_type(self.document, self.owner) == Some(&FieldType::Auto)
-            || [left, right].into_iter().any(|operand| {
-                operand
-                    .reference_uses(self.owner)
-                    .into_iter()
-                    .any(|(target, _)| field_type(self.document, &target) == Some(&FieldType::Auto))
-            })
-        {
-            let left = self.comparison_operand(left)?;
-            let right = self.comparison_operand(right)?;
-            compare(operator, left.as_ref(), right.as_ref())
-        } else {
-            let left = self.number(left)?;
-            let right = self.number(right)?;
-            compare_order(operator, Some(left.cmp(&right)))
+        let explicit_text = left.is_text_comparison_operand() || right.is_text_comparison_operand();
+        let text_equality = matches!(
+            operator,
+            ComparisonOperator::Equal | ComparisonOperator::NotEqual
+        );
+        if explicit_text && !text_equality {
+            return Err(CalculationFailure::TypeMismatch);
         }
+        let left_value = self.comparison_operand(left)?;
+        let right_value = self.comparison_operand(right)?;
+        match (left_value.as_ref(), right_value.as_ref()) {
+            (Some(CalculatedValue::Text(left)), Some(CalculatedValue::Text(right)))
+                if text_equality
+                    && (explicit_text
+                        || field_type(self.document, self.owner) != Some(&FieldType::Auto)) =>
+            {
+                let equal = left.to_lowercase() == right.to_lowercase();
+                Ok(equal == (operator == ComparisonOperator::Equal))
+            }
+            _ => compare(operator, left_value.as_ref(), right_value.as_ref()),
+        }
+    }
+
+    fn comparison_operand(
+        &mut self,
+        expression: &Expression,
+    ) -> Result<Option<CalculatedValue>, CalculationFailure> {
+        let reference = match expression {
+            Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
+                Some(reference.clone())
+            }
+            Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
+                Some(FieldRef::new(self.owner.entity.clone(), field.clone()))
+            }
+            _ => None,
+        };
+        if let Some(reference) = reference {
+            let value = self.document.entities[&reference.entity]
+                .fields
+                .get(&reference.field);
+            match (field_type(self.document, &reference), value) {
+                (Some(FieldType::Auto), None) => return Ok(None),
+                (Some(FieldType::Text), None) => {
+                    return Ok(Some(CalculatedValue::Text(String::new())));
+                }
+                _ => {}
+            }
+        }
+        self.calculated(expression).map(Some)
     }
 
     pub(super) fn fold_conditions(

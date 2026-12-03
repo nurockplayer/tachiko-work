@@ -1,9 +1,10 @@
+use tachiko_formula_engine::CalculatedValue;
 use tachiko_semantic_core::Schema;
 
 use super::{
     AnalysisFailure, AnalysisPredicate, AnalysisPredicateOperator, AnalysisValueKind,
     CalculationFailure, CalculationOutcome, Document, EntityId, FieldId, FieldRef, FieldType,
-    NormalizedAnalysisDefinition, PredicateOperand, Value, effective_formula_number,
+    NormalizedAnalysisDefinition, PredicateOperand, Value, effective_formula_scalar,
     reference_value_is_typed, value_kind,
 };
 
@@ -90,12 +91,17 @@ fn effective_predicate_value(
         Value::Boolean(value) => Ok(PredicateOperand::Boolean(*value)),
         Value::Date(value) => Ok(PredicateOperand::Date(*value)),
         Value::Reference(value) => Ok(PredicateOperand::Reference(value.clone())),
-        Value::Formula(_) => effective_formula_number(
+        Value::Formula(_) => effective_formula_scalar(
             &FieldRef::new(entity.clone(), field.clone()),
             calculation.outcome,
             calculation.requested_failure,
         )
-        .map(PredicateOperand::Number),
+        .map(|value| match value {
+            CalculatedValue::Number(number) => PredicateOperand::Number(number),
+            CalculatedValue::Text(text) => PredicateOperand::Text(text),
+            CalculatedValue::Boolean(boolean) => PredicateOperand::Boolean(boolean),
+            CalculatedValue::Date(date) => PredicateOperand::Date(date),
+        }),
     }
 }
 

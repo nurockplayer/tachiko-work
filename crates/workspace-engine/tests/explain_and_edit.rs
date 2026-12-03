@@ -1,7 +1,7 @@
 mod common;
 
 use common::game_balance_document;
-use tachiko_formula_engine::calculate;
+use tachiko_formula_engine::{FormulaBindError, calculate};
 use tachiko_semantic_core::{
     EntityId, EntityKey, Expression, FieldAddress, FieldDefinition, FieldId, FieldKey, FieldRef,
     FieldType, Number, Value,
@@ -115,10 +115,11 @@ fn formula_edit_refuses_invalid_targets_syntax_semantics_and_calculation() {
     let document = game_balance_document("game", "Game");
 
     let wrong_type = set_formula(&document, &address("iron_sword", "name"), "1 + 2")
-        .expect_err("text fields cannot become formulas");
+        .expect_err("a numeric formula cannot fill a Text field");
     assert!(matches!(
         wrong_type,
-        WorkspaceError::NonNumericFormulaField { .. }
+        WorkspaceError::FormulaBinding { source, .. }
+            if matches!(*source, FormulaBindError::TypeMismatch { .. })
     ));
 
     let invalid = set_formula(&document, &address("iron_sword", "dps"), "min(1,")

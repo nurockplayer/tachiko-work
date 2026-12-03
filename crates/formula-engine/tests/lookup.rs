@@ -181,6 +181,22 @@ fn text_keys_fold_case_and_duplicate_keys_choose_first_entity() {
 }
 
 #[test]
+fn lookup_matches_typed_formula_keys_and_preserves_first_match() {
+    let mut doc = document();
+    install(&mut doc, "LOOKUP([s.text], [t.k:column], [t.v:column])");
+    doc.entities.get_mut("a").unwrap().fields.insert(
+        "k".into(),
+        Value::Formula(Expression::TextLiteral("Apple".into())),
+    );
+    assert_eq!(result(&doc), number(10.0));
+    doc.entities.get_mut("s").unwrap().fields.insert(
+        "text".into(),
+        Value::Formula(Expression::TextLiteral("apple".into())),
+    );
+    assert_eq!(result(&doc), number(10.0));
+}
+
+#[test]
 fn lookup_matches_an_auto_formula_text_key() {
     let mut doc = document();
     let table = doc.schemas.get_mut("t").unwrap();

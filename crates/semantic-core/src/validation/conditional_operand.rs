@@ -20,7 +20,10 @@ pub(super) fn validate_conditional_operand(
                     | Expression::SameRowReference(_)
                     | Expression::AnchoredReference(_)
                     | Expression::AnchoredSameRowReference(_)
-            ) || expression.expression_type() == Some(FormulaExpressionType::Number)
+            ) || matches!(
+                expression.expression_type(),
+                Some(FormulaExpressionType::Number | FormulaExpressionType::Any)
+            )
         }
         (_, Some(_) | None) => false,
     };

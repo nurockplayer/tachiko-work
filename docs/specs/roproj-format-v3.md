@@ -303,8 +303,8 @@ unranked collection, append and paste-created rows never write ranks; existing
 EntityId order and save/export bytes remain unchanged even when a new ID sorts
 before an existing row. Only explicit positional insertion ranks an unranked table. Undo restores exact previous optional ranks and
 removes the inserted entities; Redo reapplies the recorded forward facts.
-Positional range and position-read expressions remain pending. The reader
-recognizes the deleted-reference marker below.
+Positional range expressions require [v4](roproj-format-v4.md). Position-read
+expressions remain pending. The v3 reader recognizes the deleted-reference marker below.
 
 [ADR-0048](../decisions/ADR-0048-stored-row-order-and-positional-ranges.md) adds an
 optional Entity member `rank`, after `schema` and before `fields`, omitted when
@@ -319,8 +319,7 @@ ordering slot `(3, EntityId, 4)`; v2 merge uses an entity `rank` facet at rank 3
 See [semantic diff](semantic-diff-spec.md#row-rank-v2-amendment--adr-0048) and
 [conflict resolution](conflict-resolution.md#row-rank-v2-amendment--adr-0048).
 
-The Bound Expression extension defines these forms. Only `deleted_reference`
-is currently implemented:
+These are the ADR-0048 expression forms. V3 admits `deleted_reference` only:
 
 ```json
 {"op":"range_aggregate","args":{"function":"sum","schema":"...","field":"...","first_row":1,"last_row":8}}
