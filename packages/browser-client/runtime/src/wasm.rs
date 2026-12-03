@@ -18,15 +18,15 @@ use crate::{
     DesignerError, DesignerProfile, DesignerResponse, DesignerRuntime, DesignerWireReply,
     MAX_PROJECT_TRANSFER_BYTES, MAX_SPREADSHEET_METADATA_REQUEST_BYTES, MAX_WIRE_REQUEST_BYTES,
     ProjectExportProjection, encode_reply, inspect_project, inspect_project_working_size,
-    open_local_document, open_local_document_working_size, open_portable_ro,
-    open_portable_ro_working_size, open_project, open_project_working_size, process_wire_request,
-    request_too_large_reply, verify_portable_ro, wire_request_limit,
+    open_local_document, open_local_document_working_size, open_project, open_project_working_size,
+    process_wire_request, request_too_large_reply, verify_portable_ro, wire_request_limit,
 };
 use crate::{
     InteropMetadata, NativeBudgetExportPresentation, NativeTrackerExportPresentation,
     SpreadsheetExportProjection,
 };
 
+mod portable_ro_candidate;
 mod spreadsheet_reply;
 
 #[derive(Deserialize)]
@@ -937,32 +937,7 @@ fn process_portable_ro_candidate(working_size: bool) {
                     .failure_projection(current_revision(runtime.as_ref())),
             }
         } else {
-            REQUEST.with(|request| {
-                let request = request.borrow();
-                if REQUEST_TOO_LARGE.replace(false) || request.len() > MAX_WIRE_REQUEST_BYTES {
-                    return serde_json::from_slice(&request_too_large_reply(runtime.as_ref()))
-                        .expect("bounded refusal is JSON");
-                }
-                let Ok(occurrence_id) = std::str::from_utf8(&request) else {
-                    return DesignerWireReply::Error {
-                        error: DesignerError::InvalidOccurrenceIdentity
-                            .failure_projection(current_revision(runtime.as_ref())),
-                    };
-                };
-                let opened = if working_size {
-                    open_portable_ro_working_size(&mut runtime, &project, occurrence_id)
-                        .map(|opened| DesignerResponse::OpenedWindow(Box::new(opened)))
-                } else {
-                    open_portable_ro(&mut runtime, &project, occurrence_id)
-                        .map(|opened| DesignerResponse::Opened(Box::new(opened)))
-                };
-                match opened {
-                    Ok(response) => DesignerWireReply::Ok { response },
-                    Err(error) => DesignerWireReply::Error {
-                        error: error.failure_projection(current_revision(runtime.as_ref())),
-                    },
-                }
-            })
+            portable_ro_candidate::dispatch(&mut runtime, &project, working_size)
         };
         set_response(&reply);
     });
