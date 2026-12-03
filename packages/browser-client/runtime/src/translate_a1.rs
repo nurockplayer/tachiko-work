@@ -10,7 +10,8 @@ use tachiko_workspace_engine::{
 
 use crate::interop_document::{
     A1ColumnMode, A1Geometry, ExportCell, ExportColumn, FormulaReferences, column_letters,
-    criterion_type, excel_extremum, parse_a1_address, render_expression, row_is_absolute, translate_a1_with,
+    criterion_type, excel_extremum, parse_a1_address, render_expression, row_is_absolute,
+    translate_a1_with,
 };
 use crate::{
     DesignerError, DesignerRuntime, FormulaUpdateRequest, constraint_failure, designer_lifecycle,

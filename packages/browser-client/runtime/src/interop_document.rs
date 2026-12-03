@@ -11,11 +11,11 @@ use crate::interop_adapter::xlsx_cells::CachedErrors;
 mod formula_cells;
 mod source_cells;
 mod working_import;
+pub(crate) use formula_cells::render_expression;
 use formula_cells::{
     FormulaOutput, copy_non_reference_token, direct_reference, export_formula_cell,
     guarded_present, prepare_import_formula_maps,
 };
-pub(crate) use formula_cells::render_expression;
 pub(crate) use formula_cells::{export_calculated_scalar, formula_string_length};
 use serde::{Deserialize, Serialize};
 use source_cells::{import_formula_placeholder, import_scalar, source_value};
@@ -5336,7 +5336,9 @@ fn export_extremum_argument(
 ) -> Result<String, DesignerError> {
     let exported = export_in(argument, owner, addresses, columns, output)?;
     Ok(
-        match direct_reference(argument, owner).filter(|reference| !output.present.contains(reference)) {
+        match direct_reference(argument, owner)
+            .filter(|reference| !output.present.contains(reference))
+        {
             Some(_) => format!("({exported}+0)"),
             None => exported,
         },
