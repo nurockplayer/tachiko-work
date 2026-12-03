@@ -2048,7 +2048,7 @@ fn export_a1_maps(
     document: &Document,
     metadata: &InteropMetadata,
     referenced: Option<&BTreeMap<EntityId, BTreeSet<FieldId>>>,
-    offset: impl Fn(&InteropSheetMetadata) -> usize,
+    xlsx: Option<&DesignerRuntime>,
 ) -> ExportA1Maps {
     let mut addresses = BTreeMap::new();
     let mut columns = BTreeMap::new();
@@ -2064,19 +2064,22 @@ fn export_a1_maps(
             .iter()
             .enumerate()
             .map(|(column, definition)| {
-                (
-                    definition,
-                    column_letters(column),
-                    schema.and_then(|schema| schema.fields.get(definition.field_id.as_str())),
-                )
+                let field =
+                    schema.and_then(|schema| schema.fields.get(definition.field_id.as_str()));
+                (definition, column_letters(column), field)
             })
             .collect();
-        let header = usize::from(sheet.has_header) + offset(sheet);
-        let first = header + 1;
+        let header = usize::from(sheet.has_header)
+            + xlsx.map_or(0, |runtime| runtime.imported_xlsx_offset(sheet));
+        let table =
+            xlsx.and_then(|runtime| runtime.presentation.tables.get(sheet.schema_id.as_str()));
         let quoted = sheet.name.replace('\'', "''");
         for (definition, letters, field) in &definitions {
             let kind = field.map(|field| field.field_type.clone());
-            let mapping = ExportColumn::for_grid(&quoted, letters, (header, present.len()), kind);
+            let has_footer =
+                table.is_some_and(|table| table.footer.contains_key(definition.field_id.as_str()));
+            let mapping = ExportColumn::for_grid(&quoted, letters, (header, present.len()), kind)
+                .with_footer(present.len(), has_footer);
             columns.insert(
                 ColumnRef::new(sheet.schema_id.clone(), definition.field_id.clone()),
                 mapping,
@@ -2099,7 +2102,7 @@ fn export_a1_maps(
                     ExportCell::new(
                         quoted.clone(),
                         letters.clone(),
-                        row_index + first,
+                        row_index + header + 1,
                         criterion_type(
                             field.map(|field| &field.field_type),
                             entity.fields.get(definition.field_id.as_str()),
@@ -4297,16 +4300,13 @@ impl DesignerRuntime {
         } else if let Some(maps) = export_maps {
             maps
         } else {
-            built_maps = export_a1_maps(document, metadata, None, |sheet| {
-                if xlsx {
-                    self.imported_xlsx_offset(sheet)
-                } else {
-                    0
-                }
-            });
+            built_maps = export_a1_maps(document, metadata, None, xlsx.then_some(self));
             &built_maps
         };
-        let mut sheets = Vec::new();
+        let mut workbook = SourceWorkbook { sheets: Vec::new(), ledger: vec![FidelityFinding {
+            category: FidelityCategory::Converted, code: "bound_formula_absolute_a1".into(), location: "workbook".into(),
+            message: "Export is rebuilt from current stable identities and authoritative values. Same-row references export as relative A1 so a spreadsheet fill-down follows the row; other formula references use current absolute worksheet coordinates. Deleted rows are omitted.".into(), blocking: false,
+        }] };
         let mut cached_errors = Vec::new();
         for sheet in &metadata.sheets {
             let mut errors = CachedErrors::new();
@@ -4331,7 +4331,7 @@ impl DesignerRuntime {
                             expression,
                             &target,
                             maps,
-                            (profile, values_only),
+                            (profile, values_only, &mut workbook.ledger),
                         )?;
                         if let Some(error) = error {
                             errors.insert(
@@ -4379,12 +4379,8 @@ impl DesignerRuntime {
                 );
             }
             cached_errors.push(errors);
-            sheets.push(output);
+            workbook.sheets.push(output);
         }
-        let workbook = SourceWorkbook { sheets, ledger: vec![FidelityFinding {
-            category: FidelityCategory::Converted, code: "bound_formula_absolute_a1".into(), location: "workbook".into(),
-            message: "Export is rebuilt from current stable identities and authoritative values. Same-row references export as relative A1 so a spreadsheet fill-down follows the row; other formula references use current absolute worksheet coordinates. Deleted rows are omitted.".into(), blocking: false,
-        }] };
         Ok((workbook, cached_errors))
     }
 }
@@ -5641,7 +5637,7 @@ mod import_dependency_tests {
             ("a".into(), BTreeSet::from(["value".into(), "total".into()])),
             ("b".into(), BTreeSet::from(["value".into()])),
         ]);
-        let maps = export_a1_maps(&document, &metadata, Some(&referenced), |_| 0);
+        let maps = export_a1_maps(&document, &metadata, Some(&referenced), None);
         assert_eq!(maps.0.len(), 3);
         assert_eq!(maps.1.len(), 2);
         assert_eq!(
@@ -5686,7 +5682,7 @@ mod import_dependency_tests {
                 )
                 .unwrap()
             );
-            let rebuilt = export_a1_maps(&document, &metadata, None, |_| 0);
+            let rebuilt = export_a1_maps(&document, &metadata, None, None);
             for (reference, before) in &maps.0 {
                 let after = &rebuilt.0[reference];
                 assert_eq!(before.absolute(), after.absolute());

@@ -1,6 +1,6 @@
 use super::{
-    DesignerHost, ImportOptions, Json, NEXT, OCCURRENCE, SourceValue, SourceWorkbook, export,
-    export_xlsx, import_csv, request_json, xml,
+    DesignerHost, ImportOptions, Json, NEXT, OCCURRENCE, SourceValue, SourceWorkbook,
+    assert_finding, export, export_xlsx, import_csv, request_json, xml,
 };
 use serde_json::json;
 
@@ -293,19 +293,40 @@ fn positional_sum_does_not_read_the_exported_presentation_footer() {
         }),
     );
     assert_value(&mut host, "resident/1", target, 6.0);
+    let empty_target = &rows[1]["fields"][2]["target"];
+    request_json(
+        &mut host,
+        &json!({
+            "type":"formula_update", "expected_revision":"resident/1", "target":empty_target,
+            "source":format!("[{schema}.{qty}:sum:4:9]"),
+        }),
+    );
 
-    let native = export(&mut host, "resident/1", collection(&imported), "xlsx");
+    let (native_reply, native_bytes) =
+        export(&mut host, "resident/2", collection(&imported), "xlsx");
+    assert_finding(
+        &native_reply,
+        "native_tables_formula_value_only",
+        "lossy_on_export",
+    );
     let imported_export = host.spreadsheet(
         &serde_json::to_vec(&json!({
-            "type":"export", "format":"xlsx", "expected_revision":"resident/1",
+            "type":"export", "format":"xlsx", "expected_revision":"resident/2",
             "collection":collection(&imported), "metadata":imported["metadata"],
         }))
         .unwrap(),
         &[],
     );
-    for bytes in [native.1.unwrap(), imported_export.bytes.unwrap()] {
+    let imported_reply: Json = serde_json::from_slice(&imported_export.reply).unwrap();
+    assert_finding(
+        &imported_reply,
+        "positional_range_footer_value_only",
+        "lossy_on_export",
+    );
+    for bytes in [native_bytes.unwrap(), imported_export.bytes.unwrap()] {
         assert_export(&bytes, "B5", "<f>SUM(B2:B4)</f><v>6</v>");
         assert_export(&bytes, "C2", "<f>SUM(B2:B4)</f><v>6</v>");
+        assert_export(&bytes, "C3", "t=\"n\"><v>0</v>");
     }
 }
 

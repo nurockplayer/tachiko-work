@@ -5042,7 +5042,6 @@ fn admitted_aggregate(
     let rows = &sheet.rows
         [(first as usize - 1).min(sheet.rows.len())..(last as usize).min(sheet.rows.len())];
     numeric_column(rows, column)
-        && (allows_whole_column || first != 1 || last as usize != sheet.rows.len())
 }
 
 pub(super) fn positional_range_argument(

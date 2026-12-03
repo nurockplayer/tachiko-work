@@ -167,6 +167,30 @@ fn collection_findings(
     }
 }
 
+fn xlsx_column_mapping(
+    sheet: &SourceSheet,
+    index: usize,
+    quoted: &str,
+    header_rows: usize,
+    field_type: &FieldType,
+) -> (String, ExportColumn) {
+    let letters = column_letters(index);
+    let has_footer = sheet
+        .layout
+        .export_footer
+        .get(index)
+        .is_some_and(|cell| cell.formula.is_some());
+    let rows = sheet.rows.len();
+    let mapping = ExportColumn::for_grid(
+        quoted,
+        &letters,
+        (header_rows, rows),
+        Some(field_type.clone()),
+    )
+    .with_footer(rows, has_footer);
+    (letters, mapping)
+}
+
 fn write_formulas(
     document: &Document,
     specs: &[&CollectionSpec],
@@ -179,12 +203,10 @@ fn write_formulas(
     let mut formula_counts = vec![0; specs.len()];
     for ((spec, sheet), count) in specs.iter().zip(sheets.iter()).zip(&mut formula_counts) {
         let quoted = sheet.name.replace('\'', "''");
-        let n = spec.entities.len();
         let header_rows = usize::from(sheet.has_header) + sheet.layout.rows_above_header as usize;
         for (j, column) in spec.columns.iter().enumerate() {
-            let letters = column_letters(j);
-            let kind = Some(column.field_type.clone());
-            let mapping = ExportColumn::for_grid(&quoted, &letters, (header_rows, n), kind);
+            let (letters, mapping) =
+                xlsx_column_mapping(sheet, j, &quoted, header_rows, &column.field_type);
             let reference = ColumnRef::new(spec.summary.id.clone(), column.id.clone());
             columns.insert(reference, mapping);
             for (i, entity) in spec.entities.iter().enumerate() {

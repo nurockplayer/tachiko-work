@@ -10,6 +10,7 @@ use super::{
 use crate::FormulaCalculationOutcome;
 
 const DELETED_REFERENCE: &str = CellFailureCode::Reference.display();
+const FOOTER_RANGE_VALUE_ONLY: &str = "positional_range_footer_value_only";
 
 #[derive(Default)]
 pub(super) struct FormulaOutput {
@@ -215,7 +216,7 @@ pub(super) fn prepare_import_formula_maps(
         }
     }
     // Guards wrap existing references. Column ranges still cover every row.
-    export_a1_maps(document, metadata, Some(&referenced), |_| 0)
+    export_a1_maps(document, metadata, Some(&referenced), None)
 }
 
 pub(super) type FormulaCell = (SourceValue, Option<String>, Option<CellFailureCode>);
@@ -253,12 +254,19 @@ pub(super) fn export_formula_cell(
     expression: &Expression,
     target: &FieldRef,
     maps: &ExportA1Maps,
-    (profile, values_only): (OutputProfile, bool),
+    (profile, values_only, ledger): (OutputProfile, bool, &mut Vec<FidelityFinding>),
 ) -> Result<FormulaCell, DesignerError> {
     let result = runtime.session.query_fields(std::slice::from_ref(target))?;
+    let rendered = (!values_only)
+        .then(|| export_expression(expression, target, &maps.0, &maps.1))
+        .transpose();
+    let footer_value_only = matches!(&rendered,
+        Err(DesignerError::ImportedSpreadsheetExport { finding })
+            if finding.code == FOOTER_RANGE_VALUE_ONLY);
     let (value, error) = match result.value()[0].calculated_value.as_ref() {
         Some(FormulaCalculationOutcome::CellFailure(failure))
-            if !values_only && failure.code == CellFailureCode::Reference =>
+            if !values_only
+                && (failure.code == CellFailureCode::Reference || footer_value_only) =>
         {
             (SourceValue::Empty, Some(failure.code))
         }
@@ -269,11 +277,17 @@ pub(super) fn export_formula_cell(
             None,
         ),
     };
-    if values_only {
-        return Ok((value, None, error));
-    }
-    let formula = export_expression(expression, target, &maps.0, &maps.1)?;
-    if formula.len() > MAX_PROFILE_STRING_BYTES {
+    let formula = match rendered {
+        Err(DesignerError::ImportedSpreadsheetExport { finding }) if footer_value_only => {
+            ledger.push(finding);
+            None
+        }
+        result => result?,
+    };
+    if let Some(formula) = formula
+        .as_ref()
+        .filter(|text| text.len() > MAX_PROFILE_STRING_BYTES)
+    {
         return Err(if profile == OutputProfile::WorkingSize {
             DesignerError::ProjectionTooLarge {
                 actual: formula.len(),
@@ -283,7 +297,7 @@ pub(super) fn export_formula_cell(
             tracker_error("export formula exceeds the bounded reimport authoring profile")
         });
     }
-    Ok((value, Some(formula), error))
+    Ok((value, formula, error))
 }
 
 fn excel_string_literal(value: &str) -> String {
@@ -496,19 +510,36 @@ fn render_positional_range(
             "XLSX positional ranges must read the same worksheet",
         ));
     }
-    let (prefix, letters, header) = columns
+    let column = columns
         .get(column)
-        .map(|column| &column.a1)
         .ok_or_else(|| tracker_error("positional range is outside the export mapping"))?;
-    let last = *header + *last_row as usize;
+    let (prefix, letters, header) = &column.a1;
+    let first = *header + *first_row as usize;
+    let mut last = *header + *last_row as usize;
     if !editable && last > tachiko_workspace_engine::MAX_STORED_ROW as usize {
         return Err(tracker_error("positional range exceeds the XLSX row limit"));
     }
+    if let Some(footer) = column
+        .footer_row
+        .filter(|row| !editable && (first..=last).contains(row))
+    {
+        if first == footer {
+            return Err(DesignerError::ImportedSpreadsheetExport {
+                finding: FidelityFinding {
+                    category: FidelityCategory::LossyOnExport,
+                    code: FOOTER_RANGE_VALUE_ONLY.into(),
+                    location: owner.expect("XLSX positional range has a mapped owner").absolute(),
+                    message: "The range starts on an exported presentation footer and contains no data rows. The formula exports as its Work result.".into(),
+                    blocking: false,
+                },
+            });
+        }
+        last = footer - 1;
+    }
     let prefix = if editable { prefix.as_str() } else { "" };
     Ok(format!(
-        "{}({prefix}{letters}{}:{letters}{last})",
+        "{}({prefix}{letters}{first}:{letters}{last})",
         function.suffix().to_ascii_uppercase(),
-        *header + *first_row as usize,
     ))
 }
 
@@ -541,6 +572,7 @@ pub(crate) struct ExportColumn {
     pub(super) range: String,
     pub(super) field_type: Option<FieldType>,
     a1: (String, String, usize),
+    footer_row: Option<usize>,
 }
 
 impl ExportColumn {
@@ -568,6 +600,12 @@ impl ExportColumn {
             range,
             field_type,
             a1: (prefix, letters.to_owned(), header_row),
+            footer_row: None,
         }
+    }
+
+    pub(crate) fn with_footer(mut self, data_rows: usize, has_footer: bool) -> Self {
+        self.footer_row = has_footer.then_some(self.a1.2 + data_rows + 1);
+        self
     }
 }
