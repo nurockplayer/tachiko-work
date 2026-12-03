@@ -9,6 +9,7 @@ use crate::interop_adapter::{FidelityCategory, FidelityFinding, archive, export_
 use crate::interop_document::{
     ImportSelection, ImportedOutput, InteropMetadata, imported_export_error,
 };
+use crate::spreadsheet_request::SpreadsheetFormat;
 use crate::{
     DesignerError, DesignerResponse, DesignerRuntime, DiagnosticProjection, OccurrenceProjection,
     SpreadsheetExportProjection,
@@ -20,6 +21,7 @@ mod xml_part;
 pub(super) struct OverwriteProof {
     regenerated: Result<Vec<String>, Vec<FidelityFinding>>,
     source: Result<std::sync::Arc<source::Original>, FidelityFinding>,
+    prepared_findings: Vec<FidelityFinding>,
 }
 
 pub(super) fn remember(
@@ -42,6 +44,21 @@ pub(super) fn remember(
         candidate.xlsx_overwrite = Some(OverwriteProof {
             regenerated: prove(candidate, original, ledger),
             source,
+            prepared_findings: ledger
+                .iter()
+                .filter(|entry| {
+                    matches!(
+                        entry.code.as_str(),
+                        "drawing"
+                            | "drawing_part"
+                            | "drawing_relationships"
+                            | "chart_unsupported"
+                            | "cell_notes"
+                            | "note_shapes"
+                    )
+                })
+                .cloned()
+                .collect(),
         });
     }
 }
@@ -247,8 +264,20 @@ pub(super) fn reopen_working_size(
     candidate.xlsx_overwrite = Some(OverwriteProof {
         regenerated,
         source: proof.source.clone(),
+        prepared_findings: proof.prepared_findings.clone(),
     });
     Ok((candidate, DesignerResponse::OpenedWindow(Box::new(opened))))
+}
+
+pub(super) fn prepared_ledger(
+    runtime: &DesignerRuntime,
+    format: SpreadsheetFormat,
+    mut ledger: Vec<FidelityFinding>,
+) -> Vec<FidelityFinding> {
+    if let (SpreadsheetFormat::Xlsx, Some(proof)) = (format, &runtime.xlsx_overwrite) {
+        ledger.extend(proof.prepared_findings.iter().cloned());
+    }
+    ledger
 }
 
 fn source_unavailable() -> DesignerError {

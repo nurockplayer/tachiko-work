@@ -742,6 +742,80 @@ fn excel_currency_number_formats_map_to_currency_columns() {
 }
 
 #[test]
+fn source_only_xlsx_legacy_notes_import_the_grid() {
+    assert_source_only_xlsx(
+        include_bytes!("native_tables_export/fixtures/20-notes-links.xlsx"),
+        "legacyDrawing",
+        &["cell_notes", "note_shapes"],
+    );
+}
+
+#[test]
+fn source_only_xlsx_chart_drawings_import_the_grid() {
+    assert_source_only_xlsx(
+        include_bytes!("native_tables_export/fixtures/21-chart.xlsx"),
+        "}drawing",
+        &["drawing_part", "drawing_relationships", "chart_unsupported"],
+    );
+}
+
+fn assert_source_only_xlsx(bytes: &[u8], worksheet_child: &str, codes: &[&str]) {
+    let imported = import_xlsx(bytes).unwrap();
+    let sheet = &imported.sheets[0];
+    assert_eq!(sheet.name, "Inventory");
+    assert_eq!(sheet.rows.len(), 3);
+    assert_eq!(sheet.rows[1][2].value, SourceValue::Number { value: 3.0 });
+    assert!(
+        !imported.ledger.iter().any(|f| f.blocking),
+        "{:?}",
+        imported.ledger
+    );
+    assert!(
+        imported
+            .ledger
+            .iter()
+            .any(|f| { f.code == "drawing" && f.location.ends_with(worksheet_child) })
+    );
+    for code in codes {
+        assert!(
+            imported.ledger.iter().any(|f| {
+                f.code == *code && f.category == FidelityCategory::UnsupportedSafeDisabled
+            }),
+            "missing source-only finding {code}"
+        );
+    }
+}
+
+#[test]
+fn drawing_relationships_with_unknown_targets_block() {
+    let chart = include_bytes!("native_tables_export/fixtures/21-chart.xlsx");
+    for (from, to, reason) in [
+        (
+            "/xl/charts/chart1.xml",
+            "../future.xml",
+            "Missing XLSX part xl/future.xml",
+        ),
+        (
+            "/xl/charts/chart1.xml",
+            "../styles.xml",
+            "Invalid namespace/root for xl/styles.xml",
+        ),
+        (
+            "/relationships/chart\"",
+            "/relationships/future\"",
+            "Unsupported drawing relationship",
+        ),
+    ] {
+        let changed = mutate(chart, "xl/drawings/_rels/drawing1.xml.rels", |xml| {
+            assert!(xml.contains(from));
+            xml.replace(from, to)
+        });
+        let error = import_xlsx(&changed).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+}
+
+#[test]
 fn decoded_attributes_reject_illegal_characters_including_namespaces() {
     let bytes = export_xlsx(&simple()).unwrap();
     for reference in ["&#0;", "&#1;", "&#xFFFE;", "&#65535;"] {
