@@ -113,7 +113,8 @@ fn sort_with_filter_keeps_hidden_rows_in_their_slots_and_in_ranges() {
 
 #[test]
 fn sort_1204_keeps_case_ties_in_both_directions_with_blanks_last() {
-    let mut document = quantities(4);
+    let mut document = fixture_document();
+    numbered_rows(&mut document, 4);
     document
         .schemas
         .get_mut("Items")
