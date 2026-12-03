@@ -91,4 +91,18 @@ inline-test	packages/browser-client/runtime/src/interop_adapter.rs	ledger_cap_te
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_output_tests[cfg(test)]	988
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	xstring_tests[cfg(test)]	233
 pub	packages/browser-client/runtime/src/interop_adapter.rs		81
-... (+15 lines) [see remaining: rtk proxy git show origin/main:scripts/clean-code-baseline/packages/browser-client/runtime/src/interop_adapter.rs.tsv | tail -n +94]
+reason	packages/browser-client/runtime/src/interop_adapter.rs	CellStyle allow(clippy::struct_excessive_bools)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	date_from_serial allow(clippy::cast_possible_truncation,clippy::float_cmp)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	export_xlsx allow(clippy::format_push_string,clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	export_xlsx_for_profile allow(clippy::format_push_string,clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	formula_admission allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	import_csv_profile allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	import_xlsx_profile allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_compatibility allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_output_tests[cfg(test)]::native_tables_compatibility_cell_inventory_boundaries allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_output_tests[cfg(test)]::native_tables_compatibility_name_inventory_boundaries allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_output_tests[cfg(test)]::native_tables_torture_workbook_for_independent_reader allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	parse_xml_profile allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	root_inventory allow(clippy::case_sensitive_file_extension_comparisons)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	unsupported_formula_function allow(clippy::too_many_lines)	1
+reason	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_for_profile allow(clippy::too_many_lines)	1
