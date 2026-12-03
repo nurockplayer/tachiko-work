@@ -9,11 +9,11 @@ use std::collections::BTreeMap;
 
 use tachiko_designer_runtime::{
     DesignerRequest, DesignerResponse, DesignerRuntime, LocateInViewResult,
-    LocatedInViewProjection, SortDirection, TableView, ViewSortKey, ViewTextOrder,
+    LocatedInViewProjection, SortDirection, TableView, ViewFilter, ViewSortKey, ViewTextOrder,
 };
 use tachiko_workspace_engine::{
-    Document, Entity, EntityId, EntityKey, FieldConstraint, FieldDefinition, FieldId, FieldKey,
-    FieldType, Number, Schema, SchemaId, SchemaKey, Value,
+    Document, Entity, EntityId, EntityKey, Expression, FieldConstraint, FieldDefinition, FieldId,
+    FieldKey, FieldType, Number, RowRank, Schema, SchemaId, SchemaKey, Value,
 };
 
 const NATURAL: &str = "00000000-0000-4000-8000-000000000c04";
@@ -274,27 +274,31 @@ fn window_locate_and_two_keys_agree_on_natural_order() {
 fn normalized_ties_use_secondary_numbers_then_keep_stored_order() {
     for (first, second) in [("Item02", "Item2"), ("Apple", "apple")] {
         let mut document = natural_document();
+        // Within the 1.0 group, the stored order interleaves both spellings;
+        // neither byte ordering nor entity-ID ordering can reproduce it.
         document.entities = [
-            ("e01", first, 100.0),
-            ("e02", second, 1.0),
-            ("e03", first, 1.0),
-            ("e04", second, 100.0),
-            ("e05", first, 1.0),
+            ("e01", "C", first, 100.0),
+            ("e02", "D", second, 1.0),
+            ("e03", "B", first, 1.0),
+            ("e04", "A", second, 100.0),
+            ("e05", "E", first, 1.0),
         ]
         .into_iter()
-        .map(|(id, name, amount)| {
-            entity(
+        .map(|(id, rank, name, amount)| {
+            let (id, mut row) = entity(
                 id,
                 vec![("f01_name", text(name)), ("f02_amount", number(amount))],
-            )
+            );
+            row.rank = Some(RowRank::new(rank).expect("the fixture rank is valid"));
+            (id, row)
         })
         .collect();
         let mut runtime = DesignerRuntime::from_document(document, NATURAL)
             .expect("the normalized-tie fixture is admitted");
         for primary in [SortDirection::Asc, SortDirection::Desc] {
             for (secondary, expected) in [
-                (SortDirection::Asc, ["e02", "e03", "e05", "e01", "e04"]),
-                (SortDirection::Desc, ["e01", "e04", "e02", "e03", "e05"]),
+                (SortDirection::Asc, ["e03", "e02", "e05", "e04", "e01"]),
+                (SortDirection::Desc, ["e04", "e01", "e03", "e02", "e05"]),
             ] {
                 let mut view = sorted("f01_name", primary, ViewTextOrder::Natural);
                 view.sort.push(ViewSortKey {
@@ -309,6 +313,82 @@ fn normalized_ties_use_secondary_numbers_then_keep_stored_order() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn auto_formula_errors_are_nonblank_and_sort_by_direction() {
+    let mut document = natural_document();
+    let column = "f01_name";
+    document
+        .schemas
+        .get_mut("rows")
+        .unwrap()
+        .fields
+        .get_mut(column)
+        .unwrap()
+        .field_type = FieldType::Auto;
+    let divide_by_zero = Value::Formula(Expression::Divide {
+        left: Box::new(Expression::Number(Number::new(1.0).unwrap())),
+        right: Box::new(Expression::Number(Number::default())),
+    });
+    document.entities = [
+        entity("e01", vec![(column, divide_by_zero.clone())]),
+        entity("e02", vec![]),
+        entity("e03", vec![(column, text("apple"))]),
+        entity("e04", vec![(column, divide_by_zero)]),
+        entity("e05", vec![(column, Value::Boolean(true))]),
+    ]
+    .into_iter()
+    .collect();
+    let mut runtime = DesignerRuntime::from_document(document, NATURAL)
+        .expect("the Auto formula fixture is admitted");
+    let field = column.to_owned();
+    for (filter, expected) in [
+        (
+            ViewFilter::IsBlank {
+                field: field.clone(),
+            },
+            ids(&["e02"]),
+        ),
+        (
+            ViewFilter::NotBlank {
+                field: field.clone(),
+            },
+            ids(&["e01", "e03", "e04", "e05"]),
+        ),
+        (
+            ViewFilter::DisplayIn {
+                field: field.clone(),
+                values: ids(&["#DIV/0!"]),
+            },
+            ids(&["e01", "e04"]),
+        ),
+        (
+            ViewFilter::DisplayContains {
+                field,
+                value: String::new(),
+            },
+            ids(&["e01", "e02", "e03", "e04", "e05"]),
+        ),
+    ] {
+        let view = TableView {
+            filters: vec![filter],
+            ..TableView::default()
+        };
+        assert_eq!(order(&mut runtime, view), expected);
+    }
+    for (direction, expected) in [
+        (SortDirection::Asc, ["e03", "e05", "e01", "e04", "e02"]),
+        (SortDirection::Desc, ["e01", "e04", "e05", "e03", "e02"]),
+    ] {
+        assert_eq!(
+            order(
+                &mut runtime,
+                sorted(column, direction, ViewTextOrder::Bytes)
+            ),
+            ids(&expected)
+        );
     }
 }
 

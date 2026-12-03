@@ -962,8 +962,8 @@ fn is_default_text_order(order: &ViewTextOrder) -> bool {
 
 /// One AND-ed view filter. Text matching is case-insensitive and text-only;
 /// number and date columns use comparisons. Comparisons and set membership
-/// match only rows that hold a value of the filter's kind; `is_blank` finds the
-/// rest. Formula columns filter and sort by their calculated Number. The
+/// match only rows that hold a value of the filter's kind. Published Auto
+/// formula failures match `not_blank` and expose their error codes. The
 /// `display_*` filters compare the text the grid shows and work on every column
 /// kind, including Reference.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -999,14 +999,14 @@ pub enum ViewFilter {
         field: String,
         values: Vec<ScalarLiteral>,
     },
-    /// Trimmed, case-insensitive containment over the display text. A cell
-    /// with no display text has the text `""`, so an empty query matches it.
+    /// Trimmed, case-insensitive containment over the display text. An empty
+    /// query matches every displayed string, including blanks and error codes.
     DisplayContains {
         field: String,
         value: String,
     },
-    /// Exact display-text equality with no folding. A blank, failed,
-    /// unavailable or Reference cell has the text `""`.
+    /// Exact display-text equality with no folding. Blank, unavailable, and
+    /// Reference cells have the text `""`.
     DisplayIn {
         field: String,
         values: Vec<String>,
