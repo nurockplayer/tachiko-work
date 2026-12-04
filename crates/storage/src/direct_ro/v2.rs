@@ -642,6 +642,10 @@ impl ExpressionV2 {
     }
 
     fn into_semantic(self) -> Result<Expression, CodecError> {
+        use Expression::{
+            Add, Divide, Maximum, Minimum, Multiply, Round, RoundDown, RoundUp, Subtract,
+        };
+
         Ok(match self {
             Self::Number(number) => Expression::Number(number_value(number)?),
             Self::Reference(reference) => Expression::Reference(FieldRef {
@@ -666,30 +670,12 @@ impl ExpressionV2 {
                     FieldId::from(args.column.field),
                 ),
             },
-            Self::Add(args) => Expression::Add {
-                left: Box::new(args.left.into_semantic()?),
-                right: Box::new(args.right.into_semantic()?),
-            },
-            Self::Subtract(args) => Expression::Subtract {
-                left: Box::new(args.left.into_semantic()?),
-                right: Box::new(args.right.into_semantic()?),
-            },
-            Self::Multiply(args) => Expression::Multiply {
-                left: Box::new(args.left.into_semantic()?),
-                right: Box::new(args.right.into_semantic()?),
-            },
-            Self::Divide(args) => Expression::Divide {
-                left: Box::new(args.left.into_semantic()?),
-                right: Box::new(args.right.into_semantic()?),
-            },
-            Self::Minimum(args) => Expression::Minimum {
-                left: Box::new(args.left.into_semantic()?),
-                right: Box::new(args.right.into_semantic()?),
-            },
-            Self::Maximum(args) => Expression::Maximum {
-                left: Box::new(args.left.into_semantic()?),
-                right: Box::new(args.right.into_semantic()?),
-            },
+            Self::Add(args) => args.decode(|left, right| Add { left, right })?,
+            Self::Subtract(args) => args.decode(|left, right| Subtract { left, right })?,
+            Self::Multiply(args) => args.decode(|left, right| Multiply { left, right })?,
+            Self::Divide(args) => args.decode(|left, right| Divide { left, right })?,
+            Self::Minimum(args) => args.decode(|left, right| Minimum { left, right })?,
+            Self::Maximum(args) => args.decode(|left, right| Maximum { left, right })?,
             Self::Compare(args) => Expression::Compare {
                 operator: comparison_operator(&args.operator)?,
                 left: Box::new(args.left.into_semantic()?),
@@ -704,34 +690,19 @@ impl ExpressionV2 {
                 value: Box::new(args.value.into_semantic()?),
                 fallback: Box::new(args.fallback.into_semantic()?),
             },
-            Self::And(expressions) => Expression::And(
-                expressions
-                    .into_iter()
-                    .map(ExpressionV2::into_semantic)
-                    .collect::<Result<_, _>>()?,
-            ),
-            Self::Or(expressions) => Expression::Or(
-                expressions
-                    .into_iter()
-                    .map(ExpressionV2::into_semantic)
-                    .collect::<Result<_, _>>()?,
-            ),
+            Self::And(expressions) => Expression::And(Self::decode_list(expressions)?),
+            Self::Or(expressions) => Expression::Or(Self::decode_list(expressions)?),
             Self::Not(expression) => Expression::Not(Box::new(expression.into_semantic()?)),
             Self::Abs(expression) => Expression::Abs(Box::new(expression.into_semantic()?)),
-            Self::Round(args) => Expression::Round {
-                value: Box::new(args.value.into_semantic()?),
-                digits: args.digits,
-            },
-            Self::RoundUp(args) => Expression::RoundUp {
-                value: Box::new(args.value.into_semantic()?),
-                digits: args.digits,
-            },
-            Self::RoundDown(args) => Expression::RoundDown {
-                value: Box::new(args.value.into_semantic()?),
-                digits: args.digits,
-            },
+            Self::Round(args) => args.decode(|value, digits| Round { value, digits })?,
+            Self::RoundUp(args) => args.decode(|value, digits| RoundUp { value, digits })?,
+            Self::RoundDown(args) => args.decode(|value, digits| RoundDown { value, digits })?,
             Self::IsBlank(expression) => Expression::IsBlank(Box::new(expression.into_semantic()?)),
         })
+    }
+
+    fn decode_list(expressions: Vec<Self>) -> Result<Vec<Expression>, CodecError> {
+        expressions.into_iter().map(Self::into_semantic).collect()
     }
 }
 
@@ -820,6 +791,25 @@ impl BinaryArgsV2 {
             left: Box::new(ExpressionV2::from_semantic(left)),
             right: Box::new(ExpressionV2::from_semantic(right)),
         }
+    }
+
+    fn decode(
+        self,
+        construct: impl FnOnce(Box<Expression>, Box<Expression>) -> Expression,
+    ) -> Result<Expression, CodecError> {
+        let left = Box::new(self.left.into_semantic()?);
+        let right = Box::new(self.right.into_semantic()?);
+        Ok(construct(left, right))
+    }
+}
+
+impl RoundArgsV2 {
+    fn decode(
+        self,
+        construct: impl FnOnce(Box<Expression>, u8) -> Expression,
+    ) -> Result<Expression, CodecError> {
+        let value = Box::new(self.value.into_semantic()?);
+        Ok(construct(value, self.digits))
     }
 }
 
