@@ -58,7 +58,7 @@ Tachiko Work adopts a tag-gated distribution contract:
 - The complete local gate requires rustup, selects installed stable Rust for
   all ordinary and nested commands, and separately invokes exact Rust 1.85.0
   for the MSRV check. It does not depend on the caller's default toolchain.
-- A release tag must exactly equal `v` plus the workspace version. Tag builds
+- A product release tag must exactly equal `v` plus the workspace version. Tag builds
   produce native archives for Linux x86-64, macOS arm64, macOS x86-64, and
   Windows x86-64.
 - Each archive contains the `tachiko` executable, README, changelog, both
@@ -79,6 +79,32 @@ changelog and pass the same contract. Signing, attestations, package-manager
 distribution, and crates.io publication can extend this boundary without
 changing the semantic product architecture.
 
+### Commit-addressed experimental core-kit distribution
+
+The `core-kit-<sha>` namespace distributes the experimental browser client kit
+publicly to pinned consumers. Product version and readiness claims remain
+governed by the versioned release process.
+
+A Work release operator may dispatch the workflow from protected `main` for a
+full commit SHA in its history with successful exact-SHA main-push CI,
+including the browser release-equivalent and carrier aggregate gates. The
+workflow uses a pinned producer toolchain and locked dependencies to export the
+kit twice in isolation, comparing complete trees and normalized archives.
+The archives carry the producer's license notices. The release owner confirms
+notice and provenance closure before distribution.
+
+The manifest binds the source and every shipped file. Both the browser smoke
+and carrier-tested manifest digests in the CI run and attempt receipt must match
+the rebuilt kit. A missing, expired or different receipt requires passing
+browser, scalar, rectangle and browser Worker qualification on the exact
+candidate before publishing. Only the publisher has repository write access.
+
+Publish through a verified draft with an exact tag target and two checksummed
+assets, then verify GitHub immutability and the release attestation. Keep all
+published snapshots and independent recovery copies indefinitely. Never move
+their tags, replace or delete their assets or releases, or promote them to
+full or latest releases. See the [release runbook](../governance/release-process.md#experimental-core-kit-snapshots).
+
 ## Consequences
 
 Positive:
@@ -91,7 +117,8 @@ Positive:
   and vendored source instead of relying on a hand-maintained legal summary;
 - a tag authorizes release preparation while final publication remains a
   deliberate review step;
-- CI credentials remain read-only outside the tag-gated release job.
+- CI credentials remain read-only outside the versioned release and core-kit
+  snapshot publisher jobs.
 
 Negative:
 

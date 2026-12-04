@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, fmt::Write};
 
 use tachiko_formula_engine::CellFailureCode;
-use tachiko_workspace_engine::{FieldType, NumberFormatKind as StoredNumberFormatKind};
+use tachiko_workspace_engine::FieldType;
 
 use super::{
     FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck, NumberFormatKind,
@@ -30,9 +30,6 @@ pub(super) fn validate_column_formats(sheet: &SourceSheet) -> Result<()> {
         let Some(format) = &column.number_format else {
             continue;
         };
-        if matches!(format.kind, StoredNumberFormatKind::Time { .. }) {
-            return fail("XLSX export does not support clock or elapsed Number formats");
-        }
         format
             .validate_for(&FieldType::Number)
             .map_err(|error| InteropError::Invalid(error.to_string()))?;

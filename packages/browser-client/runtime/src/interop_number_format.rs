@@ -1,11 +1,32 @@
 //! Closed classification of retained spreadsheet number-format strings.
 //! This does not render formats or select a sign/conditional section.
 
-use tachiko_workspace_engine::{NumberFormat, NumberFormatKind as StoredNumberFormatKind};
+use tachiko_workspace_engine::{
+    NumberFormat, NumberFormatKind as StoredNumberFormatKind, TimeFormatPattern,
+};
+
+fn time_pattern(pattern: &str) -> Option<TimeFormatPattern> {
+    [
+        TimeFormatPattern::ClockMinutes,
+        TimeFormatPattern::PaddedClockMinutes,
+        TimeFormatPattern::ClockSeconds,
+        TimeFormatPattern::ElapsedMinutes,
+        TimeFormatPattern::ElapsedSeconds,
+    ]
+    .into_iter()
+    .find(|time| pattern.eq_ignore_ascii_case(time.as_str()))
+}
 
 /// Convert only the exact numeric vocabulary emitted by Tachiko's native
 /// XLSX writer. Other Excel patterns remain source-only and are disclosed.
 pub(crate) fn from_excel(pattern: &str) -> Option<NumberFormat> {
+    if let Some(pattern) = time_pattern(pattern) {
+        return Some(NumberFormat {
+            decimals: 0,
+            kind: StoredNumberFormatKind::Time { pattern },
+            thousands_separator: false,
+        });
+    }
     let (kind, numeric) = if let Some(rest) = pattern.strip_suffix('%') {
         (StoredNumberFormatKind::Percent, rest)
     } else if let Some(rest) = pattern.strip_prefix('"') {
@@ -284,7 +305,7 @@ pub(crate) fn inspect(pattern: Option<&str>) -> Result<(NumberFormatKind, Vec<St
         }
         i += 1;
     }
-    uniform_kind(&sections).map(|kind| (kind, conditions))
+    uniform_kind(&sections, pattern).map(|kind| (kind, conditions))
 }
 
 fn alphabetic_token(
@@ -374,7 +395,11 @@ fn literal_end(chars: &[char], mut i: usize) -> Result<usize, String> {
     Ok(i)
 }
 
-fn uniform_kind(sections: &[Vec<Token>]) -> Result<NumberFormatKind, String> {
+fn uniform_kind(sections: &[Vec<Token>], pattern: &str) -> Result<NumberFormatKind, String> {
+    // The bounded Work time vocabulary presents numeric day fractions.
+    if time_pattern(pattern).is_some() {
+        return Ok(NumberFormatKind::Number);
+    }
     let first = section_kind(&sections[0]);
     if sections
         .iter()
@@ -621,14 +646,12 @@ mod tests {
             assert_eq!(classify(Some(pattern)), Ok(Date), "{pattern}");
         }
         for pattern in [
-            "h:mm",
             "h:mm:ss",
             "h:mm AM/PM",
             "h:mm:ss AM/PM",
             "mm:ss",
             "h\"hours\" mm",
             "mm\\:ss",
-            "[h]:mm",
             "[m]",
             "[ss]",
             "yyyy-mm-dd [h]",
@@ -642,6 +665,8 @@ mod tests {
     fn supported_numeric_literals_and_brackets() {
         for pattern in [
             "General",
+            "h:mm",
+            "[h]:mm",
             "0.00E+00",
             "##0.0E-0",
             "# ?/?",
