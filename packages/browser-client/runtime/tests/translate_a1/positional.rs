@@ -319,15 +319,18 @@ fn finite_exact_lookup_spellings_bind_and_calculate() {
     numbered_rows(&mut document, 3);
     let mut runtime = Some(runtime(document));
     let stored = rows(&mut runtime, &json!({}));
-    for formula in [
-        "=VLOOKUP(2,B2:C3,2,FALSE)",
-        "=XLOOKUP(2,B2:B3,C2:C3)",
-        "=INDEX(C2:C3,MATCH(2,B2:B3,0))",
+    for (entity, formula) in [
+        ("r1", "=VLOOKUP(2,B2:C3,2,FALSE)"),
+        ("r2", "=XLOOKUP(2,B2:B3,C2:C3)"),
+        ("r3", "=INDEX(C2:C3,MATCH(2,B2:B3,0))"),
     ] {
-        write_formula(&mut runtime, "r1", formula, geometry(&stored));
-        assert_eq!(field_value(&mut runtime, "r1")["value"].as_f64(), Some(2.0));
+        write_formula(&mut runtime, entity, formula, geometry(&stored));
         assert_eq!(
-            render(&mut runtime, "r1", &stored),
+            field_value(&mut runtime, entity)["value"].as_f64(),
+            Some(2.0)
+        );
+        assert_eq!(
+            render(&mut runtime, entity, &stored),
             "INDEX($C$2:$C$3,MATCH(2,$B$2:$B$3,0))"
         );
     }

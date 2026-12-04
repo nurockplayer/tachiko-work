@@ -217,7 +217,7 @@ pub(super) fn cached_miss_recalculates(
         match document.entities[id].fields.get(&key_column.field) {
             Some(super::Value::Date(_)) => return Ok(false),
             Some(super::Value::Formula(_)) => {
-                formulas.push(FieldRef::new(id.clone(), key_column.field.clone()))
+                formulas.push(FieldRef::new(id.clone(), key_column.field.clone()));
             }
             _ => {}
         }
