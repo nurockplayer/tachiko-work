@@ -11,6 +11,9 @@ use tachiko_designer_runtime::{
     ImportSelection, import_workbook,
 };
 
+#[path = "support/invoice_metadata.rs"]
+mod invoice_metadata;
+
 const OCCURRENCE: &str = "00000000-0000-4000-8000-000000000000";
 
 fn number(value: f64) -> SourceCell {
@@ -141,6 +144,68 @@ fn a_title_block_with_a_date_is_separated_from_the_header() {
             })
         );
     }
+}
+
+#[test]
+fn invoice_metadata_above_the_separator_is_kept_as_title_material() {
+    use invoice_metadata::{invoices, records};
+
+    for (columns, lead, bytes) in invoices() {
+        let workbook = import_xlsx_with(&bytes, &ImportOptions::default()).unwrap();
+        let sheet = &workbook.sheets[0];
+        assert_eq!(sheet.layout.rows_above_header, lead);
+        assert_eq!(
+            sheet.columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>(),
+            columns
+        );
+        assert_eq!(sheet.rows, records(columns.len()));
+        assert!(workbook.ledger.iter().all(|finding| !finding.blocking));
+        assert!(workbook.ledger.iter().any(|finding| {
+            finding.category == FidelityCategory::LossyOnExport
+                && finding.code == "rows_above_header_skipped"
+                && finding.location == format!("Invoice!1:{lead}")
+        }));
+    }
+}
+
+#[test]
+fn an_ordinary_date_amount_table_keeps_its_header_and_records() {
+    let rows = vec![
+        vec![text("Date"), text("Amount")],
+        vec![text("2026-12-04"), number(12.0)],
+        vec![SourceCell::default(); 2],
+        vec![text("2026-12-05"), text("Pending")],
+    ];
+    let bytes = invoice_metadata::xlsx(2, rows.clone());
+    let workbook = import_xlsx_with(&bytes, &ImportOptions::default()).unwrap();
+    let sheet = &workbook.sheets[0];
+    assert_eq!(sheet.layout.rows_above_header, 0);
+    assert_eq!(sheet.columns[0].name, "Date");
+    assert_eq!(sheet.columns[1].name, "Amount");
+    assert_eq!(sheet.rows[0], rows[1]);
+    assert_eq!(sheet.rows.last().unwrap(), &rows[3]);
+    assert!(workbook.ledger.iter().all(|finding| !finding.blocking));
+}
+
+#[test]
+fn an_unmarked_pair_matching_the_data_type_remains_ambiguous() {
+    let pair = vec![text("Customer"), text("Acme")];
+    let bytes = invoice_metadata::xlsx(
+        2,
+        vec![
+            vec![text("Invoice title")],
+            pair.clone(),
+            vec![],
+            vec![text("Name"), text("Company")],
+            vec![text("Alice"), text("Other Co")],
+        ],
+    );
+    let workbook = import_xlsx_with(&bytes, &ImportOptions::default()).unwrap();
+    assert_eq!(workbook.sheets[0].layout.rows_above_header, 0);
+    assert_eq!(workbook.sheets[0].rows[0], pair);
+    assert!(workbook.ledger.iter().any(|finding| {
+        finding.code == "invalid_header" && finding.location == "Invoice!B1" && finding.blocking
+    }));
 }
 
 #[test]
