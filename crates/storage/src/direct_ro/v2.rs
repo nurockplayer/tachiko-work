@@ -12,6 +12,7 @@ use tachiko_semantic_core::{
 mod dto_expression_validation;
 mod expression_children;
 mod expression_members;
+mod expression_operands;
 
 use expression_members::{
     write_argument_list, write_binary, write_column_aggregate, write_column_total, write_compare,
@@ -520,93 +521,78 @@ impl ExpressionV2 {
     fn from_semantic(expression: &Expression) -> Self {
         match expression {
             Expression::Number(number) => Self::Number(number.get()),
-            Expression::Reference(reference) => Self::Reference(FieldRefV2 {
-                entity: reference.entity.to_string(),
-                field: reference.field.to_string(),
-            }),
+            Expression::Reference(reference) => {
+                Self::Reference(FieldRefV2::from_semantic(reference))
+            }
             Expression::SameRowReference(field) => Self::SameRowReference(field.to_string()),
-            Expression::AnchoredReference(reference) => Self::AnchoredReference(FieldRefV2 {
-                entity: reference.entity.to_string(),
-                field: reference.field.to_string(),
-            }),
+            Expression::AnchoredReference(reference) => {
+                Self::AnchoredReference(FieldRefV2::from_semantic(reference))
+            }
             Expression::AnchoredSameRowReference(field) => {
                 Self::AnchoredSameRowReference(field.to_string())
             }
-            Expression::ColumnTotal(column) => Self::ColumnTotal(wire_column(column)),
+            Expression::ColumnTotal(column) => {
+                Self::ColumnTotal(ColumnRefV2::from_semantic(column))
+            }
             Expression::ColumnAggregate { function, column } => {
-                Self::ColumnAggregate(ColumnAggregateArgsV2 {
-                    function: *function,
-                    column: wire_column(column),
-                })
+                Self::ColumnAggregate(ColumnAggregateArgsV2::from_semantic(*function, column))
             }
             Expression::Lookup { .. }
             | Expression::ColumnConditional { .. }
             | Expression::DeletedReference {} => {
                 unreachable!("unsupported expressions are refused before encoding")
             }
-            Expression::Add { left, right } => Self::Add(BinaryArgsV2::from_semantic(left, right)),
-            Expression::Subtract { left, right } => {
-                Self::Subtract(BinaryArgsV2::from_semantic(left, right))
-            }
-            Expression::Multiply { left, right } => {
-                Self::Multiply(BinaryArgsV2::from_semantic(left, right))
-            }
-            Expression::Divide { left, right } => {
-                Self::Divide(BinaryArgsV2::from_semantic(left, right))
-            }
-            Expression::Minimum { left, right } => {
-                Self::Minimum(BinaryArgsV2::from_semantic(left, right))
-            }
-            Expression::Maximum { left, right } => {
-                Self::Maximum(BinaryArgsV2::from_semantic(left, right))
-            }
+            Expression::Add { left, right } => Self::binary(Self::Add, left, right),
+            Expression::Subtract { left, right } => Self::binary(Self::Subtract, left, right),
+            Expression::Multiply { left, right } => Self::binary(Self::Multiply, left, right),
+            Expression::Divide { left, right } => Self::binary(Self::Divide, left, right),
+            Expression::Minimum { left, right } => Self::binary(Self::Minimum, left, right),
+            Expression::Maximum { left, right } => Self::binary(Self::Maximum, left, right),
             Expression::Compare {
                 operator,
                 left,
                 right,
-            } => Self::Compare(ComparisonArgsV2 {
-                operator: operator.as_str().to_owned(),
-                left: Box::new(Self::from_semantic(left)),
-                right: Box::new(Self::from_semantic(right)),
-            }),
+            } => Self::Compare(ComparisonArgsV2::from_semantic(*operator, left, right)),
             Expression::If {
                 condition,
                 then_value,
                 else_value,
-            } => Self::If(IfArgsV2 {
-                condition: Box::new(Self::from_semantic(condition)),
-                then_value: Box::new(Self::from_semantic(then_value)),
-                else_value: Box::new(Self::from_semantic(else_value)),
-            }),
-            Expression::IfError { value, fallback } => Self::IfError(IfErrorArgsV2 {
-                value: Box::new(Self::from_semantic(value)),
-                fallback: Box::new(Self::from_semantic(fallback)),
-            }),
-            Expression::And(expressions) => {
-                Self::And(expressions.iter().map(Self::from_semantic).collect())
+            } => Self::If(IfArgsV2::from_semantic(condition, then_value, else_value)),
+            Expression::IfError { value, fallback } => {
+                Self::IfError(IfErrorArgsV2::from_semantic(value, fallback))
             }
-            Expression::Or(expressions) => {
-                Self::Or(expressions.iter().map(Self::from_semantic).collect())
+            Expression::And(expressions) => Self::And(Self::encode_list(expressions)),
+            Expression::Or(expressions) => Self::Or(Self::encode_list(expressions)),
+            Expression::Not(expression) => Self::Not(Self::encode_boxed(expression)),
+            Expression::Abs(expression) => Self::Abs(Self::encode_boxed(expression)),
+            Expression::Round { value, digits } => {
+                Self::Round(RoundArgsV2::from_semantic(value, *digits))
             }
-            Expression::Not(expression) => Self::Not(Box::new(Self::from_semantic(expression))),
-            Expression::Abs(expression) => Self::Abs(Box::new(Self::from_semantic(expression))),
-            Expression::Round { value, digits } => Self::Round(RoundArgsV2 {
-                value: Box::new(Self::from_semantic(value)),
-                digits: *digits,
-            }),
-            Expression::RoundUp { value, digits } => Self::RoundUp(RoundArgsV2 {
-                value: Box::new(Self::from_semantic(value)),
-                digits: *digits,
-            }),
-            Expression::RoundDown { value, digits } => Self::RoundDown(RoundArgsV2 {
-                value: Box::new(Self::from_semantic(value)),
-                digits: *digits,
-            }),
-            Expression::IsBlank(expression) => {
-                Self::IsBlank(Box::new(Self::from_semantic(expression)))
+            Expression::RoundUp { value, digits } => {
+                Self::RoundUp(RoundArgsV2::from_semantic(value, *digits))
             }
+            Expression::RoundDown { value, digits } => {
+                Self::RoundDown(RoundArgsV2::from_semantic(value, *digits))
+            }
+            Expression::IsBlank(expression) => Self::IsBlank(Self::encode_boxed(expression)),
             _ => unreachable!("typed functions are refused by direct .ro/v2 validation"),
         }
+    }
+
+    fn binary(
+        construct: impl FnOnce(BinaryArgsV2) -> Self,
+        left: &Expression,
+        right: &Expression,
+    ) -> Self {
+        construct(BinaryArgsV2::from_semantic(left, right))
+    }
+
+    fn encode_list(expressions: &[Expression]) -> Vec<Self> {
+        expressions.iter().map(Self::from_semantic).collect()
+    }
+
+    fn encode_boxed(expression: &Expression) -> Box<Self> {
+        Box::new(Self::from_semantic(expression))
     }
 
     fn validate(
@@ -701,13 +687,6 @@ impl ExpressionV2 {
 
     fn decode_list(expressions: Vec<Self>) -> Result<Vec<Expression>, CodecError> {
         expressions.into_iter().map(Self::into_semantic).collect()
-    }
-}
-
-fn wire_column(column: &ColumnRef) -> ColumnRefV2 {
-    ColumnRefV2 {
-        schema: column.schema.to_string(),
-        field: column.field.to_string(),
     }
 }
 
