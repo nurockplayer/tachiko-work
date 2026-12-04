@@ -430,12 +430,9 @@ fn decode_unvalidated(tree: &CanonicalRoProjectV1) -> Result<Document, FormatErr
     let schemas = schemas_into_semantic(schemas)?;
     let entities = decode_entities(tree)?;
     let document = Document {
-        id: DocumentId::from(manifest.document.id),
-        title: manifest.document.title,
         schemas,
         entities,
-        authored_formulas: BTreeMap::new(),
-        keyed_grouped_sum_definitions: BTreeMap::new(),
+        ..Document::empty(DocumentId::from(manifest.document.id), manifest.document.title)
     };
     Ok(document)
 }
@@ -620,12 +617,9 @@ impl UnorderedRoProjectV1 {
             })
             .collect::<Result<_, FormatError>>()?;
         Ok(Document {
-            id: DocumentId::from(self.manifest.document.id),
-            title: self.manifest.document.title,
             schemas,
             entities,
-            authored_formulas: BTreeMap::new(),
-            keyed_grouped_sum_definitions: BTreeMap::new(),
+            ..Document::empty(DocumentId::from(self.manifest.document.id), self.manifest.document.title)
         })
     }
 }

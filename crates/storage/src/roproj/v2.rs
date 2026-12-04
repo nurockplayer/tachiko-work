@@ -540,12 +540,10 @@ fn decode_unvalidated(tree: &CanonicalRoProjectV2) -> Result<Document, FormatErr
         }
     })?)?;
     let document = Document {
-        id: DocumentId::from(manifest.document.id),
-        title: manifest.document.title,
         schemas,
         entities,
-        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: definitions,
+        ..Document::empty(DocumentId::from(manifest.document.id), manifest.document.title)
     };
     validate_keyed_grouped_sum_definitions(&document).map_err(|error| {
         FormatError::InvalidRoProjectRepresentation {
