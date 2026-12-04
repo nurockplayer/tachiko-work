@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="${1:-$(cd "${script_dir}/.." && pwd)}"
 producer_dir="${repo_root}/packages/browser-client"
 runtime_manifest="${producer_dir}/runtime/Cargo.toml"
 runtime_root="${producer_dir}/runtime"
@@ -47,4 +48,4 @@ bash "${repo_root}/scripts/export-experimental-designer-client-immutable-source-
 bash "${repo_root}/scripts/experimental-designer-client-source-boundary-test.sh"
 bash "${repo_root}/scripts/experimental-designer-client-smoke-lifecycle-test.sh"
 bash "${repo_root}/scripts/v3-worker-ci-test.sh"
-bash "${repo_root}/scripts/experimental-designer-client-smoke.sh"
+bash "${script_dir}/experimental-designer-client-smoke.sh" "$@"

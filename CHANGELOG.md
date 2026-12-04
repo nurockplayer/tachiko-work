@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Distribute the experimental browser core-kit as immutable, checksummed
+  snapshots for qualified main commit SHAs.
 - Open and export XLSX timesheets with clock and elapsed formats, numeric time
   serials, and live arithmetic formulas (#1228).
 
