@@ -3325,7 +3325,7 @@ fn cell_value(
                 NumberFormatKind::Date => Ok(SourceValue::Date {
                     value: date_from_serial(value, date1904)?,
                 }),
-                NumberFormatKind::Time => fail("Time-only display has no canonical Date mapping"),
+                NumberFormatKind::Time => fail("Unsupported XLSX time number format"),
                 NumberFormatKind::Number => Ok(SourceValue::Number { value }),
             }
         }

@@ -558,7 +558,7 @@ fn admitted_workbooks_pass_the_shared_output_style_predicate() {
 fn formula_export_requires_numeric_presentation_for_every_cache_kind() {
     let mut book = simple();
     book.sheets[0].rows[0][1].formula = Some("1+2".into());
-    for format in ["yyyy-mm-dd", "yyyy-mm-dd hh:mm:ss", "h:mm", "[m]"] {
+    for format in ["yyyy-mm-dd", "yyyy-mm-dd hh:mm:ss", "h:mm:ss", "[m]"] {
         book.sheets[0].rows[0][1].style.number_format = Some(format.into());
         for cache in [
             SourceValue::Empty,
@@ -1317,7 +1317,7 @@ fn unusable_formula_caches_are_evidence_only_but_invalid_structure_stays_blocked
             .iter()
             .any(|f| f.blocking)
     );
-    for format in ["yyyy-mm-dd", "h:mm", "[m]"] {
+    for format in ["yyyy-mm-dd", "h:mm:ss", "[m]"] {
         book.sheets[0].rows[0][1].style.number_format = Some(format.into());
         assert!(export_xlsx(&book).is_err());
         let styled = source_with_format(&book);
@@ -1456,10 +1456,10 @@ fn multiple_column_groups_are_all_inspected_and_singleton_duplicates_rejected() 
 }
 
 #[test]
-fn integral_time_only_formats_never_become_dates_or_numbers() {
+fn integral_time_only_formats_respect_the_bounded_number_vocabulary() {
     let mut book = simple();
     book.sheets[0].rows[0][1].value = SourceValue::Number { value: 0.0 };
-    for format in ["h:mm", "h:mm:ss", "[m]", "[mm]"] {
+    for format in ["h:mm:ss", "[m]", "[mm]"] {
         book.sheets[0].rows[0][1].style.number_format = Some(format.into());
         let bytes = source_with_format(&book);
         let imported = import_xlsx(&bytes).unwrap();
@@ -1478,21 +1478,26 @@ fn integral_time_only_formats_never_become_dates_or_numbers() {
             s.replace(FIRST_DEFAULT_XF, &first_xf_with_format(id))
         });
         let imported = import_xlsx(&changed).unwrap();
-        if id == 22 {
-            assert_eq!(
+        match id {
+            20 => assert_eq!(
+                imported.sheets[0].rows[0][1].value,
+                SourceValue::Number { value: 0.0 }
+            ),
+            22 => assert_eq!(
                 imported.sheets[0].rows[0][1].value,
                 SourceValue::Date {
                     value: "1899-12-31".into()
                 }
-            );
-        } else {
-            assert!(
-                imported
-                    .ledger
-                    .iter()
-                    .any(|f| f.blocking && f.code == "scalar_mapping_rejected")
-            );
-            assert_eq!(imported.sheets[0].rows[0][1].value, SourceValue::Empty);
+            ),
+            _ => {
+                assert!(
+                    imported
+                        .ledger
+                        .iter()
+                        .any(|f| f.blocking && f.code == "scalar_mapping_rejected")
+                );
+                assert_eq!(imported.sheets[0].rows[0][1].value, SourceValue::Empty);
+            }
         }
     }
 }
@@ -2250,7 +2255,7 @@ fn checkbox_property_bag_inventory_covers_the_entire_construct() {
 fn numeric_scalar_export_cannot_change_type_through_its_format() {
     let mut book = simple();
     book.sheets[0].rows[0][1].value = SourceValue::Number { value: 46000.0 };
-    for format in ["yyyy-mm-dd", "h:mm", "[m]"] {
+    for format in ["yyyy-mm-dd", "h:mm:ss", "[m]"] {
         book.sheets[0].rows[0][1].style.number_format = Some(format.into());
         assert!(
             export_xlsx(&book)
@@ -2334,7 +2339,7 @@ fn all_language_builtin_formats_match_explicit_patterns_and_scalar_boundaries() 
     assert_eq!(formats.len(), 28);
     for (id, pattern) in formats {
         let date = matches!(id, 14..=17 | 22);
-        let time = matches!(id, 18..=21 | 45..=47);
+        let unsupported_time = matches!(id, 18 | 19 | 21 | 45 | 47);
         // Integral and fractional values exercise numeric formatting without
         // turning the finite built-in table into a new Time representation.
         for (value, invalid_date) in [(46270.0, false), (46270.5, true), (60.0, true)] {
@@ -2348,7 +2353,7 @@ fn all_language_builtin_formats_match_explicit_patterns_and_scalar_boundaries() 
             let explicit = source_with_format(&source);
             let builtin = import_xlsx(&builtin).unwrap();
             let explicit = import_xlsx(&explicit).unwrap();
-            let blocked = time || (date && invalid_date);
+            let blocked = unsupported_time || (date && invalid_date);
             for book in [&builtin, &explicit] {
                 assert_eq!(
                     book.ledger.iter().any(|f| f.blocking),
