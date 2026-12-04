@@ -473,6 +473,7 @@ fn household_summary_cells_bind_column_totals_and_export_as_sum_ranges() {
     let summary = &imported.metadata.sheets[2];
     let error = runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: imported.opened.bootstrap.revision.clone(),
             target: tachiko_designer_runtime::FieldTarget {
                 entity: summary.rows[0].entity_id.clone(),

@@ -87,6 +87,7 @@ fn arena(
             .into_iter()
             .map(|entity| (entity.id.clone(), entity))
             .collect(),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

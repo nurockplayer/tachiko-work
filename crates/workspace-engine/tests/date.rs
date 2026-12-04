@@ -50,6 +50,7 @@ fn date_document(value: &str) -> Document {
                 fields: BTreeMap::from([("published".into(), Value::Date(value.parse().unwrap()))]),
             },
         )]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

@@ -1045,6 +1045,7 @@ fn generated_document(seed: u64) -> Document {
             (SchemaId::from(BETA), generated_schema(BETA)),
         ]),
         entities,
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -1473,6 +1474,7 @@ fn linear_document(rows: usize) -> Document {
             },
         )]),
         entities,
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -1799,6 +1801,7 @@ fn fixed_document(schemas: Vec<Schema>, entities: Vec<Entity>) -> Document {
             .into_iter()
             .map(|entity| (entity.id.clone(), entity))
             .collect(),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

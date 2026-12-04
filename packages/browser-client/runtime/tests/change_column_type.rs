@@ -478,6 +478,7 @@ fn formula_cells_and_formula_dependents_refuse_without_a_change() {
     publish(
         &mut runtime,
         DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: revision,
             target: FieldTarget {
                 entity: row.id,
@@ -517,6 +518,7 @@ fn formula_cells_and_formula_dependents_refuse_without_a_change() {
     publish(
         &mut reader,
         DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: revision,
             target: FieldTarget {
                 entity: row.id,

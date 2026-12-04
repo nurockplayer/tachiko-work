@@ -99,6 +99,7 @@ fn scalar_document(ids_resemble_legacy_native_table: bool, all_fields_required: 
                 ]),
             },
         )]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

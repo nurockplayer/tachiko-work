@@ -1139,6 +1139,7 @@ fn bounded_document() -> Document {
                 },
             ),
         ]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -1204,6 +1205,7 @@ fn numeric_bridge_document() -> Document {
                 ]),
             },
         )]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

@@ -104,6 +104,7 @@ fn formula_fixture(index: usize, source: &str) -> (DesignerRuntime, String, Fiel
     };
     runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: runtime.current_revision().into(),
             target: target.clone(),
             source: source.into(),

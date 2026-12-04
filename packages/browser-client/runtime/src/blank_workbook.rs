@@ -26,6 +26,7 @@ pub(super) fn candidate(
         title: "Untitled workbook".into(),
         schemas: BTreeMap::from([(schema_id, schema)]),
         entities: BTreeMap::new(),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     };
     let mut runtime = DesignerRuntime::from_document_working_size(document, occurrence_id)?;
