@@ -206,11 +206,7 @@ pub(super) fn cached_miss_recalculates(
     {
         return Ok(true);
     }
-    let collection = runtime
-        .collections
-        .iter()
-        .find(|spec| spec.summary.id == key_column.schema.as_str())
-        .expect("the lookup schema has a resident collection");
+    let collection = &runtime.collection_specs[key_column.schema.as_str()];
     let mut formulas = Vec::new();
     for id in collection
         .entities
