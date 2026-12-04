@@ -819,23 +819,34 @@ fn update(
     );
 }
 
-#[allow(clippy::too_many_lines)]
 #[test]
 fn incremental_calculation_equals_full() {
-    let mut document = document();
-    document.entities.get_mut("summary").unwrap().fields.insert(
-        FieldId::from("result"),
-        Value::Formula(conditional(
+    let mut document = incremental_calculation_document();
+    let (mut retained, _) = RetainedCalculationState::rebuild(&document);
+
+    edit_and_clear_criteria(&mut document, &mut retained);
+    restore_criteria(&mut document, &mut retained);
+    edit_source_rows(&mut document, &mut retained);
+
+    // The final full calculation is the truth the incremental one matched.
+    assert_eq!(retained.outcome(), calculate_complete(&document));
+}
+
+fn incremental_calculation_document() -> Document {
+    with_result(
+        document(),
+        conditional(
             ConditionalAggregate::Sum(column("plan", "reserve")),
             vec![
                 cell_criterion("category", "criterion_text"),
                 cell_criterion("active", "criterion_bool"),
                 cell_criterion("due", "criterion_date"),
             ],
-        )),
-    );
-    let (mut retained, _) = RetainedCalculationState::rebuild(&document);
+        ),
+    )
+}
 
+fn edit_and_clear_criteria(document: &mut Document, retained: &mut RetainedCalculationState) {
     // Edit a Text criterion cell: housing → marketing leaves rent (12000) and
     // ads (500) matching the text, and the boolean/date criteria still exclude
     // ads (false) but admit rent.
@@ -844,11 +855,10 @@ fn incremental_calculation_equals_full() {
         Value::Text("marketing".to_owned()),
     );
     update(
-        &mut retained,
-        &document,
+        retained,
+        document,
         &BTreeSet::from([owner("summary", "criterion_text")]),
     );
-    let _ = &document;
 
     // Edit the Boolean criterion cell to false: nothing matches.
     document
@@ -858,8 +868,8 @@ fn incremental_calculation_equals_full() {
         .fields
         .insert(FieldId::from("criterion_bool"), Value::Boolean(false));
     update(
-        &mut retained,
-        &document,
+        retained,
+        document,
         &BTreeSet::from([owner("summary", "criterion_bool")]),
     );
 
@@ -871,12 +881,12 @@ fn incremental_calculation_equals_full() {
         .fields
         .insert(FieldId::from("criterion_date"), date("2026-02-01"));
     update(
-        &mut retained,
-        &document,
+        retained,
+        document,
         &BTreeSet::from([owner("summary", "criterion_date")]),
     );
 
-    // Unset a criterion cell so it is blank, then set it back.
+    // Unset the Date criterion cell so it is blank.
     document
         .entities
         .get_mut("summary")
@@ -884,10 +894,13 @@ fn incremental_calculation_equals_full() {
         .fields
         .remove("criterion_date");
     update(
-        &mut retained,
-        &document,
+        retained,
+        document,
         &BTreeSet::from([owner("summary", "criterion_date")]),
     );
+}
+
+fn restore_criteria(document: &mut Document, retained: &mut RetainedCalculationState) {
     document
         .entities
         .get_mut("summary")
@@ -895,8 +908,8 @@ fn incremental_calculation_equals_full() {
         .fields
         .insert(FieldId::from("criterion_date"), date("2026-02-01"));
     update(
-        &mut retained,
-        &document,
+        retained,
+        document,
         &BTreeSet::from([owner("summary", "criterion_date")]),
     );
     document
@@ -906,11 +919,13 @@ fn incremental_calculation_equals_full() {
         .fields
         .insert(FieldId::from("criterion_bool"), Value::Boolean(true));
     update(
-        &mut retained,
-        &document,
+        retained,
+        document,
         &BTreeSet::from([owner("summary", "criterion_bool")]),
     );
+}
 
+fn edit_source_rows(document: &mut Document, retained: &mut RetainedCalculationState) {
     // Edit a matching Number value.
     document
         .entities
@@ -919,8 +934,8 @@ fn incremental_calculation_equals_full() {
         .fields
         .insert(FieldId::from("reserve"), number(1_000.0));
     update(
-        &mut retained,
-        &document,
+        retained,
+        document,
         &BTreeSet::from([owner("ads", "reserve")]),
     );
 
@@ -931,11 +946,7 @@ fn incremental_calculation_equals_full() {
         .unwrap()
         .fields
         .insert(FieldId::from("due"), date("2026-02-01"));
-    update(
-        &mut retained,
-        &document,
-        &BTreeSet::from([owner("ads", "due")]),
-    );
+    update(retained, document, &BTreeSet::from([owner("ads", "due")]));
 
     // Append a matching row.
     document.entities.insert(
@@ -952,15 +963,12 @@ fn incremental_calculation_equals_full() {
             ],
         ),
     );
-    update(&mut retained, &document, &row_roots(&document, "food"));
+    update(retained, document, &row_roots(document, "food"));
 
     // Remove it again.
-    let roots = row_roots(&document, "food");
+    let roots = row_roots(document, "food");
     document.entities.remove("food");
-    update(&mut retained, &document, &roots);
-
-    // The final full calculation is the truth the incremental one matched.
-    assert_eq!(retained.outcome(), calculate_complete(&document));
+    update(retained, document, &roots);
 }
 
 #[test]
