@@ -429,7 +429,8 @@ fn a_ten_thousand_row_document_opens_at_working_size_only() {
 #[test]
 fn working_size_admits_ten_thousand_rows_and_refuses_the_next() {
     let mut runtime =
-        DesignerRuntime::from_document_working_size(headerless_text_grid(10_000), OCCURRENCE).unwrap();
+        DesignerRuntime::from_document_working_size(headerless_text_grid(10_000), OCCURRENCE)
+            .unwrap();
     assert_eq!(runtime.profile, SessionProfile::WorkingSize);
     let current = revision(&runtime);
     let error = runtime

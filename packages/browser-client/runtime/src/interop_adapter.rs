@@ -2110,7 +2110,11 @@ fn parse_xml(bytes: &[u8]) -> Result<Xml<'_>> {
 
 #[allow(clippy::too_many_lines)] // One XML event state machine and namespace scope.
 fn parse_xml_profile<'a>(bytes: &'a [u8], working: bool, part: Option<&str>) -> Result<Xml<'a>> {
-    let maximum = if working { MAX_WORKING_XML_NODES } else { 100_000 };
+    let maximum = if working {
+        MAX_WORKING_XML_NODES
+    } else {
+        100_000
+    };
     let input = std::str::from_utf8(bytes)
         .map_err(|_| InteropError::Invalid("XML must be UTF-8".into()))?;
     if input.chars().any(|c| {
@@ -5829,7 +5833,9 @@ fn validate_output_collection_bounds(
     let max_total_rows = match profile {
         OutputProfile::Shared => Some(MAX_TOTAL_DATA_ROWS),
         OutputProfile::NativeTables => Some(MAX_NATIVE_TABLES_TOTAL_ROWS),
-        OutputProfile::WorkingSize | OutputProfile::NativeTracker | OutputProfile::TextCapacity => None,
+        OutputProfile::WorkingSize | OutputProfile::NativeTracker | OutputProfile::TextCapacity => {
+            None
+        }
     };
     if let Some(maximum) = max_total_rows {
         let total = workbook

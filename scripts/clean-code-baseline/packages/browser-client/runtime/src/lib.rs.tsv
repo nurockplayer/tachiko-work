@@ -31,7 +31,7 @@ body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::export_projec
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::from_document_profile_baseline	67
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::history_edit	95
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::paste_cell_inputs	161
-body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::publish_commands_with_imported	323
+body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::publish_commands_with_imported	322
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::publish_formula_update_unmapped	82
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::query_distinct_values	84
 body	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::query_fields	66
@@ -46,7 +46,7 @@ body	packages/browser-client/runtime/src/lib.rs	constraint_failure	74
 body	packages/browser-client/runtime/src/lib.rs	decode_project_bundle_for	84
 body	packages/browser-client/runtime/src/lib.rs	designer_lifecycle_profile	89
 body	packages/browser-client/runtime/src/lib.rs	ensure_cheap_entity_profile	67
-body	packages/browser-client/runtime/src/lib.rs	ensure_static_profile	105
+body	packages/browser-client/runtime/src/lib.rs	ensure_static_profile	103
 body	packages/browser-client/runtime/src/lib.rs	formula_failure_projection	110
 body	packages/browser-client/runtime/src/lib.rs	plan_filter	95
 body	packages/browser-client/runtime/src/lib.rs	predicate_matches	63
@@ -74,7 +74,7 @@ branches	packages/browser-client/runtime/src/lib.rs	decode_project_files	15
 branches	packages/browser-client/runtime/src/lib.rs	ensure_capacity_document_identities	15
 branches	packages/browser-client/runtime/src/lib.rs	ensure_cheap_entity_profile	21
 branches	packages/browser-client/runtime/src/lib.rs	ensure_formula_reference_profile	16
-branches	packages/browser-client/runtime/src/lib.rs	ensure_static_profile	15
+branches	packages/browser-client/runtime/src/lib.rs	ensure_static_profile	14
 branches	packages/browser-client/runtime/src/lib.rs	expression_references	13
 branches	packages/browser-client/runtime/src/lib.rs	fill_new_rows	36
 branches	packages/browser-client/runtime/src/lib.rs	map_copy_references	18
@@ -86,7 +86,7 @@ depth	packages/browser-client/runtime/src/lib.rs	ensure_cheap_entity_profile	4
 depth	packages/browser-client/runtime/src/lib.rs	fill_new_rows	5
 depth	packages/browser-client/runtime/src/lib.rs	native_table_row	4
 depth	packages/browser-client/runtime/src/lib.rs	process_wire_request	4
-file	packages/browser-client/runtime/src/lib.rs		12919
+file	packages/browser-client/runtime/src/lib.rs		12914
 inline-test	packages/browser-client/runtime/src/lib.rs	admission_counters[cfg(test)]	25
 inline-test	packages/browser-client/runtime/src/lib.rs	tests[cfg(test)]	2768
 inline-test	packages/browser-client/runtime/src/lib.rs	totals_cache_counters[cfg(test)]	27

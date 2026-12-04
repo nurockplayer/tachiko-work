@@ -7714,10 +7714,9 @@ impl DesignerRuntime {
         };
         let capacity_usage = match &working_edit {
             Some(totals) => {
-                totals.capacity.check(capacity::document_limits(
-                    self.profile, candidate, &totals.capacity,
-                ))?;
-                totals.capacity.clone()
+                let usage = &totals.capacity;
+                usage.check(capacity::document_limits(self.profile, candidate, usage))?;
+                usage.clone()
             }
             None => capacity::check_document_for(candidate, self.profile)?,
         };
@@ -8082,9 +8081,7 @@ impl DesignerRuntime {
     /// current serial.
     fn row_identity_reserve(&self) -> usize {
         match self.profile {
-            SessionProfile::WorkingSize => {
-                capacity::MAX_PLAIN_WORKING_ROWS * 2
-            }
+            SessionProfile::WorkingSize => capacity::MAX_PLAIN_WORKING_ROWS * 2,
             SessionProfile::Ordinary | SessionProfile::TextCapacity => {
                 MAX_TOTAL_ENTITIES + MAX_TABLE_ROWS
             }

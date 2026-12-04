@@ -8,7 +8,11 @@ use crate::capacity::{WORKING_LIMITS, working_row_limit};
 fn plain_sheet(sheet: &SourceSheet) -> bool {
     sheet.has_header
         && sheet.layout.summary_row.is_none()
-        && sheet.rows.iter().flatten().all(|cell| cell.formula.is_none())
+        && sheet
+            .rows
+            .iter()
+            .flatten()
+            .all(|cell| cell.formula.is_none())
 }
 
 pub(super) fn workbook_rows(workbook: &SourceWorkbook) -> usize {
