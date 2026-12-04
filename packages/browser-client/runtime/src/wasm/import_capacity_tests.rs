@@ -32,9 +32,10 @@ fn column(index: usize) -> String {
     }
 }
 
-// Start from a real exported package, then replace its geometry without asking
-// the bounded exporter to generate a workbook it is required to refuse.
-#[allow(clippy::format_push_string)] // Small, deliberately oversized XML test inputs.
+#[allow(
+    clippy::format_push_string,
+    reason = "Formatted worksheet XML replaces geometry in an exported package to test source limits beyond the bounded exporter's profile."
+)]
 fn source_xlsx(sheets: usize, columns: usize, rows: usize, extra: bool, formulas: bool) -> Vec<u8> {
     let book = import_csv(b"Name\nvalue\n", &ImportOptions::default()).unwrap();
     let bytes = export_xlsx(&book).unwrap();
@@ -429,9 +430,10 @@ fn malformed_geometry_remains_invalid_project() {
     }
 }
 
-// Generate package XML directly so the bounded output encoder is never asked
-// to create an input outside its own profile.
-#[allow(clippy::format_push_string)]
+#[allow(
+    clippy::format_push_string,
+    reason = "Formatted worksheet XML controls geometry and cell population for working-size refusal fixtures beyond the bounded exporter's profile."
+)]
 fn working_xlsx(rows: usize, columns: usize, populated: usize, formulas: bool) -> Vec<u8> {
     let template = source_xlsx(1, 1, 1, false, false);
     let mut archive = ZipArchive::new(Cursor::new(template)).unwrap();
