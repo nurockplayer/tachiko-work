@@ -6,6 +6,7 @@ mod decimal_carry;
 mod failed_reference_columns;
 mod lookup;
 mod lookup_key;
+mod pending_branches;
 mod sum_partials;
 mod typed_functions;
 
@@ -460,22 +461,9 @@ impl<V: ValueStore> Evaluation<'_, V> {
                     condition,
                     then_value,
                     else_value,
-                } => {
-                    pending.push(condition);
-                    match self.condition(condition) {
-                        Ok(true) => pending.push(then_value),
-                        Ok(false) => pending.push(else_value),
-                        Err(_) => {}
-                    }
-                }
+                } => self.queue_if(condition, then_value, else_value, &mut pending),
                 Expression::IfError { value, fallback } => {
-                    pending.push(value);
-                    if self
-                        .calculated(value)
-                        .is_err_and(|failure| super::cell_failure::is_catchable(&failure))
-                    {
-                        pending.push(fallback);
-                    }
+                    self.queue_if_error(value, fallback, &mut pending);
                 }
                 // ISBLANK observes presence, not the referenced calculated value.
                 Expression::IsBlank(_) => {}
