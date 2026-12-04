@@ -24,6 +24,7 @@ pub struct AuthoredFormulaInput {
 }
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub(super) struct FormulaHistoryEdit {
     target: FieldTarget,
     source: String,

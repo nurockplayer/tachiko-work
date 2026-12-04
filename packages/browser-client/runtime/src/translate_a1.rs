@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use tachiko_formula_engine::{bind_expression, parse_expression, project_expression};
+use tachiko_workspace_engine::formula_operations::FormulaUpdateRequest;
 use tachiko_workspace_engine::patch_lifecycle::{ProposalId, SemanticRevision, TrustedInstant};
 use tachiko_workspace_engine::{Document, FieldRef, FieldType, RangeAggregateFunction, Value};
 
@@ -15,8 +16,7 @@ use crate::interop_document::{
     stored_a1_span, vertical_a1_range,
 };
 use crate::{
-    DesignerError, DesignerRuntime, FormulaUpdateRequest, constraint_failure, designer_lifecycle,
-    designer_preview,
+    DesignerError, DesignerRuntime, constraint_failure, designer_lifecycle, designer_preview,
 };
 pub(super) use authored_grid::bound_grid_expression;
 use authored_grid::{render_grid, translate_grid_source};
