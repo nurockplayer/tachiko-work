@@ -153,9 +153,13 @@ fn invoice_metadata_above_the_separator_is_kept_as_title_material() {
     for (columns, lead, bytes) in invoices() {
         let workbook = import_xlsx_with(&bytes, &ImportOptions::default()).unwrap();
         let sheet = &workbook.sheets[0];
-        assert_eq!(sheet.layout.rows_above_header, lead);
+        assert_eq!(sheet.layout.rows_above_header, u32::try_from(lead).unwrap());
         assert_eq!(
-            sheet.columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>(),
+            sheet
+                .columns
+                .iter()
+                .map(|column| column.name.as_str())
+                .collect::<Vec<_>>(),
             columns
         );
         assert_eq!(sheet.rows, records(columns.len()));

@@ -1,6 +1,5 @@
 use tachiko_designer_runtime::interop_adapter::{
-    SourceCell, SourceColumn, SourceLayout, SourceSheet, SourceValue, SourceWorkbook,
-    export_xlsx,
+    SourceCell, SourceColumn, SourceLayout, SourceSheet, SourceValue, SourceWorkbook, export_xlsx,
 };
 
 pub(super) fn text(value: &str) -> SourceCell {
