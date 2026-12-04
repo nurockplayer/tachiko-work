@@ -44,7 +44,9 @@ fn time_formats_render_day_fractions() {
 
 #[test]
 fn minute_time_formats_round_seconds_before_hiding_them() {
-    use tachiko_workspace_engine::TimeFormatPattern::{ClockMinutes, ElapsedMinutes, ElapsedSeconds};
+    use tachiko_workspace_engine::TimeFormatPattern::{
+        ClockMinutes, ElapsedMinutes, ElapsedSeconds,
+    };
 
     for (pattern, seconds, expected) in [
         (ClockMinutes, 3630.0, "1:00"),
@@ -59,7 +61,10 @@ fn minute_time_formats_round_seconds_before_hiding_them() {
         (ElapsedSeconds, -0.1, "0:00:00"),
     ] {
         assert_eq!(
-            format_number(seconds / 86400.0, Some(&crate::number_format_tests::time_format(pattern))),
+            format_number(
+                seconds / 86400.0,
+                Some(&crate::number_format_tests::time_format(pattern))
+            ),
             expected,
             "{pattern:?} at {seconds} seconds"
         );

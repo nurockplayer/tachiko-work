@@ -98,7 +98,9 @@ fn auto_time_table() -> (DesignerRuntime, String, FieldTarget) {
     .unwrap();
     let collection = runtime.collection_specs.keys().next().unwrap().clone();
     let revision = runtime.current_revision().to_owned();
-    runtime.insert_row((None, 1), &revision, &collection, &[]).unwrap();
+    runtime
+        .insert_row((None, 1), &revision, &collection, &[])
+        .unwrap();
     let table = runtime.query_table(&collection).unwrap();
     let target = FieldTarget {
         field: table.columns[0].id.clone(),
@@ -108,7 +110,10 @@ fn auto_time_table() -> (DesignerRuntime, String, FieldTarget) {
 }
 
 fn auto_time(input: &str) -> ScalarEditInput {
-    ScalarEditInput::Auto { input: input.into(), date_order: None }
+    ScalarEditInput::Auto {
+        input: input.into(),
+        date_order: None,
+    }
 }
 
 fn set_time_cell(
@@ -129,43 +134,68 @@ fn set_time_cell(
 #[test]
 fn time_format_entry_into_auto_stores_a_number() {
     let (mut runtime, collection, target) = auto_time_table();
-    set(&mut runtime, &collection, &target.field, Some(time_format(TimeFormatPattern::PaddedClockMinutes))).unwrap();
-    runtime.handle(DesignerRequest::EditScalar {
-        expected_revision: runtime.current_revision().into(),
-        target,
-        input: auto_time("9:00"),
-    }).unwrap();
+    set(
+        &mut runtime,
+        &collection,
+        &target.field,
+        Some(time_format(TimeFormatPattern::PaddedClockMinutes)),
+    )
+    .unwrap();
+    runtime
+        .handle(DesignerRequest::EditScalar {
+            expected_revision: runtime.current_revision().into(),
+            target,
+            input: auto_time("9:00"),
+        })
+        .unwrap();
     assert_time_cell(&mut runtime, &collection, 0.375, "09:00");
 }
 
 #[test]
 fn time_format_positional_paste_and_write_resolve_cell_over_column() {
     let (mut runtime, collection, target) = auto_time_table();
-    set(&mut runtime, &collection, &target.field, Some(time_format(TimeFormatPattern::PaddedClockMinutes))).unwrap();
+    set(
+        &mut runtime,
+        &collection,
+        &target.field,
+        Some(time_format(TimeFormatPattern::PaddedClockMinutes)),
+    )
+    .unwrap();
     for has_override in [false, true] {
         if has_override {
-            set_time_cell(&mut runtime, &collection, &target, time_format(TimeFormatPattern::ElapsedSeconds)).unwrap();
+            set_time_cell(
+                &mut runtime,
+                &collection,
+                &target,
+                time_format(TimeFormatPattern::ElapsedSeconds),
+            )
+            .unwrap();
         }
-        let (paste, paste_value, paste_display, write, write_value, write_display) = if has_override {
+        let (paste, paste_value, paste_display, write, write_value, write_display) = if has_override
+        {
             ("30:00", 1.25, "30:00:00", "36:00", 1.5, "36:00:00")
         } else {
             ("9:00", 0.375, "09:00", "12:00", 0.5, "12:00")
         };
-        runtime.handle(DesignerRequest::PasteCellsAt {
-            expected_revision: runtime.current_revision().into(),
-            collection: collection.clone(),
-            row: 1,
-            column: 1,
-            rows: vec![vec![paste.into()]],
-        }).unwrap();
+        runtime
+            .handle(DesignerRequest::PasteCellsAt {
+                expected_revision: runtime.current_revision().into(),
+                collection: collection.clone(),
+                row: 1,
+                column: 1,
+                rows: vec![vec![paste.into()]],
+            })
+            .unwrap();
         assert_time_cell(&mut runtime, &collection, paste_value, paste_display);
-        runtime.handle(DesignerRequest::WriteCellAt {
-            expected_revision: runtime.current_revision().into(),
-            collection: collection.clone(),
-            row: 1,
-            column: 1,
-            input: auto_time(write),
-        }).unwrap();
+        runtime
+            .handle(DesignerRequest::WriteCellAt {
+                expected_revision: runtime.current_revision().into(),
+                collection: collection.clone(),
+                row: 1,
+                column: 1,
+                input: auto_time(write),
+            })
+            .unwrap();
         assert_time_cell(&mut runtime, &collection, write_value, write_display);
     }
 }
@@ -181,12 +211,20 @@ fn time_format_options_are_refused_at_both_layers() {
             ..time_format(TimeFormatPattern::ElapsedMinutes)
         };
         for result in [
-            set(&mut runtime, &collection, &target.field, Some(invalid.clone())),
+            set(
+                &mut runtime,
+                &collection,
+                &target.field,
+                Some(invalid.clone()),
+            ),
             set_time_cell(&mut runtime, &collection, &target, invalid),
         ] {
-            assert!(matches!(result, Err(DesignerError::InvalidNumberFormat {
-                source: NumberFormatError::InvalidTimeOptions,
-            })));
+            assert!(matches!(
+                result,
+                Err(DesignerError::InvalidNumberFormat {
+                    source: NumberFormatError::InvalidTimeOptions,
+                })
+            ));
         }
         assert_eq!(runtime.current_revision(), revision);
     }

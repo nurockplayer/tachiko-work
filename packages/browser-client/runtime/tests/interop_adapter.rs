@@ -1,12 +1,12 @@
 use std::io::{Cursor, Read, Write};
-use tachiko_designer_runtime::{ImportFieldType, ImportSelection, import_workbook};
 use tachiko_designer_runtime::interop_adapter::{
     CellStyle, FidelityCategory, ImportOptions, MAX_COLUMNS, MAX_DATA_ROWS, MAX_EXPANDED_BYTES,
     MAX_FORMULAS, MAX_SHEETS, MAX_SOURCE_BYTES, MAX_TOTAL_DATA_ROWS, MAX_ZIP_ENTRIES, SourceValue,
     SourceWorkbook, export_csv, export_xlsx, import_csv, import_xlsx,
 };
-use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+use tachiko_designer_runtime::{ImportFieldType, ImportSelection, import_workbook};
 use tachiko_workspace_engine::{NumberFormat, NumberFormatKind, TimeFormatPattern};
+use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 fn time_style(pattern: TimeFormatPattern) -> NumberFormat {
     NumberFormat {
@@ -21,7 +21,9 @@ fn number_cells(cells: &mut [tachiko_designer_runtime::interop_adapter::SourceCe
         let SourceValue::Text { value } = &cell.value else {
             panic!("expected a CSV field");
         };
-        cell.value = SourceValue::Number { value: value.parse().unwrap() };
+        cell.value = SourceValue::Number {
+            value: value.parse().unwrap(),
+        };
     }
 }
 
@@ -55,7 +57,11 @@ fn timesheet_xlsx() -> Vec<u8> {
 #[test]
 fn timesheet_import_keeps_elapsed_format_and_binds_excel_arithmetic() {
     let source = import_xlsx(&timesheet_xlsx()).unwrap();
-    assert!(!source.ledger.iter().any(|f| f.blocking), "{:?}", source.ledger);
+    assert!(
+        !source.ledger.iter().any(|f| f.blocking),
+        "{:?}",
+        source.ledger
+    );
     let elapsed = Some(time_style(TimeFormatPattern::ElapsedMinutes));
     assert_eq!(source.sheets[0].columns[5].number_format, elapsed);
     let mut types = vec![ImportFieldType::Number; 7];
@@ -65,13 +71,11 @@ fn timesheet_import_keeps_elapsed_format_and_binds_excel_arithmetic() {
         column_types: vec![types],
         extra_columns: vec![vec![]],
     };
-    let (mut runtime, imported) = import_workbook(
-        &source,
-        &selection,
-        "00000000-0000-4000-8000-000000000000",
-    )
-    .unwrap();
-    let projected = runtime.export_workbook("resident/0", &imported.metadata).unwrap();
+    let (runtime, imported) =
+        import_workbook(&source, &selection, "00000000-0000-4000-8000-000000000000").unwrap();
+    let projected = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
     assert_eq!(projected.sheets[0].columns[5].number_format, elapsed);
     for (row, expected) in projected.sheets[0].rows.iter().zip([7.5, 8.75]) {
         assert!(row[5].formula.is_some() && row[6].formula.is_some());
@@ -89,7 +93,13 @@ fn timesheet_time_styles_and_serials_round_trip() {
     use TimeFormatPattern::{
         ClockMinutes, ClockSeconds, ElapsedMinutes, ElapsedSeconds, PaddedClockMinutes,
     };
-    let formats = [ClockMinutes, PaddedClockMinutes, ClockSeconds, ElapsedMinutes, ElapsedSeconds];
+    let formats = [
+        ClockMinutes,
+        PaddedClockMinutes,
+        ClockSeconds,
+        ElapsedMinutes,
+        ElapsedSeconds,
+    ];
     let mut source = import_csv(
         b"A,B,C,D,E\n0.375,0.5,0.625,1.125,-1.25\n",
         &ImportOptions::default(),
@@ -107,12 +117,22 @@ fn timesheet_time_styles_and_serials_round_trip() {
     let bytes = export_xlsx(&source).unwrap();
     let styles = part_text(&bytes, "xl/styles.xml");
     let reopened = import_xlsx(&bytes).unwrap();
-    assert!(!reopened.ledger.iter().any(|f| f.blocking), "{:?}", reopened.ledger);
+    assert!(
+        !reopened.ledger.iter().any(|f| f.blocking),
+        "{:?}",
+        reopened.ledger
+    );
     let actual = &reopened.sheets[0];
     for (index, pattern) in formats.into_iter().enumerate() {
         assert!(styles.contains(&format!("formatCode=\"{}\"", pattern.as_str())));
-        assert_eq!(actual.rows[0][index].value, source.sheets[0].rows[0][index].value);
-        assert_eq!(actual.columns[index].number_format, Some(time_style(pattern)));
+        assert_eq!(
+            actual.rows[0][index].value,
+            source.sheets[0].rows[0][index].value
+        );
+        assert_eq!(
+            actual.columns[index].number_format,
+            Some(time_style(pattern))
+        );
     }
 }
 fn simple() -> SourceWorkbook {
