@@ -1,5 +1,4 @@
 rule	path	item	ceiling
-body	crates/formula-engine/src/parser.rs	format_unbound_expression	103
 body	crates/formula-engine/src/parser.rs	push_children	87
 branches	crates/formula-engine/src/parser.rs	format_unbound_expression	26
-file	crates/formula-engine/src/parser.rs		1076
+file	crates/formula-engine/src/parser.rs		1074

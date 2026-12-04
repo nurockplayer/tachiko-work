@@ -224,17 +224,12 @@ pub fn validate_unbound_expression_structure(
 
 /// Render an unbound expression in deterministic copy/paste-safe syntax.
 #[must_use]
-#[allow(clippy::too_many_lines, reason = "One arm per AST variant")]
 pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
     match expression {
         UnboundExpression::Number(number) => format_number(*number),
-        UnboundExpression::Reference(reference) => {
-            format!("[{}.{}]", reference.entity, reference.field)
-        }
+        UnboundExpression::Reference(reference) => format_reference(reference, false),
         UnboundExpression::DeletedReference => DELETED_REFERENCE.to_owned(),
-        UnboundExpression::AnchoredReference(reference) => {
-            format!("[{}.${}]", reference.entity, reference.field)
-        }
+        UnboundExpression::AnchoredReference(reference) => format_reference(reference, true),
         UnboundExpression::SameRowReference(field)
         | UnboundExpression::AnchoredSameRowReference(field) => {
             let anchored = matches!(expression, UnboundExpression::AnchoredSameRowReference(_));
@@ -253,32 +248,13 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
             key_column,
             result_column,
             if_missing,
-        } => {
-            let fallback = if_missing
-                .as_deref()
-                .map(|value| format!(", {}", format_unbound_expression(value)))
-                .unwrap_or_default();
-            format!(
-                "LOOKUP({}, {}, {}{fallback})",
-                format_unbound_expression(key),
-                format_column(key_column),
-                format_column(result_column)
-            )
-        }
+        } => format_lookup(key, key_column, result_column, if_missing.as_deref()),
         UnboundExpression::Add { left, right } => format_binary(left, "+", right),
         UnboundExpression::Subtract { left, right } => format_binary(left, "-", right),
         UnboundExpression::Multiply { left, right } => format_binary(left, "*", right),
         UnboundExpression::Divide { left, right } => format_binary(left, "/", right),
-        UnboundExpression::Minimum { left, right } => format!(
-            "min({}, {})",
-            format_unbound_expression(left),
-            format_unbound_expression(right)
-        ),
-        UnboundExpression::Maximum { left, right } => format!(
-            "max({}, {})",
-            format_unbound_expression(left),
-            format_unbound_expression(right)
-        ),
+        UnboundExpression::Minimum { left, right } => format_pair("min", left, right),
+        UnboundExpression::Maximum { left, right } => format_pair("max", left, right),
         UnboundExpression::Compare {
             operator,
             left,
@@ -288,36 +264,15 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
             condition,
             then_value,
             else_value,
-        } => format!(
-            "IF({}, {}, {})",
-            format_unbound_expression(condition),
-            format_unbound_expression(then_value),
-            format_unbound_expression(else_value)
-        ),
+        } => format_if(condition, then_value, else_value),
         UnboundExpression::And(arguments) => format_function("AND", arguments),
         UnboundExpression::Or(arguments) => format_function("OR", arguments),
         UnboundExpression::Not(value) => format_unary("NOT", value),
-        UnboundExpression::Round { value, digits } => format!(
-            "ROUND({}, {})",
-            format_unbound_expression(value),
-            format_unbound_expression(digits)
-        ),
-        UnboundExpression::IfError { value, fallback } => format!(
-            "IFERROR({}, {})",
-            format_unbound_expression(value),
-            format_unbound_expression(fallback)
-        ),
+        UnboundExpression::Round { value, digits } => format_pair("ROUND", value, digits),
+        UnboundExpression::IfError { value, fallback } => format_pair("IFERROR", value, fallback),
         UnboundExpression::Abs(value) => format_unary("ABS", value),
-        UnboundExpression::RoundUp { value, digits } => format!(
-            "ROUNDUP({}, {})",
-            format_unbound_expression(value),
-            format_unbound_expression(digits)
-        ),
-        UnboundExpression::RoundDown { value, digits } => format!(
-            "ROUNDDOWN({}, {})",
-            format_unbound_expression(value),
-            format_unbound_expression(digits)
-        ),
+        UnboundExpression::RoundUp { value, digits } => format_pair("ROUNDUP", value, digits),
+        UnboundExpression::RoundDown { value, digits } => format_pair("ROUNDDOWN", value, digits),
         UnboundExpression::DatePart { .. }
         | UnboundExpression::Weekday { .. }
         | UnboundExpression::Days { .. }
@@ -327,6 +282,41 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
         | UnboundExpression::RangeAggregate { .. }
         | UnboundExpression::IsBlank(_) => extended_call::format_typed(expression),
     }
+}
+
+fn format_reference(reference: &FieldAddress, anchored: bool) -> String {
+    let anchor = if anchored { "$" } else { "" };
+    format!("[{}.{anchor}{}]", reference.entity, reference.field)
+}
+
+fn format_lookup(
+    key: &UnboundExpression,
+    key_column: &ColumnAddress,
+    result_column: &ColumnAddress,
+    if_missing: Option<&UnboundExpression>,
+) -> String {
+    let fallback = if_missing
+        .map(|value| format!(", {}", format_unbound_expression(value)))
+        .unwrap_or_default();
+    format!(
+        "LOOKUP({}, {}, {}{fallback})",
+        format_unbound_expression(key),
+        format_column(key_column),
+        format_column(result_column)
+    )
+}
+
+fn format_if(
+    condition: &UnboundExpression,
+    then_value: &UnboundExpression,
+    else_value: &UnboundExpression,
+) -> String {
+    format!(
+        "IF({}, {}, {})",
+        format_unbound_expression(condition),
+        format_unbound_expression(then_value),
+        format_unbound_expression(else_value)
+    )
 }
 
 /// Build the bound-shape node, defaulting a single-criterion value column to
@@ -420,6 +410,14 @@ fn format_function(name: &str, arguments: &[UnboundExpression]) -> String {
 
 fn format_unary(name: &str, value: &UnboundExpression) -> String {
     format!("{name}({})", format_unbound_expression(value))
+}
+
+fn format_pair(name: &str, first: &UnboundExpression, second: &UnboundExpression) -> String {
+    format!(
+        "{name}({}, {})",
+        format_unbound_expression(first),
+        format_unbound_expression(second)
+    )
 }
 
 fn format_binary(left: &UnboundExpression, operator: &str, right: &UnboundExpression) -> String {
