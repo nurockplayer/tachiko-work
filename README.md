@@ -2,25 +2,23 @@
 
 **An open engine for user-owned data, formulas, and rules.**
 
-Tachiko's [mission](docs/vision/mission.md#product-adoption-and-strategic-levels)
-is to reduce dependence on Microsoft Office and OOXML through products people
-choose because they work better. Work supplies the shared foundation;
-Tachiko Sheet supplies the first major spreadsheet experience. Familiar daily
-workflows, practical interoperability, and semantic/AI capabilities serve that
-same goal, not competing product identities.
+Tachiko Work is the client-neutral semantic foundation for open, user-owned
+productivity tools. Its Rust engine makes data, formulas, and rules portable
+across clients and gives people and AI explicit operations to inspect and
+propose changes. [Tachiko Sheet](https://github.com/nurockplayer/tachiko-sheet)
+is the first major client and owns the spreadsheet interface. Practical Excel
+interoperability lets users migrate progressively. See the
+[mission](docs/vision/mission.md#product-adoption-and-strategic-levels) and
+[Product Constitution](docs/vision/product-constitution.md).
 
 When important work is scattered across spreadsheets and scripts, it is hard to
 know what a change will break. Tachiko Work makes those relationships explicit:
 change a value, inspect its effects, and validate the result. Different tools can
 use the same rules instead of rebuilding them.
 
-The goal is work that people, software, and AI can understand, review, and carry
-between tools.
-
-**Today: developer-facing pre-alpha.** This repository provides the Rust engine,
-CLI, and experimental browser-client kit.
-[Tachiko Sheet](https://github.com/nurockplayer/tachiko-sheet) owns the spreadsheet
-interface. Work is not a finished Excel replacement.
+**Workspace version 1.0.0.** The source includes the Rust engine, CLI, and
+browser-client kit. There is no GitHub Release yet. The first release and its
+distribution pipeline are being prepared separately.
 
 ## See the value
 
@@ -29,9 +27,9 @@ In the included game-balance example, increasing a sword's damage from **36 to
 shows both changes in a semantic diff, and rejects an attack interval of zero
 rather than saving a broken result.
 
-That is the foundation: typed data and references, deterministic formulas,
-validation, and meaningful diff/merge. Game balance is the first proving ground,
-not the limit of the [product vision](docs/vision/product-constitution.md).
+The example uses typed data and references, deterministic formulas,
+validation, and semantic diff/merge. Game balance is the first proving ground
+for capabilities shared with other clients.
 Neither a hosted AI service nor a Git workflow is required to use the engine.
 
 ## Try the CLI
@@ -62,12 +60,11 @@ rejection, export, and optional Git/CI review.
 | Understand the whole project or work as an AI agent | [Three-minute engineering map](ARCHITECTURE.md) |
 | Find the authoritative answer to a specific question | [Documentation by task](docs/README.md) |
 | Build, test, or contribute | [CONTRIBUTING](CONTRIBUTING.md); agents also read [AGENTS](AGENTS.md) |
-| Integrate a browser client | [Experimental producer boundary](packages/browser-client/README.md) |
+| Integrate a browser client | [Browser-client kit](packages/browser-client/README.md) |
 | See direction and active work | [Roadmap](ROADMAP.md) · [Live campaign handoff](https://github.com/nurockplayer/tachiko-work/issues/374) |
 
-Full Office compatibility, hosted realtime collaboration, and a stable public
-SDK are not current product promises. Source availability is not a claim that a
-particular client or release supports every engine capability.
+See the [roadmap](ROADMAP.md) for the 1.0 source scope and v1.1 work. The
+browser-client kit has its own producer qualification and compatibility boundary.
 
 Code is dual-licensed under [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT).
 See [SECURITY](SECURITY.md) for reporting vulnerabilities and
