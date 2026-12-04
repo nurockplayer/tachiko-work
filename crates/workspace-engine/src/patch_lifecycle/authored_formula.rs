@@ -73,9 +73,9 @@ pub(super) fn invalidate_layout_changes(
     if candidate.authored_formulas.is_empty() || !commands.iter().any(changes_layout) {
         return;
     }
+    let mut records = std::mem::take(&mut candidate.authored_formulas);
     let before = Layout::new(base);
     let after = Layout::new(candidate);
-    let mut records = std::mem::take(&mut candidate.authored_formulas);
     records.retain(|entity, formulas| {
         formulas.retain(|field, _| {
             let target = FieldRef::new(entity.clone(), field.clone());

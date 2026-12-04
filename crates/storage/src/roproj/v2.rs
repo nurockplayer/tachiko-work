@@ -741,6 +741,7 @@ impl UnorderedRoProjectV2 {
             schemas,
             entities,
             keyed_grouped_sum_definitions,
+            authored_formulas: BTreeMap::new(),
         })
     }
 }
