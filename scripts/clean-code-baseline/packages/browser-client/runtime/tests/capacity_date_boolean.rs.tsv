@@ -1,2 +1,0 @@
-rule	path	item	ceiling
-reason	packages/browser-client/runtime/tests/capacity_date_boolean.rs	typed_6304_by_4_complete_lifecycle allow(clippy::too_many_lines)	1
