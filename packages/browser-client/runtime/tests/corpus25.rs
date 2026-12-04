@@ -141,7 +141,10 @@ fn edit_units(host: &mut DesignerHost, collection: &Value, revision: &mut Value,
             "collection": collection, "start": row - 1, "count": 1,
         }));
         let expected = if action == "undo" { row % 401 } else { 999 };
-        assert_eq!(window["rows"][0]["fields"][1]["stored"]["value"], expected);
+        assert_eq!(
+            window["rows"][0]["fields"][1]["stored"]["value"].as_f64(),
+            Some(f64::from(expected))
+        );
     }
 }
 
@@ -168,7 +171,7 @@ fn check_xlsx(host: &mut DesignerHost, bytes: &[u8]) {
     for (row, actual) in (1..=ROWS).zip(rows) {
         assert_eq!(actual.as_array().unwrap().len(), 3);
         for (cell, expected) in actual.as_array().unwrap().iter().zip([
-            json!(format!("STK-{row:05}")), json!(expected_units(row)), json!(zone(row)),
+            json!(format!("STK-{row:05}")), json!(f64::from(expected_units(row))), json!(zone(row)),
         ]) {
             assert_eq!(cell["value"]["value"], expected, "row {row}");
         }
