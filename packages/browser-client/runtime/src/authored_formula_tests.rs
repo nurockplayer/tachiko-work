@@ -33,7 +33,7 @@ impl Grid {
         let table = self.runtime.query_table(&self.collection).unwrap();
         TranslateA1FormulaInput {
             expected_revision: self.runtime.current_revision().into(),
-            collection_id: self.collection.clone(),
+            collection_id: table.collection.id,
             row_entity_id: table.rows.last().unwrap().id.clone(),
             target_field_id: table.columns.last().unwrap().id.clone(),
             text: text.into(),
