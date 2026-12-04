@@ -1104,8 +1104,60 @@ fn grant_terminal_dependency_query(lifecycle: &mut PatchLifecycle) {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Narrow impact disclosure denial followed by authorized review.
 fn formula_impact_requires_query_for_unchanged_calculation_operand() {
+    let original = division_document();
+    let mut lifecycle = setup(true, false, false);
+    grant_narrow_impact_review(&mut lifecycle);
+    let id = propose(
+        &mut lifecycle,
+        &original,
+        "r1",
+        "narrow-formula-impact",
+        SemanticPatchBody::command(SemanticCommand::set_field_value(
+            FieldRef::new("entity", "field"),
+            Value::Number(Number::new(9.0).unwrap()),
+        )),
+    )
+    .unwrap();
+    assert!(matches!(
+        lifecycle.preview_v2(
+            &scope(),
+            &original,
+            &rev("r1"),
+            &id,
+            &"editor".into(),
+            TrustedInstant::new(10),
+        ),
+        Err(PatchLifecycleError::DisclosureDenied)
+    ));
+
+    grant_unchanged_operand_query(&mut lifecycle);
+    let preview = lifecycle
+        .preview_v2(
+            &scope(),
+            &original,
+            &rev("r1"),
+            &id,
+            &"editor".into(),
+            TrustedInstant::new(10),
+        )
+        .unwrap();
+    assert_eq!(preview.formula_impacts.len(), 1);
+    assert_eq!(
+        preview.formula_impacts[0].field,
+        FieldRef::new("entity", "result")
+    );
+    assert_eq!(
+        preview.formula_impacts[0].before,
+        tachiko_formula_engine::CalculatedValue::Number(Number::new(3.5).unwrap())
+    );
+    assert_eq!(
+        preview.formula_impacts[0].after,
+        tachiko_formula_engine::CalculatedValue::Number(Number::new(4.5).unwrap())
+    );
+}
+
+fn division_document() -> Document {
     let mut original = document(7.0);
     original
         .schemas
@@ -1139,8 +1191,10 @@ fn formula_impact_requires_query_for_unchanged_calculation_operand() {
             right: Box::new(Expression::Reference(FieldRef::new("entity", "interval"))),
         }),
     );
+    original
+}
 
-    let mut lifecycle = setup(true, false, false);
+fn grant_narrow_impact_review(lifecycle: &mut PatchLifecycle) {
     lifecycle
         .provision_grant(Grant::new(
             "narrow-impact-review".into(),
@@ -1174,29 +1228,9 @@ fn formula_impact_requires_query_for_unchanged_calculation_operand() {
             None,
         ))
         .unwrap();
-    let id = propose(
-        &mut lifecycle,
-        &original,
-        "r1",
-        "narrow-formula-impact",
-        SemanticPatchBody::command(SemanticCommand::set_field_value(
-            FieldRef::new("entity", "field"),
-            Value::Number(Number::new(9.0).unwrap()),
-        )),
-    )
-    .unwrap();
-    assert!(matches!(
-        lifecycle.preview_v2(
-            &scope(),
-            &original,
-            &rev("r1"),
-            &id,
-            &"editor".into(),
-            TrustedInstant::new(10),
-        ),
-        Err(PatchLifecycleError::DisclosureDenied)
-    ));
+}
 
+fn grant_unchanged_operand_query(lifecycle: &mut PatchLifecycle) {
     lifecycle
         .provision_grant(Grant::new(
             "unchanged-operand-query".into(),
@@ -1213,27 +1247,4 @@ fn formula_impact_requires_query_for_unchanged_calculation_operand() {
             None,
         ))
         .unwrap();
-    let preview = lifecycle
-        .preview_v2(
-            &scope(),
-            &original,
-            &rev("r1"),
-            &id,
-            &"editor".into(),
-            TrustedInstant::new(10),
-        )
-        .unwrap();
-    assert_eq!(preview.formula_impacts.len(), 1);
-    assert_eq!(
-        preview.formula_impacts[0].field,
-        FieldRef::new("entity", "result")
-    );
-    assert_eq!(
-        preview.formula_impacts[0].before,
-        tachiko_formula_engine::CalculatedValue::Number(Number::new(3.5).unwrap())
-    );
-    assert_eq!(
-        preview.formula_impacts[0].after,
-        tachiko_formula_engine::CalculatedValue::Number(Number::new(4.5).unwrap())
-    );
 }
