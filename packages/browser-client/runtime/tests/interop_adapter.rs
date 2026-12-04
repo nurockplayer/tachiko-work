@@ -1,10 +1,120 @@
 use std::io::{Cursor, Read, Write};
+use tachiko_designer_runtime::{ImportFieldType, ImportSelection, import_workbook};
 use tachiko_designer_runtime::interop_adapter::{
     CellStyle, FidelityCategory, ImportOptions, MAX_COLUMNS, MAX_DATA_ROWS, MAX_EXPANDED_BYTES,
     MAX_FORMULAS, MAX_SHEETS, MAX_SOURCE_BYTES, MAX_TOTAL_DATA_ROWS, MAX_ZIP_ENTRIES, SourceValue,
     SourceWorkbook, export_csv, export_xlsx, import_csv, import_xlsx,
 };
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+use tachiko_workspace_engine::{NumberFormat, NumberFormatKind, TimeFormatPattern};
+
+fn time_style(pattern: TimeFormatPattern) -> NumberFormat {
+    NumberFormat {
+        kind: NumberFormatKind::Time { pattern },
+        decimals: 0,
+        thousands_separator: false,
+    }
+}
+
+fn number_cells(cells: &mut [tachiko_designer_runtime::interop_adapter::SourceCell]) {
+    for cell in cells {
+        let SourceValue::Text { value } = &cell.value else {
+            panic!("expected a CSV field");
+        };
+        cell.value = SourceValue::Number { value: value.parse().unwrap() };
+    }
+}
+
+fn timesheet_xlsx() -> Vec<u8> {
+    let mut book = import_csv(
+        b"Employee,Date,Start,Finish,Break,Hours,Decimal hours\nSato,,0.375,0.7291666666666666,0.04166666666666666,0.3125,7.5\nLin,,0.3541666666666667,0.75,0.03125,0.3645833333333333,8.75\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let sheet = &mut book.sheets[0];
+    sheet.name = "Timesheet".into();
+    for (index, row) in sheet.rows.iter_mut().enumerate() {
+        let excel_row = index + 2;
+        number_cells(&mut row[2..]);
+        row[1].value = SourceValue::Date {
+            value: format!("2026-11-{}", index + 16),
+        };
+        for cell in &mut row[2..5] {
+            cell.style.number_format = Some("0.00".into());
+        }
+        row[5].formula = Some(format!("=D{excel_row}-C{excel_row}-E{excel_row}"));
+        row[5].style.number_format = Some("0.000".into());
+        row[6].formula = Some(format!("=F{excel_row}*24"));
+    }
+    mutate(&export_xlsx(&book).unwrap(), "xl/styles.xml", |xml| {
+        xml.replace("formatCode=\"0.00\"", "formatCode=\"hh:mm\"")
+            .replace("formatCode=\"0.000\"", "formatCode=\"[h]:mm\"")
+    })
+}
+
+#[test]
+fn timesheet_import_keeps_elapsed_format_and_binds_excel_arithmetic() {
+    let source = import_xlsx(&timesheet_xlsx()).unwrap();
+    assert!(!source.ledger.iter().any(|f| f.blocking), "{:?}", source.ledger);
+    let elapsed = Some(time_style(TimeFormatPattern::ElapsedMinutes));
+    assert_eq!(source.sheets[0].columns[5].number_format, elapsed);
+    let mut types = vec![ImportFieldType::Number; 7];
+    types[0] = ImportFieldType::Text;
+    types[1] = ImportFieldType::Date;
+    let selection = ImportSelection {
+        column_types: vec![types],
+        extra_columns: vec![vec![]],
+    };
+    let (mut runtime, imported) = import_workbook(
+        &source,
+        &selection,
+        "00000000-0000-4000-8000-000000000000",
+    )
+    .unwrap();
+    let projected = runtime.export_workbook("resident/0", &imported.metadata).unwrap();
+    assert_eq!(projected.sheets[0].columns[5].number_format, elapsed);
+    for (row, expected) in projected.sheets[0].rows.iter().zip([7.5, 8.75]) {
+        assert!(row[5].formula.is_some() && row[6].formula.is_some());
+        for (cell, expected) in [(&row[5], expected / 24.0), (&row[6], expected)] {
+            let SourceValue::Number { value } = cell.value else {
+                panic!("expected a numeric formula result, got {cell:?}");
+            };
+            assert!((value - expected).abs() < 1e-12, "{cell:?}");
+        }
+    }
+}
+
+#[test]
+fn timesheet_time_styles_and_serials_round_trip() {
+    use TimeFormatPattern::{
+        ClockMinutes, ClockSeconds, ElapsedMinutes, ElapsedSeconds, PaddedClockMinutes,
+    };
+    let formats = [ClockMinutes, PaddedClockMinutes, ClockSeconds, ElapsedMinutes, ElapsedSeconds];
+    let mut source = import_csv(
+        b"A,B,C,D,E\n0.375,0.5,0.625,1.125,-1.25\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let sheet = &mut source.sheets[0];
+    number_cells(&mut sheet.rows[0]);
+    for (index, pattern) in formats.into_iter().enumerate() {
+        if index % 2 == 0 {
+            sheet.columns[index].number_format = Some(time_style(pattern));
+        } else {
+            sheet.rows[0][index].style.number_format = Some(pattern.as_str().into());
+        }
+    }
+    let bytes = export_xlsx(&source).unwrap();
+    let styles = part_text(&bytes, "xl/styles.xml");
+    let reopened = import_xlsx(&bytes).unwrap();
+    assert!(!reopened.ledger.iter().any(|f| f.blocking), "{:?}", reopened.ledger);
+    let actual = &reopened.sheets[0];
+    for (index, pattern) in formats.into_iter().enumerate() {
+        assert!(styles.contains(&format!("formatCode=\"{}\"", pattern.as_str())));
+        assert_eq!(actual.rows[0][index].value, source.sheets[0].rows[0][index].value);
+        assert_eq!(actual.columns[index].number_format, Some(time_style(pattern)));
+    }
+}
 fn simple() -> SourceWorkbook {
     import_csv(b"Name,Amount\nAda,12\n", &ImportOptions::default()).unwrap()
 }
