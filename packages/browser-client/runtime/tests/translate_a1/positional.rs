@@ -216,6 +216,43 @@ fn insert(runtime: &mut Option<DesignerRuntime>, before: Option<&str>, number: &
     checked(runtime, request);
 }
 
+#[test]
+fn recommitting_a_whole_column_lookup_keeps_appended_rows_visible() {
+    let mut runtime = Some(runtime(fixture_document()));
+    checked(
+        &mut runtime,
+        json!({
+            "type": "formula_update", "target": {"entity": "r2", "field": "total"},
+            "source": r#"LOOKUP("needle",[items.name:column],[items.price:column],42)"#,
+        }),
+    );
+    let stored = rows(&mut runtime, &json!({}));
+    let displayed = render(&mut runtime, "r2", &stored);
+    write_formula(
+        &mut runtime,
+        "r2",
+        &format!("={}", displayed.as_str().unwrap()),
+        geometry(&stored),
+    );
+
+    checked(
+        &mut runtime,
+        json!({
+            "type": "insert_row", "collection": "Items",
+            "initializers": [
+                {"field": "name", "input": {"kind": "text", "value": "needle"}},
+                {"field": "qty", "input": {"kind": "number", "input": "0"}},
+                {"field": "price", "input": {"kind": "number", "input": "47"}},
+                {"field": "total", "input": {"kind": "number", "input": "0"}},
+            ],
+        }),
+    );
+    assert_eq!(
+        field_value(&mut runtime, "r2")["value"].as_f64(),
+        Some(47.0)
+    );
+}
+
 fn assert_range(runtime: &mut Option<DesignerRuntime>, text: &str, value: u32) {
     let stored = rows(runtime, &json!({}));
     assert_eq!(render(runtime, "r1", &stored), text);
