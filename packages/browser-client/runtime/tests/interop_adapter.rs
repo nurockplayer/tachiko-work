@@ -1459,30 +1459,42 @@ fn multiple_column_groups_are_all_inspected_and_singleton_duplicates_rejected() 
 fn integral_time_only_formats_respect_the_bounded_number_vocabulary() {
     let mut book = simple();
     book.sheets[0].rows[0][1].value = SourceValue::Number { value: 0.0 };
-    for format in ["h:mm:ss", "[m]", "[mm]"] {
+    for format in ["h:mm AM/PM", "h:mm:ss", "[h]:mm:ss.0", "[m]", "[mm]"] {
         book.sheets[0].rows[0][1].style.number_format = Some(format.into());
+        assert!(
+            export_xlsx(&book)
+                .unwrap_err()
+                .to_string()
+                .contains("Number requires"),
+            "{format}"
+        );
         let bytes = source_with_format(&book);
         let imported = import_xlsx(&bytes).unwrap();
         assert!(
             imported
                 .ledger
                 .iter()
-                .any(|f| f.blocking && f.code == "scalar_mapping_rejected")
+                .any(|f| f.blocking && f.code == "scalar_mapping_rejected"),
+            "{format}: {:?}",
+            imported.ledger
         );
         assert_eq!(imported.sheets[0].rows[0][1].value, SourceValue::Empty);
     }
     book.sheets[0].rows[0][1].style.number_format = None;
     let bytes = export_xlsx(&book).unwrap();
-    for id in 18..=22 {
+    for id in (18..=22).chain(45..=47) {
         let changed = mutate(&bytes, "xl/styles.xml", |s| {
             s.replace(FIRST_DEFAULT_XF, &first_xf_with_format(id))
         });
         let imported = import_xlsx(&changed).unwrap();
         match id {
-            20 => assert_eq!(
-                imported.sheets[0].rows[0][1].value,
-                SourceValue::Number { value: 0.0 }
-            ),
+            20 | 46 => {
+                assert!(!imported.ledger.iter().any(|f| f.blocking), "ID {id}");
+                assert_eq!(
+                    imported.sheets[0].rows[0][1].value,
+                    SourceValue::Number { value: 0.0 }
+                );
+            }
             22 => assert_eq!(
                 imported.sheets[0].rows[0][1].value,
                 SourceValue::Date {
@@ -1494,7 +1506,9 @@ fn integral_time_only_formats_respect_the_bounded_number_vocabulary() {
                     imported
                         .ledger
                         .iter()
-                        .any(|f| f.blocking && f.code == "scalar_mapping_rejected")
+                        .any(|f| f.blocking && f.code == "scalar_mapping_rejected"),
+                    "ID {id}: {:?}",
+                    imported.ledger
                 );
                 assert_eq!(imported.sheets[0].rows[0][1].value, SourceValue::Empty);
             }
