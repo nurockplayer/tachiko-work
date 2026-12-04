@@ -1,0 +1,125 @@
+name: Experimental core-kit snapshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full SHA of a Work main commit with successful push CI
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-kit-snapshot-${{ inputs.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    env:
+      SNAPSHOT_SHA: ${{ inputs.sha }}
+    outputs:
+      exists: ${{ steps.admit.outputs.exists }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require exact main CI or verify an existing immutable snapshot
+        id: admit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/admit-core-kit-snapshot.sh "$SNAPSHOT_SHA"
+
+      - name: Download receipt from the admitted CI run
+        if: ${{ steps.admit.outputs.exists == 'false' && steps.admit.outputs.receipt_id != '' }}
+        id: receipt
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ steps.admit.outputs.receipt_id }}
+          run-id: ${{ steps.admit.outputs.ci_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/main-ci-receipt
+          digest-mismatch: error
+
+      - name: Pin Rust for the exporter
+        if: ${{ steps.admit.outputs.exists == 'false' }}
+        run: bash .github/scripts/pin-core-kit-rust.sh
+
+      - name: Install pnpm
+        if: ${{ steps.admit.outputs.exists == 'false' }}
+        uses: pnpm/setup@a0881977cd8ea73b1ed212236c99ca10dcc80cf4 # v3.1.1
+        with:
+          node-version-file: false
+          version: 12.11.2
+          install: false
+
+      - name: Install Node.js
+        if: ${{ steps.admit.outputs.exists == 'false' }}
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.15.0
+
+      - name: Compare two exports and qualify the exact payload
+        if: ${{ steps.admit.outputs.exists == 'false' }}
+        env:
+          CI_RUN_ID: ${{ steps.admit.outputs.ci_run }}
+          CI_ATTEMPT: ${{ steps.admit.outputs.ci_attempt }}
+          RECEIPT_OUTCOME: ${{ steps.receipt.outcome }}
+        run: |
+          source="${RUNNER_TEMP}/core-kit-source"
+          output="${RUNNER_TEMP}/snapshot"
+          git worktree add --detach "$source" "$SNAPSHOT_SHA"
+          mkdir "$output"
+          bash .github/scripts/build-core-kit-snapshot.sh "$source" "$output"
+          receipt=""
+          if [[ "$RECEIPT_OUTCOME" == success ]]; then
+            receipt="${RUNNER_TEMP}/main-ci-receipt/receipt.json"
+          fi
+          bash .github/scripts/qualify-core-kit-snapshot.sh "$source" "$output" "$receipt"
+
+      - name: Transfer verified assets and receipt to publisher
+        if: ${{ steps.admit.outputs.exists == 'false' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: core-kit-snapshot-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/snapshot/tachiko-core-kit-*.tar.gz
+            ${{ runner.temp }}/snapshot/tachiko-core-kit-*.tar.gz.sha256
+            ${{ runner.temp }}/snapshot/receipt.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: ${{ needs.build.outputs.exists == 'false' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: core-kit-snapshot-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/snapshot
+          digest-mismatch: error
+
+      - name: Verify draft and publish immutable prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPSHOT_SHA: ${{ inputs.sha }}
+        run: bash .github/scripts/publish-core-kit-snapshot.sh publish "$SNAPSHOT_SHA" "${RUNNER_TEMP}/snapshot"

@@ -4,6 +4,9 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Distribute the experimental browser core-kit as immutable, checksummed
+  snapshots for qualified main commit SHAs.
+
 - Display and enter clock times and elapsed hours in Number or Auto cells with
   Work's browser kit. Values remain numeric day fractions and the formats save
   in `.roproj/v4`.

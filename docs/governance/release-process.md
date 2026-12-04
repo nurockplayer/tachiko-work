@@ -199,3 +199,76 @@ runbook with a new tag. If a defect is found after publication, retain the
 original tag and assets, document the defect, and ship a new patch release.
 Mark the affected release as not recommended when appropriate, but preserve its
 artifacts so published checksums and provenance remain truthful.
+
+## Experimental core-kit snapshots
+
+This channel distributes the experimental Work browser kit to consumers that
+pin an exact commit. The release owner confirms license and notice closure and
+enables immutable releases before the first dispatch. A release operator with
+repository administration read access can confirm the setting with
+`gh api repos/nurockplayer/tachiko-work/immutable-releases --jq .enabled`.
+Check that it returns `true` before dispatching.
+
+```sh
+gh workflow run core-kit-snapshot.yml --ref main -f sha="$sha"
+```
+
+Use a full lowercase SHA in main's history with successful main-push
+`ci.yml` at that commit, including the browser release-equivalent and carrier
+aggregate gates. The workflow exports twice with fresh source, Cargo and build
+directories and pins the Rust compiler, Node and pnpm. It compares the complete
+trees and the finished archives. Both manifest digests from the successful CI
+run and attempt must agree with the rebuilt manifest, with matching toolchain
+identity. When that receipt is unavailable or differs, the workflow runs the
+browser, scalar, rectangle and Worker gates on the exact archive candidate.
+
+The publisher checks that `core-kit-$sha` peels to the requested SHA, verifies
+the assets in a draft, then publishes an immutable prerelease with
+`make_latest=false`. A rerun verifies the existing release and its bytes.
+The publisher can complete a partial draft by adding only missing assets after
+checking existing digests. A conflicting tag or asset blocks publication. If
+GitHub denies tag creation with the workflow token, an authorized operator can
+create the tag at the qualified SHA and rerun:
+
+```sh
+git tag "core-kit-$sha" "$sha"
+git push origin "refs/tags/core-kit-$sha"
+```
+
+The two assets are `tachiko-core-kit-$sha.tar.gz` and its `.sha256` sidecar.
+The sidecar has two LF-terminated SHA-256 records for the tarball and
+`core-kit/artifact-manifest.json`, in that order. For consumers:
+
+```sh
+asset="tachiko-core-kit-$sha.tar.gz"
+base="https://github.com/nurockplayer/tachiko-work/releases/download/core-kit-$sha"
+curl -fLO "$base/$asset"
+curl -fLO "$base/$asset.sha256"
+head -n 1 "$asset.sha256" | shasum -a 256 -c
+tar -xzf "$asset"
+shasum -a 256 -c "$asset.sha256"
+```
+
+Extract into a clean directory and check the 25-file inventory and manifest file
+hashes before installing the kit. Work's `tests/consumer-kit/seed/tests/kit.mjs`
+accepts `WORK_CLIENT_KIT` and `WORK_CORE_COMMIT` for this verification. Keep the
+archive and manifest digests in the consumer's reviewed pin. Sheet qualifies
+the bytes with its own product gates, including a new qualification if the
+manifest differs from a previously qualified same-SHA vendored kit.
+
+Before handing off the pin, confirm the release is immutable and verify both
+downloaded assets with `gh release verify-asset "core-kit-$sha" <file>`. Retain
+each published snapshot and an independent copy of its exact assets
+indefinitely. Exclude the namespace from pruning. Never move a snapshot tag,
+replace or delete assets, delete the release, or promote it to a full or latest
+release. If the original locator is lost, restore the exact bytes from the
+recovery copy through a reviewed locator change. Snapshot notes record the SHA,
+gate receipt and experimental scope. Product announcements use the versioned
+release process above.
+
+Run the local packaging check from a clean checkout with the exporter
+toolchain, Python 3.12 or newer, and Node on PATH:
+
+```sh
+tachi-run --local -- nice -n 15 bash .github/scripts/check-core-kit-snapshot.sh
+```

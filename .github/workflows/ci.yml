@@ -122,18 +122,16 @@ jobs:
     name: Browser client release-equivalent gate
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
+    outputs:
+      kit-digest: ${{ steps.core-kit-receipt.outputs.digest }}
+      kit-tools: ${{ steps.core-kit-receipt.outputs.tools }}
     steps:
       - name: Check out repository
         id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Install Rust
-        id: rust
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
-          targets: wasm32-unknown-unknown
+      - name: Pin Rust for the exporter
+        run: bash .github/scripts/pin-core-kit-rust.sh
 
       - name: Cache browser release Rust dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
@@ -151,7 +149,7 @@ jobs:
         id: node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24
+          node-version: 24.15.0
           cache: pnpm
           cache-dependency-path: packages/browser-client/pnpm-lock.yaml
 
@@ -179,7 +177,16 @@ jobs:
           mkdir -p "${evidence}/rectangle/native"
           TACHIKO_RECTANGULAR_EVIDENCE="${evidence}/rectangle/native" \
             TACHIKO_V3_CI_EVIDENCE_ROOT="${RUNNER_TEMP}/date-definition-save-v3" \
+            TACHIKO_CORE_KIT_SMOKE_DIGEST="${evidence}/browser-kit-manifest.sha256" \
             bash scripts/release-check.sh 2>&1 | tee "${evidence}/release-check.log"
+
+      - name: Record browser-smoke kit identity
+        id: core-kit-receipt
+        run: |
+          digest="$(cat "${RUNNER_TEMP}/scalar-carrier-evidence/browser-kit-manifest.sha256")"
+          toolchain="$(bash .github/scripts/core-kit-toolchain.sh | jq -c .)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "tools=$toolchain" >> "$GITHUB_OUTPUT"
 
       - name: Preserve v3 native and Worker acceptance diagnostics
         if: ${{ always() }}
@@ -270,6 +277,8 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     outputs:
+      kit-digest: ${{ steps.rectangle-kit.outputs.digest }}
+      kit-tools: ${{ steps.rectangle-kit.outputs.tools }}
       artifact-name: ${{ steps.artifact-name.outputs.name }}
     steps:
       - name: Identify carrier-foundation artifact
@@ -280,13 +289,8 @@ jobs:
         id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Install Rust
-        id: rust
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
-          targets: wasm32-unknown-unknown
+      - name: Pin Rust for the exporter
+        run: bash .github/scripts/pin-core-kit-rust.sh
 
       - name: Cache browser carrier foundation Rust dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
@@ -304,7 +308,7 @@ jobs:
         id: node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24
+          node-version: 24.15.0
 
       - name: Build exact scalar-carrier WASM evidence
         id: scalar-carrier-build
@@ -382,6 +386,11 @@ jobs:
               "${evidence}/rectangle/kit-wire" "${evidence}/rectangle/fixtures" 2>&1 | tee "${evidence}/rectangle/kit-wire-oracle.log"
             echo 'exported kit WASM independently passed scalar and rectangular ABI proof' >"${evidence}/rectangle/kit-abi-binding.txt"
           fi
+
+          digest="$(cut -d ' ' -f 1 < "${evidence}/rectangle/kit-manifest.sha256")"
+          toolchain="$(bash .github/scripts/core-kit-toolchain.sh | jq -c .)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "tools=$toolchain" >> "$GITHUB_OUTPUT"
 
       - name: Record foundation evidence hashes
         id: foundation-hashes
@@ -583,6 +592,32 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+
+  core-kit-receipt:
+    name: Record main core-kit snapshot receipt
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [browser-client-release-gate, carrier-foundation, carrier-evidence]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Bind both tested kits to the main CI run and attempt
+        env:
+          BROWSER_DIGEST: ${{ needs.browser-client-release-gate.outputs.kit-digest }}
+          BROWSER_TOOLS: ${{ needs.browser-client-release-gate.outputs.kit-tools }}
+          CARRIER_DIGEST: ${{ needs.carrier-foundation.outputs.kit-digest }}
+          CARRIER_TOOLS: ${{ needs.carrier-foundation.outputs.kit-tools }}
+        run: |
+          [[ "$BROWSER_DIGEST" =~ ^[0-9a-f]{64}$ && "$CARRIER_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          jq -n --arg source "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg browser "$BROWSER_DIGEST" --arg carrier "$CARRIER_DIGEST" \
+            --argjson browserTools "$BROWSER_TOOLS" --argjson carrierTools "$CARRIER_TOOLS" \
+            '$ARGS.named' > "${RUNNER_TEMP}/receipt.json"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: core-kit-receipt-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/receipt.json
+          if-no-files-found: error
+          retention-days: 30
 
   carrier-evidence:
     name: Browser client carrier evidence
