@@ -1,0 +1,151 @@
+use super::{
+    A1GeometryInput, DesignerRequest, DesignerResponse, DesignerRuntime, FieldTarget,
+    NewTableColumnInput, RenderA1FormulaInput, RowPosition, TranslateA1FormulaInput, open_project,
+};
+use serde_json::json;
+
+const OCCURRENCE: &str = "82991d93-bc14-43e1-a07e-af3386080175";
+
+struct Grid {
+    runtime: DesignerRuntime,
+    collection: String,
+}
+
+impl Grid {
+    fn new(rows: usize) -> Self {
+        let columns = ["A", "B", "C", "D", "Result"].map(|name| NewTableColumnInput {
+            name: name.into(),
+            field_type: "number".into(),
+            required: false,
+        });
+        let mut document = DesignerRuntime::new_table_document(OCCURRENCE, "Grid", &columns).unwrap();
+        document.schemas.values_mut().next().unwrap().headerless = true;
+        let mut runtime = DesignerRuntime::from_document(document, OCCURRENCE).unwrap();
+        let collection = runtime.collection_specs.keys().next().unwrap().clone();
+        for _ in 0..rows {
+            let revision = runtime.current_revision().to_owned();
+            runtime.insert_row((None, 1), &revision, &collection, &[]).unwrap();
+        }
+        Self { runtime, collection }
+    }
+
+    fn input(&self, text: &str) -> TranslateA1FormulaInput {
+        let table = self.runtime.query_table(&self.collection).unwrap();
+        TranslateA1FormulaInput {
+            expected_revision: self.runtime.current_revision().into(),
+            collection_id: self.collection.clone(),
+            row_entity_id: table.rows.last().unwrap().id.clone(),
+            target_field_id: table.columns.last().unwrap().id.clone(),
+            text: text.into(),
+            geometry: A1GeometryInput {
+                header_row: 0,
+                rows: table.rows.into_iter().map(|row| row.id).collect(),
+                columns: table.columns.into_iter().map(|column| column.id).collect(),
+                sheets: Default::default(),
+            },
+        }
+    }
+
+    fn update(&mut self, source_a1: &str, authored: &str) -> Result<DesignerResponse, String> {
+        let input = self.input(authored);
+        let source = self.runtime.translate_a1_formula(&self.input(source_a1.trim_start_matches('='))).unwrap().source;
+        let target = FieldTarget { entity: input.row_entity_id, field: input.target_field_id };
+        let revision = input.expected_revision;
+        let request = serde_json::from_value::<DesignerRequest>(json!({
+            "type": "formula_update",
+            "expected_revision": revision,
+            "target": target,
+            "source": source,
+            "authored": {"text": input.text, "geometry": input.geometry},
+        })).map_err(|error| error.to_string())?;
+        self.runtime.handle(request).map_err(|error| error.failure_projection(&revision).code)
+    }
+
+    fn editable(&self) -> String {
+        let input = self.input("");
+        let formula = self.runtime.render_a1_formula(&RenderA1FormulaInput {
+            expected_revision: input.expected_revision,
+            collection_id: input.collection_id,
+            row_entity_id: input.row_entity_id,
+            target_field_id: input.target_field_id,
+            geometry: input.geometry,
+        }).unwrap();
+        format!("={}", formula.source)
+    }
+
+    fn history(&mut self, operation: &str) {
+        let request = serde_json::from_value(json!({
+            "type": operation, "expected_revision": self.runtime.current_revision(),
+        })).unwrap();
+        self.runtime.handle(request).unwrap();
+    }
+}
+
+#[test]
+fn authored_formula_edit_and_reopen() {
+    for (typed, expected) in [
+        ("=VLOOKUP(999,A1:B3,2,FALSE)", "=VLOOKUP(999,A1:B3,2,FALSE)"),
+        ("=C2+D2", "=C2+D2"),
+        ("=SUM(B2:B4)", "=SUM(B2:B4)"),
+        ("=A2*2", "=A2*2"),
+        ("=sum( B2:B4 )", "=SUM(B2:B4)"),
+    ] {
+        let mut grid = Grid::new(if typed.starts_with("=VLOOKUP") { 3 } else { 4 });
+        grid.update(typed, typed).unwrap();
+        assert_eq!(grid.editable(), expected);
+        let export = grid.runtime.export_project_v3(grid.runtime.current_revision()).unwrap();
+        let mut reopened = None;
+        open_project(&mut reopened, &export.bytes, OCCURRENCE).unwrap();
+        assert_eq!(Grid { runtime: reopened.unwrap(), collection: grid.collection.clone() }.editable(), expected);
+    }
+}
+
+#[test]
+fn authored_formula_spelling_history_and_refusal() {
+    let mut grid = Grid::new(4);
+    grid.update("=A2*2", "=A2*2").unwrap();
+    let before = grid.runtime.current_revision().to_owned();
+    grid.update("=A2*2", "=A2 * 2").unwrap();
+    assert_ne!(grid.runtime.current_revision(), before);
+    assert_eq!(grid.editable(), "=A2 * 2");
+    grid.history("undo");
+    assert_eq!(grid.editable(), "=A2*2");
+    grid.history("redo");
+    assert_eq!(grid.editable(), "=A2 * 2");
+    let before = grid.runtime.current_revision().to_owned();
+    assert_eq!(grid.update("=A2*2", "=A3*2").unwrap_err(), "authored_formula_mismatch");
+    assert_eq!(grid.runtime.current_revision(), before);
+    assert_eq!(grid.editable(), "=A2 * 2");
+}
+
+#[test]
+fn authored_formula_drops_on_row_insert() {
+    let mut grid = Grid::new(4);
+    grid.update("=A2*2", "=A2*2").unwrap();
+    let input = grid.input("");
+    let before = RowPosition::Before(input.geometry.rows[0].as_str().into());
+    grid.runtime.insert_row((Some(&before), 1), &input.expected_revision, &grid.collection, &[]).unwrap();
+    assert_ne!(grid.editable(), "=A2*2");
+    assert!(tachiko_storage::encode_roproj_v3(grid.runtime.session.document()).is_ok());
+}
+
+#[test]
+fn authored_formula_project_format_window() {
+    use tachiko_storage::{decode_roproj_current, decode_roproj_v3, encode_roproj_current, encode_roproj_v3, to_canonical_string};
+    let mut grid = Grid::new(4);
+    let empty_store = Default::default();
+    let document = grid.runtime.session.document();
+    let legacy = encode_roproj_v3(document).unwrap();
+    assert_eq!(encode_roproj_current(document, &empty_store).unwrap(), legacy);
+    assert_eq!(decode_roproj_v3(&legacy).unwrap(), *document);
+
+    grid.update("=A2*2", "=A2*2").unwrap();
+    let document = grid.runtime.session.document();
+    let current = encode_roproj_current(document, &empty_store).unwrap();
+    let manifest = std::str::from_utf8(current.file("manifest.json").unwrap()).unwrap();
+    assert!(manifest.contains(r#""format_version": 4"#));
+    assert_eq!(decode_roproj_current(&current).unwrap(), *document);
+    for error in [encode_roproj_v3(document).unwrap_err(), to_canonical_string(document).unwrap_err()] {
+        assert_eq!(error.to_string(), "this frozen representation does not support authored formula text; use .roproj/v4");
+    }
+}

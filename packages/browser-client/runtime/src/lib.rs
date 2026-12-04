@@ -66,6 +66,8 @@ mod header_promotion_tests;
 #[cfg(test)]
 mod number_format_tests;
 #[cfg(test)]
+mod authored_formula_tests;
+#[cfg(test)]
 mod optional_date_boolean_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod row_rank_tests;
