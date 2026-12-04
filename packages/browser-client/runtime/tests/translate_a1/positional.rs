@@ -325,10 +325,7 @@ fn finite_exact_lookup_spellings_bind_and_calculate() {
         "=INDEX(C2:C3,MATCH(2,B2:B3,0))",
     ] {
         write_formula(&mut runtime, "r1", formula, geometry(&stored));
-        assert_eq!(
-            field_value(&mut runtime, "r1")["value"].as_f64(),
-            Some(2.0)
-        );
+        assert_eq!(field_value(&mut runtime, "r1")["value"].as_f64(), Some(2.0));
         assert_eq!(
             render(&mut runtime, "r1", &stored),
             "INDEX($C$2:$C$3,MATCH(2,$B$2:$B$3,0))"
@@ -336,7 +333,11 @@ fn finite_exact_lookup_spellings_bind_and_calculate() {
     }
 }
 
-fn assert_lookup_span(runtime: &mut Option<DesignerRuntime>, (first, last): (u32, u32), value: Json) {
+fn assert_lookup_span(
+    runtime: &mut Option<DesignerRuntime>,
+    (first, last): (u32, u32),
+    value: Json,
+) {
     let stored = rows(runtime, &json!({}));
     assert_eq!(
         render(runtime, "r1", &stored),
@@ -401,7 +402,12 @@ fn finite_exact_lookup_requires_v4_and_reopens() {
         &tachiko_formula_engine::parse_expression(source).unwrap(),
     )
     .unwrap();
-    document.entities.get_mut("r2").unwrap().fields.insert("total".into(), Value::Formula(expression));
+    document
+        .entities
+        .get_mut("r2")
+        .unwrap()
+        .fields
+        .insert("total".into(), Value::Formula(expression));
     assert!(matches!(
         tachiko_storage::encode_roproj_v3(&document),
         Err(tachiko_storage::FormatError::InvalidRoProjectRepresentation { .. })
@@ -412,13 +418,18 @@ fn finite_exact_lookup_requires_v4_and_reopens() {
     ));
 
     let mut runtime = Some(self::runtime(document));
-    let saved = runtime.as_ref().unwrap().export_project_v3("resident/0").unwrap();
+    let saved = runtime
+        .as_ref()
+        .unwrap()
+        .export_project_v3("resident/0")
+        .unwrap();
     let expected = render(&mut runtime, "r2", &stored);
     tachiko_designer_runtime::open_project(
         &mut runtime,
         &saved.bytes,
         "00000000-0000-4000-8000-000000000980",
-    ).unwrap();
+    )
+    .unwrap();
     assert_eq!(render(&mut runtime, "r2", &stored), expected);
     assert_eq!(field_value(&mut runtime, "r2")["value"].as_f64(), Some(2.0));
 }

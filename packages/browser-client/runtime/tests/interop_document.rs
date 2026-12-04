@@ -3798,14 +3798,18 @@ fn finite_exact_lookup_round_trips_live_through_xlsx() {
     ]);
     let source = import_xlsx(&export_xlsx(&source).unwrap()).unwrap();
     let (runtime, imported) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
-    let workbook = runtime.export_workbook("resident/0", &imported.metadata).unwrap();
+    let workbook = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
     let bytes = export_xlsx(&workbook).unwrap();
     let xml = lookup_sheet_xml(&bytes);
     assert!(xml.contains("$C$2:$C$3,MATCH("), "{xml}");
     assert!(xml.contains("$A$2:$A$3,0))</f><v>10</v>"), "{xml}");
     let source = import_xlsx(&bytes).unwrap();
     let (runtime, reopened) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
-    let reopened = runtime.export_workbook("resident/0", &reopened.metadata).unwrap();
+    let reopened = runtime
+        .export_workbook("resident/0", &reopened.metadata)
+        .unwrap();
     for (index, value) in [10.0, 20.0, 10.0].into_iter().enumerate() {
         let before = &workbook.sheets[0].rows[index][1];
         let after = &reopened.sheets[0].rows[index][1];
