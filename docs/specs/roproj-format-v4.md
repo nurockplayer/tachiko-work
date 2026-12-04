@@ -3,7 +3,7 @@
 [ADR-0050](../decisions/ADR-0050-additive-roproj-v4-window.md) authorizes
 this additive representation. The [v3 contract](roproj-format-v3.md)
 defines the inherited DTOs, tree layout, canonical member order and bounds.
-The manifest uses `"format_version": 4`. Only these expression discriminators
+The manifest uses `"format_version": 4`. These expression discriminators
 are added. Members are required and written in the order shown.
 
 | `op` | `args` | Meaning |
@@ -23,6 +23,15 @@ read as blank. Strict admission rejects unknown, duplicate or missing members,
 invalid function names, invalid bounds and unresolved schema or field IDs.
 Row positions are durable; formula text, resolved dependency cells and results
 are derived.
+
+The existing `lookup` discriminator gains the optional `rows` member under
+[Work #1133](https://github.com/nurockplayer/tachiko-work/issues/1133). Write
+it after `result_column` and before `if_missing`. Its value is a two-element
+array `[first_row, last_row]` with the same inclusive bounds as
+`range_aggregate`. Both lookup columns read that span of one schema. The
+first matching key in stored row order selects the corresponding result.
+Omission keeps the whole-column lookup representation and calculation.
+V3 rejects a lookup containing `rows`.
 
 The inherited expression bounds apply to all new expression operands. V3
 rejects these discriminators. Current readers admit both versions through

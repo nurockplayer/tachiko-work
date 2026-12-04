@@ -860,9 +860,6 @@ pub enum Expression {
         first_row: u32,
         last_row: u32,
     },
-    // SUMIF(S), AVERAGEIF(S) and COUNTIF(S): one aggregate over the rows whose
-    // columns satisfy every criterion. The node names schemas and fields, so
-    // row membership is part of its dependencies.
     ColumnConditional {
         // Boxed so this rare node doesn't grow every other expression node.
         aggregate: Box<ConditionalAggregate>,
@@ -873,6 +870,8 @@ pub enum Expression {
         key_column: ColumnRef,
         result_column: ColumnRef,
         if_missing: Option<Box<Expression>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rows: Option<(u32, u32)>,
     },
     Add {
         left: Box<Self>,
@@ -1134,6 +1133,7 @@ impl Expression {
                 Self::Lookup {
                     key_column,
                     result_column,
+                    rows: None,
                     ..
                 } => {
                     columns.push(key_column);

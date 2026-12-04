@@ -3411,7 +3411,6 @@ fn unsupported_lookup_shapes_keep_cached_values_and_the_workbook() {
         "=VLOOKUP(A2,Products!A2:C4,3)",
         "=VLOOKUP(A2,Products!A2:C4,0,FALSE)",
         "=VLOOKUP(A2,Products!A2:C4,4,FALSE)",
-        "=VLOOKUP(A2,Products!A2:C3,3,FALSE)",
         "=VLOOKUP(A2,Products!A1:C4,3,FALSE)",
         "=VLOOKUP(A2,Products!A2:D4,3,FALSE)",
         "=MATCH(A2,Products!A2:A4,1)",

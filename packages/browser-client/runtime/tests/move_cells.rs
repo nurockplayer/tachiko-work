@@ -641,6 +641,7 @@ fn move_cells_vacates_required_text_and_undo_restores_both_ends() {
         &mut doc,
         "r4.dep",
         Some(Value::Formula(Expression::Lookup {
+            rows: None,
             key: Box::new(Expression::Reference(FieldRef::new("r0", "text"))),
             key_column: ColumnRef::new("rows", "text"),
             result_column: ColumnRef::new("rows", "n"),
