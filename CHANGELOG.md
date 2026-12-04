@@ -4,6 +4,10 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Open, edit, save as a Work project, and export a headered XLSX list with up to
+  20,000 data rows in one formula-free table. Ordinary XLSX inspection reports
+  XML element exhaustion as a capacity refusal so the client can try working size.
+
 - Display and enter clock times and elapsed hours in Number or Auto cells with
   Work's browser kit. Values remain numeric day fractions and the formats save
   in `.roproj/v4`.

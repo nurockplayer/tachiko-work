@@ -121,7 +121,7 @@ fn relationship_path(source: &str) -> String {
 }
 
 fn relationship_xml<'a>(path: &str, bytes: &'a [u8], working: bool) -> Result<Xml<'a>> {
-    let xml = parse_xml_profile(bytes, working)?;
+    let xml = parse_xml_profile(bytes, working, Some(path))?;
     if xml.name.as_str() != "Relationships"
         || xml.ns.as_str() != REL
         || xml.children.iter().any(|node| {

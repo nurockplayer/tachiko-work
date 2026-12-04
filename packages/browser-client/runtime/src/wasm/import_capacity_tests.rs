@@ -1361,7 +1361,7 @@ fn working_size_xlsx_summary_row_does_not_count_as_data() {
 #[test]
 fn working_size_xlsx_header_offset_refuses_exact_data_row_count() {
     let error = crate::interop_adapter::import_xlsx_source(
-        &working_xlsx_with_layout(10_001, 3, false),
+        &working_xlsx_with_layout(20_001, 3, false),
         &ImportOptions::default(),
         true,
     )
@@ -1370,8 +1370,8 @@ fn working_size_xlsx_header_offset_refuses_exact_data_row_count() {
         error,
         InteropError::Capacity(CapacityExceeded {
             limit: CapacityLimit::TableRows,
-            maximum: 10_000,
-            attempted: 10_001,
+            maximum: 20_000,
+            attempted: 20_001,
             collection: Some("Sales1".into()),
         })
     );

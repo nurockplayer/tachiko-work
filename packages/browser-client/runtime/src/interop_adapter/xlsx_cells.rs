@@ -271,7 +271,7 @@ pub(crate) fn overwrite_scalar(
 }
 
 pub(crate) fn nonplain_shared_strings(bytes: &[u8], working: bool) -> Result<Vec<bool>> {
-    let strings = super::parse_xml_profile(bytes, working)?;
+    let strings = super::parse_xml_profile(bytes, working, Some("xl/sharedStrings.xml"))?;
     Ok(strings
         .kids("si")
         .map(|item| item.children.len() != 1 || item.child("t").is_none())

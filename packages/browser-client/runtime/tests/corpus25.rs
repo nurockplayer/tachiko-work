@@ -83,20 +83,18 @@ fn inspect(host: &mut DesignerHost, source: &[u8], working: bool) -> Value {
 fn assert_capacity(reply: &Value, limit: &str, maximum: u32, attempted: u32, collection: &str) {
     assert_eq!(reply["error"]["code"], "capacity_exceeded", "{}", reply["error"]);
     assert_eq!(
-        reply["error"]["capacity"],
-        json!({"limit": limit, "maximum": maximum, "attempted": attempted, "collection": collection})
+        (&reply["error"]["limit"], &reply["error"]["maximum"], &reply["error"]["attempted"], &reply["error"]["collection"]),
+        (&json!(limit), &json!(maximum), &json!(attempted), &json!(collection))
     );
 }
 
-#[test]
-fn corpus25_ordinary_xml_refusal_is_typed() {
+fn ordinary_xml_refusal_is_typed() {
     let mut host = DesignerHost::new();
     let source = xlsx(&worksheet(ROWS, false));
     assert_capacity(&inspect(&mut host, &source, false), "xml_nodes", 100_000, 100_001, "xl/worksheets/sheet1.xml");
 }
 
-#[test]
-fn corpus25_working_size_rows_and_invalid_xml_refusals() {
+fn working_size_rows_and_invalid_xml_refusals() {
     let mut host = DesignerHost::new();
     ok(&host.request(br#"{"type":"new_tracker","occurrence_id":"00000000-0000-4000-8000-000000000025"}"#));
     let before = host.observe_occurrence();
@@ -166,6 +164,9 @@ fn check_xlsx(host: &mut DesignerHost, bytes: &[u8]) {
     assert_eq!(preview["status"], "ok", "{}", preview["error"]);
     let sheet = &preview["response"]["payload"]["sheets"][0];
     assert_eq!(sheet["name"], "Transactions");
+    assert_eq!(sheet["columns"][0]["name"], "Record ID");
+    assert_eq!(sheet["columns"][1]["name"], "Units");
+    assert_eq!(sheet["columns"][2]["name"], "Zone");
     let rows = sheet["rows"].as_array().unwrap();
     assert_eq!(rows.len(), ROWS as usize);
     for (row, actual) in (1..=ROWS).zip(rows) {
@@ -178,10 +179,30 @@ fn check_xlsx(host: &mut DesignerHost, bytes: &[u8]) {
     }
 }
 
+fn overwrite(host: &mut DesignerHost) -> HostReply {
+    let expected = ok(&host.observe_occurrence());
+    sheet(host, json!({"type": "export_xlsx_overwrite", "expected": expected}), &[])
+}
+
+fn assert_resident_row_limit(host: &mut DesignerHost, collection: &Value, revision: &Value) {
+    let request = json!({
+        "type": "insert_row", "expected_revision": revision, "collection": collection,
+        "initializers": [],
+    });
+    let reply = decode(&host.request(&serde_json::to_vec(&request).unwrap()));
+    assert_capacity(&reply, "table_rows", ROWS, ROWS + 1, collection.as_str().unwrap());
+}
+
 #[test]
 fn corpus25_working_size_save_reopen_and_export() {
+    ordinary_xml_refusal_is_typed();
+    working_size_rows_and_invalid_xml_refusals();
+
     let mut host = DesignerHost::new();
     let source = xlsx(&worksheet(ROWS, false));
+    let preview = inspect(&mut host, &source, true);
+    assert_eq!(preview["status"], "ok", "{}", preview["error"]);
+    drop(preview);
     let imported = import(&mut host, &source);
     let metadata = &imported["metadata"];
     let collection = &metadata["sheets"][0]["schema_id"];
@@ -191,13 +212,22 @@ fn corpus25_working_size_save_reopen_and_export() {
         edit_units(&mut host, collection, &mut revision, row);
     }
 
+    let overwrite_result = overwrite(&mut host);
+    ok(&overwrite_result.reply);
+    check_xlsx(&mut host, &overwrite_result.bytes.unwrap());
+
     let saved = host.export_project_v3(revision.as_str().unwrap().as_bytes());
     ok(&saved.reply);
+    drop(host);
     let mut reopened = DesignerHost::new();
     let opened = ok(&sheet(&mut reopened, json!({
         "type": "open_project", "occurrence_id": SECOND, "metadata": metadata, "profile": "working_size",
     }), &saved.bytes.unwrap()).reply);
     assert_eq!(opened["window"]["total_rows"], ROWS);
+    assert_resident_row_limit(&mut reopened, collection, &opened["bootstrap"]["revision"]);
+    let refused = decode(&overwrite(&mut reopened).reply);
+    assert_eq!(refused["error"]["code"], "xlsx_overwrite_refused");
+    assert_eq!(refused["error"]["diagnostics"][0]["code"], "xlsx_source_unavailable");
 
     for format in ["csv", "xlsx"] {
         let exported = sheet(&mut reopened, json!({

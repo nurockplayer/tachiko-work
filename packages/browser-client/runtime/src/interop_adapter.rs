@@ -1,6 +1,7 @@
 //! Private bounded file adapter. This module never evaluates formulas or executes source content.
 mod formula_inventory;
 mod grid_visibility;
+mod working_geometry;
 mod xlsx_header;
 use formula_inventory::{guarded_date_call, known_formula_function};
 pub use grid_visibility::{SourceLayout, SourceTitle};
@@ -100,7 +101,7 @@ impl OutputProfile {
     const fn max_data_rows(self) -> usize {
         match self {
             Self::Shared => MAX_DATA_ROWS,
-            Self::WorkingSize => crate::capacity::WORKING_LIMITS.table_rows,
+            Self::WorkingSize => crate::capacity::MAX_PLAIN_WORKING_ROWS,
             Self::NativeTracker => MAX_NATIVE_TRACKER_DATA_ROWS,
             Self::NativeTables => MAX_NATIVE_TABLES_DATA_ROWS,
             Self::TextCapacity => MAX_TEXT_CAPACITY_ROWS,
@@ -1705,6 +1706,13 @@ pub(crate) fn validate_import_geometry_profile(
         false,
     )?;
     let capacity = !working && output_profile(workbook) == OutputProfile::TextCapacity;
+    let row_limit = if working {
+        working_geometry::workbook_rows(workbook)
+    } else if capacity {
+        MAX_TEXT_CAPACITY_ROWS
+    } else {
+        MAX_DATA_ROWS
+    };
     for sheet in &workbook.sheets {
         grid_visibility::validate_grid_visibility(sheet)?;
         check_import_limit(
@@ -1720,13 +1728,7 @@ pub(crate) fn validate_import_geometry_profile(
         )?;
         check_import_limit(
             crate::CapacityLimit::TableRows,
-            if working {
-                crate::capacity::WORKING_LIMITS.table_rows
-            } else if capacity {
-                MAX_TEXT_CAPACITY_ROWS
-            } else {
-                MAX_DATA_ROWS
-            },
+            row_limit,
             sheet.rows.len(),
             Some(&sheet.name),
             false,
@@ -1736,7 +1738,7 @@ pub(crate) fn validate_import_geometry_profile(
         check_import_limit(
             crate::CapacityLimit::TotalEntities,
             if working {
-                crate::capacity::WORKING_LIMITS.total_entities
+                row_limit
             } else {
                 MAX_TOTAL_DATA_ROWS
             },
@@ -1746,37 +1748,10 @@ pub(crate) fn validate_import_geometry_profile(
         )?;
     }
     if working {
-        validate_working_import_geometry(workbook)
+        working_geometry::validate_import(workbook)
     } else {
         Ok(0)
     }
-}
-
-fn validate_working_import_geometry(workbook: &SourceWorkbook) -> Result<usize> {
-    let cells = workbook
-        .sheets
-        .iter()
-        .flat_map(|sheet| &sheet.rows)
-        .flatten()
-        .filter(|cell| !matches!(cell.value, SourceValue::Empty) || cell.formula.is_some())
-        .count();
-    check_import_limit(
-        crate::CapacityLimit::PopulatedCells,
-        crate::capacity::WORKING_LIMITS.populated_cells,
-        cells,
-        None,
-        false,
-    )?;
-    let bytes = super::serialized_projection_bytes(workbook)
-        .map_err(|_| InteropError::Invalid("source workbook is not encodable".into()))?;
-    check_import_limit(
-        crate::CapacityLimit::SerializedSourceBytes,
-        MAX_WORKING_SERIALIZED_SOURCE_BYTES,
-        bytes,
-        None,
-        false,
-    )?;
-    Ok(bytes)
 }
 
 fn finding(
@@ -2130,11 +2105,12 @@ fn capacity_plain_declaration(decl: &quick_xml::events::BytesDecl<'_>) -> bool {
 }
 
 fn parse_xml(bytes: &[u8]) -> Result<Xml<'_>> {
-    parse_xml_profile(bytes, false)
+    parse_xml_profile(bytes, false, None)
 }
 
 #[allow(clippy::too_many_lines)] // One XML event state machine and namespace scope.
-fn parse_xml_profile(bytes: &[u8], working: bool) -> Result<Xml<'_>> {
+fn parse_xml_profile<'a>(bytes: &'a [u8], working: bool, part: Option<&str>) -> Result<Xml<'a>> {
+    let maximum = if working { MAX_WORKING_XML_NODES } else { 100_000 };
     let input = std::str::from_utf8(bytes)
         .map_err(|_| InteropError::Invalid("XML must be UTF-8".into()))?;
     if input.chars().any(|c| {
@@ -2176,17 +2152,7 @@ fn parse_xml_profile(bytes: &[u8], working: bool) -> Result<Xml<'_>> {
         match event {
             Event::Start(e) | Event::Empty(e) => {
                 nodes += 1;
-                if working {
-                    check_import_limit(
-                        crate::CapacityLimit::XmlNodes,
-                        MAX_WORKING_XML_NODES,
-                        nodes,
-                        None,
-                        true,
-                    )?;
-                } else if nodes > 100_000 {
-                    return fail("XML structure exceeds bounded profile");
-                }
+                check_import_limit(crate::CapacityLimit::XmlNodes, maximum, nodes, part, true)?;
                 if stack.len() >= 64 {
                     return fail("XML structure exceeds bounded profile");
                 }
@@ -2511,7 +2477,7 @@ fn xml_part<'src>(
     ns: &str,
     working: bool,
 ) -> Result<Xml<'src>> {
-    let xml = parse_xml_profile(part(parts, name)?, working)?;
+    let xml = parse_xml_profile(part(parts, name)?, working, Some(name))?;
     if xml.name.as_str() != root || xml.ns.as_str() != ns {
         return fail(format!("Invalid namespace/root for {name}"));
     }
@@ -2616,7 +2582,7 @@ fn root_inventory(
         let lower = path.to_ascii_lowercase();
         let mut inventoried = false;
         if lower == "xl/featurepropertybag/featurepropertybag.xml" {
-            let xml = parse_xml_profile(bytes, working)?;
+            let xml = parse_xml_profile(bytes, working, Some(path))?;
             if checkbox_property_bags(&xml) {
                 inventoried = true;
                 ledger.push(finding(FidelityCategory::LossyOnExport,"checkbox_presentation",path,"Checkbox control presentation is source-only; Boolean cell values are preserved",false));
@@ -2680,7 +2646,7 @@ fn root_inventory(
             let external_relationships = if let Some(count) = worksheets.get(path) {
                 *count
             } else {
-                external_relationship_count(&parse_xml_profile(bytes, working)?)
+                external_relationship_count(&parse_xml_profile(bytes, working, Some(path))?)
             };
             for _ in 0..external_relationships {
                 ledger.push(finding(
@@ -3573,6 +3539,7 @@ pub(crate) fn import_xlsx_profile(
     let mut sheets = Vec::new();
     let mut worksheet_paths = BTreeMap::new();
     let mut formula_count = 0;
+    let single_sheet = sheet_inventory.len() == 1;
     for (sheet_index, name, path) in sheet_inventory {
         let xml = xml_part(&parts, &path, "worksheet", MAIN, working)?;
         // Inventory reuses this count after decoding instead of rebuilding the
@@ -3604,11 +3571,6 @@ pub(crate) fn import_xlsx_profile(
             }
         }
         let mut rows: Vec<Vec<SourceCell>> = Vec::new();
-        let row_limit = if working {
-            crate::capacity::WORKING_LIMITS.table_rows
-        } else {
-            MAX_TEXT_CAPACITY_ROWS
-        };
         let skipped = options
             .header_rows
             .get(sheet_index)
@@ -3620,12 +3582,13 @@ pub(crate) fn import_xlsx_profile(
         if options.header_rows.get(sheet_index) == Some(&Some(0)) {
             return fail(format!("Header row 0 is outside worksheet {name}"));
         }
-        let physical_row_limit = max_physical_rows(row_limit, options, sheet_index);
         let mut seen = Vec::<u32>::new();
         let mut width = 0;
         let data = xml
             .child("sheetData")
             .ok_or_else(|| InteropError::Invalid("Missing sheetData".into()))?;
+        let row_limit = working_geometry::xlsx_rows(working, single_sheet, data);
+        let physical_row_limit = max_physical_rows(row_limit, options, sheet_index);
         if data
             .children
             .iter()
@@ -5466,29 +5429,12 @@ pub fn export_csv(sheet: &SourceSheet) -> Result<Vec<u8>> {
 /// Emit the selected sheet values using one explicit bounded output profile.
 /// # Errors
 /// Rejects an oversized or invalid scalar output profile.
-fn check_working_csv_geometry(sheet: &SourceSheet, profile: OutputProfile) -> Result<()> {
-    check_import_limit(
-        crate::CapacityLimit::TableFields,
-        profile.max_columns(),
-        sheet.columns.len(),
-        Some(&sheet.name),
-        false,
-    )?;
-    check_import_limit(
-        crate::CapacityLimit::TableRows,
-        profile.max_data_rows(),
-        sheet.rows.len(),
-        Some(&sheet.name),
-        false,
-    )
-}
-
 pub(crate) fn export_csv_for_profile(
     sheet: &SourceSheet,
     profile: OutputProfile,
 ) -> Result<Vec<u8>> {
     if profile == OutputProfile::WorkingSize {
-        check_working_csv_geometry(sheet, profile)?;
+        working_geometry::validate_csv(sheet, profile)?;
     }
     if profile == OutputProfile::NativeTables {
         validate_native_tables_csv(sheet).map_err(|finding| {
@@ -5848,6 +5794,7 @@ fn validate_output_collection_bounds(
             None,
             false,
         )?;
+        let row_limit = working_geometry::workbook_rows(workbook);
         for sheet in &workbook.sheets {
             check_import_limit(
                 crate::CapacityLimit::TableFields,
@@ -5858,7 +5805,7 @@ fn validate_output_collection_bounds(
             )?;
             check_import_limit(
                 crate::CapacityLimit::TableRows,
-                profile.max_data_rows(),
+                row_limit,
                 sheet.rows.len(),
                 Some(&sheet.name),
                 false,
@@ -5867,7 +5814,7 @@ fn validate_output_collection_bounds(
         let total = workbook.sheets.iter().map(|sheet| sheet.rows.len()).sum();
         check_import_limit(
             crate::CapacityLimit::TotalEntities,
-            crate::capacity::WORKING_LIMITS.total_entities,
+            row_limit,
             total,
             None,
             false,
@@ -5881,9 +5828,8 @@ fn validate_output_collection_bounds(
     }
     let max_total_rows = match profile {
         OutputProfile::Shared => Some(MAX_TOTAL_DATA_ROWS),
-        OutputProfile::WorkingSize => Some(crate::capacity::WORKING_LIMITS.total_entities),
         OutputProfile::NativeTables => Some(MAX_NATIVE_TABLES_TOTAL_ROWS),
-        OutputProfile::NativeTracker | OutputProfile::TextCapacity => None,
+        OutputProfile::WorkingSize | OutputProfile::NativeTracker | OutputProfile::TextCapacity => None,
     };
     if let Some(maximum) = max_total_rows {
         let total = workbook
@@ -5931,22 +5877,6 @@ pub(crate) fn validate_output_for_profile(
     let mut names = BTreeSet::new();
     let mut formulas = 0;
     for s in &workbook.sheets {
-        if profile == OutputProfile::WorkingSize {
-            check_import_limit(
-                crate::CapacityLimit::TableFields,
-                profile.max_columns(),
-                s.columns.len(),
-                Some(&s.name),
-                false,
-            )?;
-            check_import_limit(
-                crate::CapacityLimit::TableRows,
-                profile.max_data_rows(),
-                s.rows.len(),
-                Some(&s.name),
-                false,
-            )?;
-        }
         if st_xstring(&s.name) {
             return fail(format!(
                 "native_tables_xlsx_escape_sequence at worksheet {:?}/sheet-name: SpreadsheetML escape patterns in worksheet names are refused",
