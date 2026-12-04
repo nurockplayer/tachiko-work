@@ -57,10 +57,11 @@ for bounded queries. Saved keyed grouped sums have their own
 [keyed_grouped_sum_operations](crates/workspace-engine/src/keyed_grouped_sum_operations.rs),
 not a general formula-language extension.
 
-The separate [browser runtime adapter](packages/browser-client/runtime/src/lib.rs)
-composes storage and the same workspace engine. Its `Designer` symbols, Worker
-DTOs and WASM ABI are implementation/compatibility details, not a restored UI or
-stable public SDK. Import/export mappings stay in its adapter boundary.
+The standalone [`tachiko-designer-runtime` crate](packages/browser-client/runtime/Cargo.toml)
+sits outside the root workspace. It composes storage and the same workspace
+engine for the [browser-client kit](packages/browser-client/README.md), owns
+the kit's XLSX/CSV mappings, and exposes its runtime through the Worker and
+WASM ABI.
 
 ## 4. Follow a change across the boundaries
 
@@ -83,27 +84,25 @@ Canonical detail: [Semantic API](docs/specs/semantic-api.md),
 [runtime/host topology](docs/decisions/ADR-0022-resident-semantic-runtime-and-host-boundary.md),
 [desktop ownership](docs/decisions/ADR-0039-native-trusted-host-delegated-human-approval.md).
 
-## 5. Do not collapse the format names
+## 5. Storage formats
 
 | Representation | Meaning and implementation boundary |
 | --- | --- |
-| Direct `.ro` JSON | Legacy v1 compatibility input; current v2 writer, which supports Date but cannot encode saved keyed grouped-sum definitions. Not the portable ZIP container. |
-| `.roproj/v2` and `.roproj/v3` trees | V2 persists bounded definitions but has no Date. V3 retains those definitions, adds Date and two closed durable field constraints. Storage v3 codecs/migration exist; that alone does not qualify client save/reopen. |
-| Portable `.ro` package v1 | Under [ADR-0042](docs/decisions/ADR-0042-first-public-portable-package-over-roproj-v3.md), first-public v1 is a deterministic ZIP32 envelope over exact canonical `.roproj/v3`. [#519](https://github.com/nurockplayer/tachiko-work/issues/519) implements the CORE package profile and refuses developmental packages. Sheet attachments and consumer qualification remain separate under [#488](https://github.com/nurockplayer/tachiko-work/issues/488). Not a universal latest-version container or live incremental database. |
+| Direct `.ro` JSON | The [v2 codec](docs/specs/ro-format-v2.md) writes canonical JSON and reads legacy v1 input. Its vocabulary includes Date but excludes saved keyed grouped-sum definitions. |
+| Editable `.roproj` trees | Storage provides explicit migration from v1/v2. [V3](docs/specs/roproj-format-v3.md) carries saved definitions, Date, durable field constraints and stored presentation. [V4](docs/specs/roproj-format-v4.md) inherits that tree and adds constructs including text and Date expressions, positional range aggregates, XLSX source layout, and clock and elapsed number formats. |
+| Portable `.ro` package v1 | The [package spec](docs/specs/portable-package-v1.md) defines a deterministic ZIP32 envelope over an exact canonical v3 or v4 tree. The manifest identifies the payload version, which selects the hash domain. |
 
-Use the [format guide](docs/architecture/ro-and-roproj-format.md) and
-[versioned specifications](docs/specs/README.md), not file extensions alone.
-`TWDPROJ2` in the adapter is an app-host envelope, not `.roproj/v2`.
-Under [ADR-0041](docs/decisions/ADR-0041-bounded-durable-field-constraints.md),
-a legacy Date project reaches v3 only by explicit user-selected
-conversion/export from an admitted semantic snapshot; ordinary private
-read/save does not silently upgrade it. The inspected browser adapter uses
-v1/v2 codecs. Keep the gaps distinct: [#452](https://github.com/nurockplayer/tachiko-work/issues/452)
-is the held future native v3 selection/conversion/save outcome, while the
-[#374 Date + saved-definition Web intake](https://github.com/nurockplayer/tachiko-work/issues/374#issuecomment-5907398033)
-records the mixed-profile export-closure gap where direct-ro/v2 cannot encode
-the saved definition. Neither the intake nor storage codec delivery qualifies
-a client save/reopen path.
+[ADR-0050](docs/decisions/ADR-0050-additive-roproj-v4-window.md) opens v4 for
+separately approved additions until the v1.1 freeze and preserves the v3 and
+direct-ro/v2 vocabularies and canonical bytes. The current tree reader
+dispatches on the manifest version. Current tree and package writers use v3
+when it can represent the snapshot and v4 when a v4 construct requires it.
+Opening a v3 tree needs no conversion.
+
+The browser runtime uses those codecs for explicit canonical-tree and portable
+package transfers. Its legacy `TWDPROJ2` host envelope carries direct-ro/v2
+JSON. See the [versioned specifications](docs/specs/README.md) for the format
+contracts. Sheet save and reopen are qualified at the consumer boundary.
 
 ## 6. Authority, evidence and next action
 
