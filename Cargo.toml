@@ -10,8 +10,8 @@ license = "Apache-2.0 OR MIT"
 repository = "https://github.com/nurockplayer/tachiko-work"
 homepage = "https://github.com/nurockplayer/tachiko-work"
 readme = "README.md"
-keywords = ["semantic", "game-development", "git", "data", "cli"]
-categories = ["command-line-utilities", "data-structures", "game-development"]
+keywords = ["semantic", "spreadsheet", "formulas", "interoperability", "versioning"]
+categories = ["data-structures", "encoding"]
 rust-version = "1.85"
 
 [workspace.dependencies]

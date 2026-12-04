@@ -6,6 +6,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 - Distribute the experimental browser core-kit as immutable, checksummed
   snapshots for qualified main commit SHAs.
+- Open and export XLSX timesheets with clock and elapsed formats, numeric time
+  serials, and live arithmetic formulas (#1228).
 
 - Display and enter clock times and elapsed hours in Number or Auto cells with
   Work's browser kit. Values remain numeric day fractions and the formats save
