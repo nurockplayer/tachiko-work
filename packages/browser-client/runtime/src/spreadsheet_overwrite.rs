@@ -55,6 +55,7 @@ pub(super) fn remember(
                             | "chart_unsupported"
                             | "cell_notes"
                             | "note_shapes"
+                            | "rows_above_header_skipped"
                     )
                 })
                 .cloned()
