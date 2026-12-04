@@ -71,6 +71,7 @@ fn update(
 ) -> Result<(), DesignerError> {
     runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: format!("resident/{revision}"),
             target: target.into(),
             source: source.to_owned(),

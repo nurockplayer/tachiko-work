@@ -1160,6 +1160,7 @@ fn budget_open_and_formula_updates_use_the_authoritative_cross_collection_lifecy
 
     let DesignerResponse::Published(publication) = runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/0".to_owned(),
             target: "monthly_summary.remaining".into(),
             source: "[rent.actual] - [utilities.actual]".to_owned(),
@@ -1232,6 +1233,7 @@ fn open_budget_and_assert_initial_formula(runtime: &mut DesignerRuntime) {
 fn assert_budget_formula_rejection_and_reopen(runtime: &mut DesignerRuntime) {
     let rejected = runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/1".to_owned(),
             target: "monthly_summary.remaining".into(),
             source: "[rent.missing] + 1".to_owned(),

@@ -1,6 +1,9 @@
+use std::collections::BTreeMap;
+
 use super::{
     A1GeometryInput, DesignerRequest, DesignerResponse, DesignerRuntime, FieldTarget,
-    NewTableColumnInput, RenderA1FormulaInput, RowPosition, TranslateA1FormulaInput, open_project,
+    NewTableColumnInput, PresentationStore, RenderA1FormulaInput, RowPosition,
+    TranslateA1FormulaInput, open_project,
 };
 use serde_json::json;
 
@@ -47,7 +50,7 @@ impl Grid {
                 header_row: 0,
                 rows: table.rows.into_iter().map(|row| row.id).collect(),
                 columns: table.columns.into_iter().map(|column| column.id).collect(),
-                sheets: Default::default(),
+                sheets: BTreeMap::new(),
             },
         }
     }
@@ -176,7 +179,7 @@ fn authored_formula_project_format_window() {
         to_canonical_string,
     };
     let mut grid = Grid::new(4);
-    let empty_store = Default::default();
+    let empty_store = PresentationStore::default();
     let document = grid.runtime.session.document();
     let legacy = encode_roproj_v3(document).unwrap();
     assert_eq!(

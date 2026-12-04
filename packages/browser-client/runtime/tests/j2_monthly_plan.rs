@@ -148,6 +148,7 @@ fn open_fixture() -> DesignerRuntime {
 fn update(runtime: &mut DesignerRuntime, expected: &str, target: &str, source: &str) -> String {
     let DesignerResponse::Published(publication) = runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: expected.to_owned(),
             target: target.into(),
             source: source.to_owned(),
@@ -575,6 +576,7 @@ fn same_row_refusals_keep_their_typed_codes_and_change_nothing() {
     ] {
         let error = runtime
             .handle(DesignerRequest::FormulaUpdate {
+                authored: None,
                 expected_revision: "resident/0".to_owned(),
                 target: "rent.reserve".into(),
                 source: formula.to_owned(),
@@ -1538,6 +1540,7 @@ fn column_total_refusals_keep_their_typed_codes_and_change_nothing() {
     ] {
         let error = runtime
             .handle(DesignerRequest::FormulaUpdate {
+                authored: None,
                 expected_revision: "resident/0".to_owned(),
                 target: target.into(),
                 source: formula.to_owned(),

@@ -77,6 +77,7 @@ fn fixture() -> DesignerRuntime {
 fn update(runtime: &mut DesignerRuntime, revision: u32, target: &str, source: &str) {
     runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: format!("resident/{revision}"),
             target: target.into(),
             source: source.into(),
@@ -432,6 +433,7 @@ fn assert_formula_rejection_preserves_reopen(
     let before = runtime.export_project(&revision_text).unwrap().bytes;
     let error = runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: revision_text.clone(),
             target: target.into(),
             source: source.into(),
@@ -505,6 +507,7 @@ fn formula_authoring_preflights_complete_projection_budget_for_long_sources() {
             .bytes;
         if runtime
             .handle(DesignerRequest::FormulaUpdate {
+                authored: None,
                 expected_revision: format!("resident/{index}"),
                 target: target.as_str().into(),
                 source: source.clone(),
