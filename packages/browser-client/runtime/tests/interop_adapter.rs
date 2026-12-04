@@ -4,7 +4,137 @@ use tachiko_designer_runtime::interop_adapter::{
     MAX_FORMULAS, MAX_SHEETS, MAX_SOURCE_BYTES, MAX_TOTAL_DATA_ROWS, MAX_ZIP_ENTRIES, SourceValue,
     SourceWorkbook, export_csv, export_xlsx, import_csv, import_xlsx,
 };
+use tachiko_designer_runtime::{ImportFieldType, ImportSelection, import_workbook};
+use tachiko_workspace_engine::{NumberFormat, NumberFormatKind, TimeFormatPattern};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+fn time_style(pattern: TimeFormatPattern) -> NumberFormat {
+    NumberFormat {
+        kind: NumberFormatKind::Time { pattern },
+        decimals: 0,
+        thousands_separator: false,
+    }
+}
+
+fn number_cells(cells: &mut [tachiko_designer_runtime::interop_adapter::SourceCell]) {
+    for cell in cells {
+        let SourceValue::Text { value } = &cell.value else {
+            panic!("expected a CSV field");
+        };
+        cell.value = SourceValue::Number {
+            value: value.parse().unwrap(),
+        };
+    }
+}
+
+fn timesheet_xlsx() -> Vec<u8> {
+    let mut book = import_csv(
+        b"Employee,Date,Start,Finish,Break,Hours,Decimal hours\nSato,,0.375,0.7291666666666666,0.04166666666666666,0.3125,7.5\nLin,,0.3541666666666667,0.75,0.03125,0.3645833333333333,8.75\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let sheet = &mut book.sheets[0];
+    sheet.name = "Timesheet".into();
+    for (index, row) in sheet.rows.iter_mut().enumerate() {
+        let excel_row = index + 2;
+        number_cells(&mut row[2..]);
+        row[1].value = SourceValue::Date {
+            value: format!("2026-11-{}", index + 16),
+        };
+        for cell in &mut row[2..5] {
+            cell.style.number_format = Some("0.00".into());
+        }
+        row[5].formula = Some(format!("=D{excel_row}-C{excel_row}-E{excel_row}"));
+        row[5].style.number_format = Some("0.000".into());
+        row[6].formula = Some(format!("=F{excel_row}*24"));
+    }
+    mutate(&export_xlsx(&book).unwrap(), "xl/styles.xml", |xml| {
+        xml.replace("formatCode=\"0.00\"", "formatCode=\"hh:mm\"")
+            .replace("formatCode=\"0.000\"", "formatCode=\"[h]:mm\"")
+    })
+}
+
+#[test]
+fn timesheet_import_keeps_elapsed_format_and_binds_excel_arithmetic() {
+    let source = import_xlsx(&timesheet_xlsx()).unwrap();
+    assert!(
+        !source.ledger.iter().any(|f| f.blocking),
+        "{:?}",
+        source.ledger
+    );
+    let elapsed = Some(time_style(TimeFormatPattern::ElapsedMinutes));
+    assert_eq!(source.sheets[0].columns[5].number_format, elapsed);
+    let mut types = vec![ImportFieldType::Number; 7];
+    types[0] = ImportFieldType::Text;
+    types[1] = ImportFieldType::Date;
+    let selection = ImportSelection {
+        column_types: vec![types],
+        extra_columns: vec![vec![]],
+    };
+    let (runtime, imported) =
+        import_workbook(&source, &selection, "00000000-0000-4000-8000-000000000000").unwrap();
+    let projected = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    assert_eq!(projected.sheets[0].columns[5].number_format, elapsed);
+    for (row, expected) in projected.sheets[0].rows.iter().zip([7.5, 8.75]) {
+        assert!(row[5].formula.is_some() && row[6].formula.is_some());
+        for (cell, expected) in [(&row[5], expected / 24.0), (&row[6], expected)] {
+            let SourceValue::Number { value } = cell.value else {
+                panic!("expected a numeric formula result, got {cell:?}");
+            };
+            assert!((value - expected).abs() < 1e-12, "{cell:?}");
+        }
+    }
+}
+
+#[test]
+fn timesheet_time_styles_and_serials_round_trip() {
+    use TimeFormatPattern::{
+        ClockMinutes, ClockSeconds, ElapsedMinutes, ElapsedSeconds, PaddedClockMinutes,
+    };
+    let formats = [
+        ClockMinutes,
+        PaddedClockMinutes,
+        ClockSeconds,
+        ElapsedMinutes,
+        ElapsedSeconds,
+    ];
+    let mut source = import_csv(
+        b"A,B,C,D,E\n0.375,0.5,0.625,1.125,-1.25\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let sheet = &mut source.sheets[0];
+    number_cells(&mut sheet.rows[0]);
+    for (index, pattern) in formats.into_iter().enumerate() {
+        if index % 2 == 0 {
+            sheet.columns[index].number_format = Some(time_style(pattern));
+        } else {
+            sheet.rows[0][index].style.number_format = Some(pattern.as_str().into());
+        }
+    }
+    let bytes = export_xlsx(&source).unwrap();
+    let styles = part_text(&bytes, "xl/styles.xml");
+    let reopened = import_xlsx(&bytes).unwrap();
+    assert!(
+        !reopened.ledger.iter().any(|f| f.blocking),
+        "{:?}",
+        reopened.ledger
+    );
+    let actual = &reopened.sheets[0];
+    for (index, pattern) in formats.into_iter().enumerate() {
+        assert!(styles.contains(&format!("formatCode=\"{}\"", pattern.as_str())));
+        assert_eq!(
+            actual.rows[0][index].value,
+            source.sheets[0].rows[0][index].value
+        );
+        assert_eq!(
+            actual.columns[index].number_format,
+            Some(time_style(pattern))
+        );
+    }
+}
 fn simple() -> SourceWorkbook {
     import_csv(b"Name,Amount\nAda,12\n", &ImportOptions::default()).unwrap()
 }
@@ -428,7 +558,7 @@ fn admitted_workbooks_pass_the_shared_output_style_predicate() {
 fn formula_export_requires_numeric_presentation_for_every_cache_kind() {
     let mut book = simple();
     book.sheets[0].rows[0][1].formula = Some("1+2".into());
-    for format in ["yyyy-mm-dd", "yyyy-mm-dd hh:mm:ss", "h:mm", "[m]"] {
+    for format in ["yyyy-mm-dd", "yyyy-mm-dd hh:mm:ss", "h:mm:ss", "[m]"] {
         book.sheets[0].rows[0][1].style.number_format = Some(format.into());
         for cache in [
             SourceValue::Empty,
@@ -1187,7 +1317,7 @@ fn unusable_formula_caches_are_evidence_only_but_invalid_structure_stays_blocked
             .iter()
             .any(|f| f.blocking)
     );
-    for format in ["yyyy-mm-dd", "h:mm", "[m]"] {
+    for format in ["yyyy-mm-dd", "h:mm:ss", "[m]"] {
         book.sheets[0].rows[0][1].style.number_format = Some(format.into());
         assert!(export_xlsx(&book).is_err());
         let styled = source_with_format(&book);
@@ -1326,43 +1456,62 @@ fn multiple_column_groups_are_all_inspected_and_singleton_duplicates_rejected() 
 }
 
 #[test]
-fn integral_time_only_formats_never_become_dates_or_numbers() {
+fn integral_time_only_formats_respect_the_bounded_number_vocabulary() {
     let mut book = simple();
     book.sheets[0].rows[0][1].value = SourceValue::Number { value: 0.0 };
-    for format in ["h:mm", "h:mm:ss", "[m]", "[mm]"] {
+    for format in ["h:mm AM/PM", "h:mm:ss", "[h]:mm:ss.0", "[m]", "[mm]"] {
         book.sheets[0].rows[0][1].style.number_format = Some(format.into());
+        assert!(
+            export_xlsx(&book)
+                .unwrap_err()
+                .to_string()
+                .contains("Number requires"),
+            "{format}"
+        );
         let bytes = source_with_format(&book);
         let imported = import_xlsx(&bytes).unwrap();
         assert!(
             imported
                 .ledger
                 .iter()
-                .any(|f| f.blocking && f.code == "scalar_mapping_rejected")
+                .any(|f| f.blocking && f.code == "scalar_mapping_rejected"),
+            "{format}: {:?}",
+            imported.ledger
         );
         assert_eq!(imported.sheets[0].rows[0][1].value, SourceValue::Empty);
     }
     book.sheets[0].rows[0][1].style.number_format = None;
     let bytes = export_xlsx(&book).unwrap();
-    for id in 18..=22 {
+    for id in (18..=22).chain(45..=47) {
         let changed = mutate(&bytes, "xl/styles.xml", |s| {
             s.replace(FIRST_DEFAULT_XF, &first_xf_with_format(id))
         });
         let imported = import_xlsx(&changed).unwrap();
-        if id == 22 {
-            assert_eq!(
+        match id {
+            20 | 46 => {
+                assert!(!imported.ledger.iter().any(|f| f.blocking), "ID {id}");
+                assert_eq!(
+                    imported.sheets[0].rows[0][1].value,
+                    SourceValue::Number { value: 0.0 }
+                );
+            }
+            22 => assert_eq!(
                 imported.sheets[0].rows[0][1].value,
                 SourceValue::Date {
                     value: "1899-12-31".into()
                 }
-            );
-        } else {
-            assert!(
-                imported
-                    .ledger
-                    .iter()
-                    .any(|f| f.blocking && f.code == "scalar_mapping_rejected")
-            );
-            assert_eq!(imported.sheets[0].rows[0][1].value, SourceValue::Empty);
+            ),
+            _ => {
+                assert!(
+                    imported
+                        .ledger
+                        .iter()
+                        .any(|f| f.blocking && f.code == "scalar_mapping_rejected"),
+                    "ID {id}: {:?}",
+                    imported.ledger
+                );
+                assert_eq!(imported.sheets[0].rows[0][1].value, SourceValue::Empty);
+            }
         }
     }
 }
@@ -2120,7 +2269,7 @@ fn checkbox_property_bag_inventory_covers_the_entire_construct() {
 fn numeric_scalar_export_cannot_change_type_through_its_format() {
     let mut book = simple();
     book.sheets[0].rows[0][1].value = SourceValue::Number { value: 46000.0 };
-    for format in ["yyyy-mm-dd", "h:mm", "[m]"] {
+    for format in ["yyyy-mm-dd", "h:mm:ss", "[m]"] {
         book.sheets[0].rows[0][1].style.number_format = Some(format.into());
         assert!(
             export_xlsx(&book)
@@ -2204,7 +2353,7 @@ fn all_language_builtin_formats_match_explicit_patterns_and_scalar_boundaries() 
     assert_eq!(formats.len(), 28);
     for (id, pattern) in formats {
         let date = matches!(id, 14..=17 | 22);
-        let time = matches!(id, 18..=21 | 45..=47);
+        let unsupported_time = matches!(id, 18 | 19 | 21 | 45 | 47);
         // Integral and fractional values exercise numeric formatting without
         // turning the finite built-in table into a new Time representation.
         for (value, invalid_date) in [(46270.0, false), (46270.5, true), (60.0, true)] {
@@ -2218,7 +2367,7 @@ fn all_language_builtin_formats_match_explicit_patterns_and_scalar_boundaries() 
             let explicit = source_with_format(&source);
             let builtin = import_xlsx(&builtin).unwrap();
             let explicit = import_xlsx(&explicit).unwrap();
-            let blocked = time || (date && invalid_date);
+            let blocked = unsupported_time || (date && invalid_date);
             for book in [&builtin, &explicit] {
                 assert_eq!(
                     book.ledger.iter().any(|f| f.blocking),

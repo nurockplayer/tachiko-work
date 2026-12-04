@@ -14,14 +14,15 @@ pub(super) fn display(value: f64, pattern: TimeFormatPattern) -> String {
         pattern,
         TimeFormatPattern::ClockSeconds | TimeFormatPattern::ElapsedSeconds
     );
-    let resolution = if show_seconds { 1 } else { 60 };
-    let ticks = (fraction * f64::from(SECONDS_PER_DAY / resolution)).round();
+    let minimum = if show_seconds { 1 } else { 60 };
+    // Round to whole seconds before omitting the seconds field.
+    let rounded = (fraction * f64::from(SECONDS_PER_DAY)).round();
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "A rounded fraction of a day yields 0 to 86400 whole ticks."
+        reason = "A rounded fraction of a day yields 0 to 86400 whole seconds."
     )]
-    let seconds = ticks as u32 * resolution;
+    let seconds = rounded as u32;
     let hours = seconds / SECONDS_PER_HOUR;
     let minutes = seconds / 60 % 60;
     let hours = if elapsed {
@@ -31,7 +32,11 @@ pub(super) fn display(value: f64, pattern: TimeFormatPattern) -> String {
     } else {
         format!("{:02}", hours % 24)
     };
-    let sign = if elapsed && value < 0.0 { "-" } else { "" };
+    let sign = if elapsed && value < 0.0 && (value <= -1.0 || seconds >= minimum) {
+        "-"
+    } else {
+        ""
+    };
     if show_seconds {
         format!("{sign}{hours}:{minutes:02}:{:02}", seconds % 60)
     } else {
