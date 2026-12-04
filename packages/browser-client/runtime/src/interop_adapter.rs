@@ -6383,27 +6383,31 @@ mod capacity_proof_tests {
     fn working_title_summary_import_and_refusal_use_data_rows() {
         // #819.2: titles, blank prefixes and excluded summaries are not data.
         for summary in [false, true] {
+            let maximum = if summary { 10_000 } else { 20_000 };
             for explicit in [false, true] {
                 let options = ImportOptions {
                     header_rows: if explicit { vec![Some(3)] } else { Vec::new() },
                     ..ImportOptions::default()
                 };
                 let workbook =
-                    import_xlsx_source(&capacity_xlsx_with_title(10_000, summary), &options, true)
+                    import_xlsx_source(&capacity_xlsx_with_title(maximum, summary), &options, true)
                         .unwrap();
-                assert_eq!(workbook.sheets[0].rows.len(), 10_000);
+                assert_eq!(workbook.sheets[0].rows.len(), maximum);
                 assert_eq!(workbook.sheets[0].layout.rows_above_header, 2);
                 assert_eq!(workbook.sheets[0].layout.summary_row.is_some(), summary);
                 assert!(!workbook.ledger.iter().any(|finding| finding.blocking));
-                let error =
-                    import_xlsx_source(&capacity_xlsx_with_title(10_011, summary), &options, true)
-                        .unwrap_err();
+                let error = import_xlsx_source(
+                    &capacity_xlsx_with_title(maximum + 11, summary),
+                    &options,
+                    true,
+                )
+                .unwrap_err();
                 assert_eq!(
                     error,
                     InteropError::Capacity(CapacityExceeded {
                         limit: CapacityLimit::TableRows,
-                        maximum: 10_000,
-                        attempted: 10_011,
+                        maximum,
+                        attempted: maximum + 11,
                         collection: Some("Imported table".into()),
                     })
                 );

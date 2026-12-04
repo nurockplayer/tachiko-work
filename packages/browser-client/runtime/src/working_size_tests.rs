@@ -293,6 +293,15 @@ fn headerless_text_grid(rows: usize) -> Document {
     document
 }
 
+fn formula_grid_for_open(rows: usize) -> Document {
+    let mut document = number_grid_filled(rows, 1, 0);
+    document.entities.get_mut("r00000").unwrap().fields.insert(
+        FieldId::from("c0"),
+        Value::Formula(Expression::Number(Number::new(1.0).unwrap())),
+    );
+    document
+}
+
 fn fill_text(document: &mut Document, row: usize, column: usize, len: usize) {
     document
         .entities
@@ -377,7 +386,7 @@ fn failed_working_size_open_keeps_the_previous_occurrence() {
     let before = runtime.session.export_snapshot().into_document();
     let mut resident = Some(runtime);
 
-    let too_large = headerless_text_grid(10_001);
+    let too_large = formula_grid_for_open(10_001);
     let bundle = project_bundle(&too_large);
     let raw = raw_document(&too_large);
     let portable = portable_ro(&too_large);
@@ -418,7 +427,7 @@ fn a_ten_thousand_row_document_opens_at_working_size_only() {
     let mut resident: Option<DesignerRuntime> = None;
     let error = open_local_document_working_size(
         &mut resident,
-        &raw_document(&headerless_text_grid(10_001)),
+        &raw_document(&formula_grid_for_open(10_001)),
         OCCURRENCE,
     )
     .unwrap_err();

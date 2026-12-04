@@ -59,8 +59,8 @@ fn xlsx(xml: &str) -> Vec<u8> {
     output.finish().unwrap().into_inner()
 }
 
-fn sheet(host: &mut DesignerHost, request: Value, source: &[u8]) -> HostReply {
-    host.spreadsheet(&serde_json::to_vec(&request).unwrap(), source)
+fn sheet(host: &mut DesignerHost, request: &Value, source: &[u8]) -> HostReply {
+    host.spreadsheet(&serde_json::to_vec(request).unwrap(), source)
 }
 
 fn decode(reply: &[u8]) -> Value {
@@ -81,7 +81,7 @@ fn inspect(host: &mut DesignerHost, source: &[u8], working: bool) -> Value {
     if working {
         request["profile"] = json!("working_size");
     }
-    decode(&sheet(host, request, source).reply)
+    decode(&sheet(host, &request, source).reply)
 }
 
 fn assert_capacity(reply: &Value, limit: &str, maximum: u32, attempted: u32, collection: &str) {
@@ -147,7 +147,7 @@ fn working_size_rows_and_invalid_xml_refusals() {
 fn import(host: &mut DesignerHost, source: &[u8]) -> Value {
     ok(&sheet(
         host,
-        json!({
+        &json!({
             "type": "import", "format": "xlsx", "profile": "working_size",
             "csv_options": {"delimiter": ",", "header": true},
             "occurrence_id": FIRST, "install": true,
@@ -158,14 +158,14 @@ fn import(host: &mut DesignerHost, source: &[u8]) -> Value {
     .reply)
 }
 
-fn command(host: &mut DesignerHost, request: Value) -> Value {
-    ok(&host.request(&serde_json::to_vec(&request).unwrap()))
+fn command(host: &mut DesignerHost, request: &Value) -> Value {
+    ok(&host.request(&serde_json::to_vec(request).unwrap()))
 }
 
 fn edit_units(host: &mut DesignerHost, collection: &Value, revision: &mut Value, row: u32) {
     let window = command(
         host,
-        json!({
+        &json!({
             "type": "query_table_window", "expected_revision": revision,
             "collection": collection, "start": row - 1, "count": 1,
         }),
@@ -173,7 +173,7 @@ fn edit_units(host: &mut DesignerHost, collection: &Value, revision: &mut Value,
     assert_eq!(window["total_rows"], ROWS);
     let change = command(
         host,
-        json!({
+        &json!({
             "type": "edit_scalar", "expected_revision": revision,
             "target": window["rows"][0]["fields"][1]["target"],
             "input": {"kind": "number", "input": "999"},
@@ -181,11 +181,14 @@ fn edit_units(host: &mut DesignerHost, collection: &Value, revision: &mut Value,
     );
     *revision = change["resulting_revision"].clone();
     for action in ["undo", "redo"] {
-        *revision = command(host, json!({"type": action, "expected_revision": revision}))
-            ["resulting_revision"].clone();
+        *revision = command(
+            host,
+            &json!({"type": action, "expected_revision": revision}),
+        )["resulting_revision"]
+            .clone();
         let window = command(
             host,
-            json!({
+            &json!({
                 "type": "query_table_window", "expected_revision": revision,
                 "collection": collection, "start": row - 1, "count": 1,
             }),
@@ -240,7 +243,7 @@ fn overwrite(host: &mut DesignerHost) -> HostReply {
     let expected = ok(&host.observe_occurrence());
     sheet(
         host,
-        json!({"type": "export_xlsx_overwrite", "expected": expected}),
+        &json!({"type": "export_xlsx_overwrite", "expected": expected}),
         &[],
     )
 }
@@ -287,7 +290,7 @@ fn corpus25_working_size_save_reopen_and_export() {
     ok(&saved.reply);
     drop(host);
     let mut reopened = DesignerHost::new();
-    let opened = ok(&sheet(&mut reopened, json!({
+    let opened = ok(&sheet(&mut reopened, &json!({
         "type": "open_project", "occurrence_id": SECOND, "metadata": metadata, "profile": "working_size",
     }), &saved.bytes.unwrap()).reply);
     assert_eq!(opened["window"]["total_rows"], ROWS);
@@ -302,7 +305,7 @@ fn corpus25_working_size_save_reopen_and_export() {
     for format in ["csv", "xlsx"] {
         let exported = sheet(
             &mut reopened,
-            json!({
+            &json!({
                 "type": "export", "expected_revision": opened["bootstrap"]["revision"],
                 "metadata": metadata, "format": format, "collection": collection,
             }),
