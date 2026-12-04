@@ -175,70 +175,15 @@ fn project_bytes(runtime: &DesignerRuntime, carrier: &str) -> Vec<u8> {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One generated rectangle and its whole typed lifecycle stay together.
 fn typed_6304_by_4_complete_lifecycle() {
     let source = import_csv(&csv(6_304, true), &ImportOptions::default()).unwrap();
     let (mut runtime, imported) = import_workbook(&source, &selection(true), ORIGINAL)
         .expect("6,304 by 4 Date and Yes/No import must be admitted");
     let collection = imported.opened.bootstrap.default_collection.clone();
-    {
-        let opened = &imported.opened.table;
-        assert_eq!(opened.rows.len(), 6_304);
-        assert_eq!(opened.collection.entity_count, 6_304);
-        assert_eq!(
-            opened
-                .columns
-                .iter()
-                .map(|column| column.field_type.as_str())
-                .collect::<Vec<_>>(),
-            ["text", "date", "number", "boolean"]
-        );
-        assert_eq!(stored(opened, 0, 1), None);
-        assert_eq!(
-            stored(opened, 1, 1),
-            Some(StoredValueProjection::Date {
-                value: Date::parse("2026-02-02").unwrap(),
-            })
-        );
-        assert_eq!(
-            stored(opened, 1, 3),
-            Some(StoredValueProjection::Boolean { value: false })
-        );
-    }
+    assert_initial_typed_projection(&imported.opened.table);
 
     let before = table(&mut runtime, &collection);
-    let when = target(&before, 0, 1);
-    let paid_row_one = target(&before, 1, 3);
-    let paid_row_zero = target(&before, 0, 3);
-    let revision = runtime.observe_occurrence().revision;
-    publish(
-        &mut runtime,
-        DesignerRequest::EditScalar {
-            expected_revision: revision,
-            target: when,
-            input: ScalarEditInput::Date {
-                value: "2026-12-31".into(),
-            },
-        },
-    );
-    let revision = runtime.observe_occurrence().revision;
-    publish(
-        &mut runtime,
-        DesignerRequest::EditScalar {
-            expected_revision: revision,
-            target: paid_row_one,
-            input: ScalarEditInput::Clear,
-        },
-    );
-    let revision = runtime.observe_occurrence().revision;
-    publish(
-        &mut runtime,
-        DesignerRequest::EditScalar {
-            expected_revision: revision,
-            target: paid_row_zero,
-            input: ScalarEditInput::Boolean { value: true },
-        },
-    );
+    edit_typed_scalars(&mut runtime, &before);
 
     let after_edits = table(&mut runtime, &collection);
     assert_eq!(
@@ -271,10 +216,78 @@ fn typed_6304_by_4_complete_lifecycle() {
     assert_eq!(after_redo.rows, after_edits.rows);
     assert_eq!(after_redo.columns, after_edits.columns);
 
-    let live = table(&mut runtime, &collection);
-    let saved = project_bytes(&runtime, "opaque");
+    assert_saved_project_reopens(&mut runtime, &collection, &imported.metadata);
+    assert_typed_exports(&runtime, &imported.metadata);
+}
+
+fn assert_initial_typed_projection(opened: &TableProjection) {
+    assert_eq!(opened.rows.len(), 6_304);
+    assert_eq!(opened.collection.entity_count, 6_304);
+    assert_eq!(
+        opened
+            .columns
+            .iter()
+            .map(|column| column.field_type.as_str())
+            .collect::<Vec<_>>(),
+        ["text", "date", "number", "boolean"]
+    );
+    assert_eq!(stored(opened, 0, 1), None);
+    assert_eq!(
+        stored(opened, 1, 1),
+        Some(StoredValueProjection::Date {
+            value: Date::parse("2026-02-02").unwrap(),
+        })
+    );
+    assert_eq!(
+        stored(opened, 1, 3),
+        Some(StoredValueProjection::Boolean { value: false })
+    );
+}
+
+fn edit_typed_scalars(runtime: &mut DesignerRuntime, before: &TableProjection) {
+    let when = target(before, 0, 1);
+    let paid_row_one = target(before, 1, 3);
+    let paid_row_zero = target(before, 0, 3);
+    let revision = runtime.observe_occurrence().revision;
+    publish(
+        runtime,
+        DesignerRequest::EditScalar {
+            expected_revision: revision,
+            target: when,
+            input: ScalarEditInput::Date {
+                value: "2026-12-31".into(),
+            },
+        },
+    );
+    let revision = runtime.observe_occurrence().revision;
+    publish(
+        runtime,
+        DesignerRequest::EditScalar {
+            expected_revision: revision,
+            target: paid_row_one,
+            input: ScalarEditInput::Clear,
+        },
+    );
+    let revision = runtime.observe_occurrence().revision;
+    publish(
+        runtime,
+        DesignerRequest::EditScalar {
+            expected_revision: revision,
+            target: paid_row_zero,
+            input: ScalarEditInput::Boolean { value: true },
+        },
+    );
+}
+
+fn assert_saved_project_reopens(
+    runtime: &mut DesignerRuntime,
+    collection: &str,
+    metadata: &InteropMetadata,
+) {
+    let live = table(runtime, collection);
+    let saved = project_bytes(runtime, "opaque");
     let mut resident = None;
-    let opened = open_imported_project(&mut resident, &saved, &imported.metadata, FRESH)
+    let opened = open_imported_project(&mut resident, &saved, metadata, FRESH)
         .expect("a saved typed capacity project reopens");
     let reopened = table(
         resident.as_mut().unwrap(),
@@ -282,8 +295,10 @@ fn typed_6304_by_4_complete_lifecycle() {
     );
     assert_eq!(reopened.rows, live.rows);
     assert_eq!(reopened.columns, live.columns);
+}
 
-    let [csv_bytes, xlsx_bytes] = exports(&runtime, &imported.metadata);
+fn assert_typed_exports(runtime: &DesignerRuntime, metadata: &InteropMetadata) {
+    let [csv_bytes, xlsx_bytes] = exports(runtime, metadata);
     let text = String::from_utf8(csv_bytes).unwrap();
     assert!(text.contains("2026-12-31"));
     assert!(text.contains("true"));
