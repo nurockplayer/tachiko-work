@@ -2,5 +2,4 @@ rule	path	item	ceiling
 reason	packages/browser-client/runtime/tests/v3_project_acceptance.rs	exact_full_catalogue_opened_projection_boundary_and_plus_one allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/tests/v3_project_acceptance.rs	independent_opened_projection allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/tests/v3_project_acceptance.rs	roundtrip allow(clippy::too_many_lines)	1
-reason	packages/browser-client/runtime/tests/v3_project_acceptance.rs	successful_legacy_replacement_clears_v3_origin_marker allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/tests/v3_project_acceptance.rs	version_gate_and_opaque_transfer_malformed_vectors_are_distinct_and_atomic allow(clippy::too_many_lines)	1

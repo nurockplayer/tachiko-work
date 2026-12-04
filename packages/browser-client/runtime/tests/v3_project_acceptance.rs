@@ -2184,8 +2184,13 @@ fn version_gate_and_opaque_transfer_malformed_vectors_are_distinct_and_atomic() 
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One ordered replacement, reset and history acceptance trace.
 fn successful_legacy_replacement_clears_v3_origin_marker() {
+    assert_legacy_open_resets_resident();
+    assert_new_table_replaces_resident();
+    assert_csv_import_replaces_resident();
+}
+
+fn assert_legacy_open_resets_resident() {
     let (mut slot, _) = historied_resident(true, ORIGINAL);
     assert_ordinary_v3_export_refused(slot.as_mut().unwrap());
     let fields = FIELD_IDS
@@ -2234,7 +2239,9 @@ fn successful_legacy_replacement_clears_v3_origin_marker() {
         assert_eq!(observed_opened(runtime), before_projection);
         assert_legacy_origin(runtime, &expected, Some(2));
     }
+}
 
+fn assert_new_table_replaces_resident() {
     let (mut new_slot, _) = historied_resident(true, ORIGINAL);
     assert_ordinary_v3_export_refused(new_slot.as_mut().unwrap());
     let DesignerResponse::Opened(new_opened) = new_slot
@@ -2257,84 +2264,9 @@ fn successful_legacy_replacement_clears_v3_origin_marker() {
     let new_document_id = "native_table_document_0001_00000000-0000-4000-8000-000000000006";
     let new_schema_id = "native_table_schema_0002_00000000-0000-4000-8000-000000000006";
     let new_field_id = "native_table_field_0003_00000000-0000-4000-8000-000000000006";
-    let expected_new_document = {
-        let schema_id = SchemaId::from(new_schema_id);
-        let field_id = FieldId::from(new_field_id);
-        let schema = Schema {
-            headerless: false,
-            field_order: None,
-            id: schema_id.clone(),
-            key: SchemaKey::from("reset"),
-            display_name: Some("reset".to_owned()),
-            fields: BTreeMap::from([(
-                field_id.clone(),
-                FieldDefinition {
-                    id: field_id,
-                    key: FieldKey::from("value"),
-                    display_name: Some("value".to_owned()),
-                    number_format: None,
-                    date_format: None,
-                    field_type: FieldType::Text,
-                    required: true,
-                    constraint: FieldConstraint::None,
-                },
-            )]),
-        };
-        let mut document = Document::empty(new_document_id, "reset");
-        document.schemas.insert(schema_id, schema);
-        document
-    };
-    assert_eq!(
-        new_opened.bootstrap,
-        BootstrapProjection {
-            title: "reset".into(),
-            revision: "resident/0".into(),
-            default_collection: "reset".into(),
-            collections: vec![CollectionSummary {
-                id: new_schema_id.into(),
-                key: "reset".into(),
-                display_name: "reset".into(),
-                entity_count: 0,
-                headerless: false,
-                data_start_row: 2,
-            }],
-            keyed_grouped_sum_definition_ids: vec![],
-        }
-    );
-    assert_eq!(
-        new_opened.table,
-        TableProjection {
-            revision: "resident/0".into(),
-            cell_styling: CellStylingCapability::Supported,
-            tracker_profile: None,
-            native_table_profile: Some(true),
-            collection: CollectionSummary {
-                id: new_schema_id.into(),
-                key: "reset".into(),
-                display_name: "reset".into(),
-                entity_count: 0,
-                headerless: false,
-                data_start_row: 2,
-            },
-            columns: vec![ColumnProjection {
-                hidden: false,
-                required: true,
-                id: new_field_id.into(),
-                key: "value".into(),
-                display_name: "value".into(),
-                display_name_explicit: Some(true),
-                field_type: "text".into(),
-                dropdown_options: None,
-                constraint: None,
-                number_format: None,
-                date_format: None,
-                style: None,
-                width: None,
-            }],
-            rows: vec![],
-            column_totals: BTreeMap::new(),
-        }
-    );
+    let expected_new_document =
+        expected_new_table_document(new_document_id, new_schema_id, new_field_id);
+    assert_new_table_projection(&new_opened, new_schema_id, new_field_id);
     assert_eq!(
         new_slot.as_ref().unwrap().observe_occurrence().scope,
         format!("designer-occurrence/00000000-0000-4000-8000-000000000006/{new_document_id}")
@@ -2373,7 +2305,95 @@ fn successful_legacy_replacement_clears_v3_origin_marker() {
             "resident/0"
         );
     }
+}
 
+fn expected_new_table_document(
+    new_document_id: &str,
+    new_schema_id: &str,
+    new_field_id: &str,
+) -> Document {
+    let schema_id = SchemaId::from(new_schema_id);
+    let field_id = FieldId::from(new_field_id);
+    let schema = Schema {
+        headerless: false,
+        field_order: None,
+        id: schema_id.clone(),
+        key: SchemaKey::from("reset"),
+        display_name: Some("reset".to_owned()),
+        fields: BTreeMap::from([(
+            field_id.clone(),
+            FieldDefinition {
+                id: field_id,
+                key: FieldKey::from("value"),
+                display_name: Some("value".to_owned()),
+                number_format: None,
+                date_format: None,
+                field_type: FieldType::Text,
+                required: true,
+                constraint: FieldConstraint::None,
+            },
+        )]),
+    };
+    let mut document = Document::empty(new_document_id, "reset");
+    document.schemas.insert(schema_id, schema);
+    document
+}
+
+fn assert_new_table_projection(opened: &OpenedProjection, new_schema_id: &str, new_field_id: &str) {
+    assert_eq!(
+        opened.bootstrap,
+        BootstrapProjection {
+            title: "reset".into(),
+            revision: "resident/0".into(),
+            default_collection: "reset".into(),
+            collections: vec![CollectionSummary {
+                id: new_schema_id.into(),
+                key: "reset".into(),
+                display_name: "reset".into(),
+                entity_count: 0,
+                headerless: false,
+                data_start_row: 2,
+            }],
+            keyed_grouped_sum_definition_ids: vec![],
+        }
+    );
+    assert_eq!(
+        opened.table,
+        TableProjection {
+            revision: "resident/0".into(),
+            cell_styling: CellStylingCapability::Supported,
+            tracker_profile: None,
+            native_table_profile: Some(true),
+            collection: CollectionSummary {
+                id: new_schema_id.into(),
+                key: "reset".into(),
+                display_name: "reset".into(),
+                entity_count: 0,
+                headerless: false,
+                data_start_row: 2,
+            },
+            columns: vec![ColumnProjection {
+                hidden: false,
+                required: true,
+                id: new_field_id.into(),
+                key: "value".into(),
+                display_name: "value".into(),
+                display_name_explicit: Some(true),
+                field_type: "text".into(),
+                dropdown_options: None,
+                constraint: None,
+                number_format: None,
+                date_format: None,
+                style: None,
+                width: None,
+            }],
+            rows: vec![],
+            column_totals: BTreeMap::new(),
+        }
+    );
+}
+
+fn assert_csv_import_replaces_resident() {
     let (mut import_slot, _) = historied_resident(true, ORIGINAL);
     assert_ordinary_v3_export_refused(import_slot.as_mut().unwrap());
     let source = import_csv(CSV, &ImportOptions::default()).unwrap();
