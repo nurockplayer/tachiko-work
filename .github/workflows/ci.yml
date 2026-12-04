@@ -290,6 +290,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Pin Rust for the exporter
+        id: rust
         run: bash .github/scripts/pin-core-kit-rust.sh
 
       - name: Cache browser carrier foundation Rust dependencies
