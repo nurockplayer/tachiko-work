@@ -8235,7 +8235,6 @@ mod tests {
             }),
             std::mem::size_of::<FieldRef>(),
         );
-
         // A longer identity inside each formula-carrying command.
         let short_reference = Expression::Reference(FieldRef::new("e", "f"));
         let long_reference = Expression::Reference(FieldRef::new("entity", "field"));
@@ -8299,7 +8298,6 @@ mod tests {
             })),
             9,
         );
-
         // ColumnConditional owns its aggregate box, criteria vector and columns.
         let criterion = |field: &str| ColumnCriterion {
             column: ColumnRef::new("s", field),

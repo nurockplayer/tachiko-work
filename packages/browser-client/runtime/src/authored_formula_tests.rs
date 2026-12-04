@@ -18,15 +18,21 @@ impl Grid {
             field_type: if name == "Result" { "auto" } else { "number" }.into(),
             required: false,
         });
-        let mut document = DesignerRuntime::new_table_document(OCCURRENCE, "Grid", &columns).unwrap();
+        let mut document =
+            DesignerRuntime::new_table_document(OCCURRENCE, "Grid", &columns).unwrap();
         document.schemas.values_mut().next().unwrap().headerless = true;
         let mut runtime = DesignerRuntime::from_document(document, OCCURRENCE).unwrap();
         let collection = runtime.collection_specs.keys().next().unwrap().clone();
         for _ in 0..rows {
             let revision = runtime.current_revision().to_owned();
-            runtime.insert_row((None, 1), &revision, &collection, &[]).unwrap();
+            runtime
+                .insert_row((None, 1), &revision, &collection, &[])
+                .unwrap();
         }
-        Self { runtime, collection }
+        Self {
+            runtime,
+            collection,
+        }
     }
 
     fn input(&self, text: &str) -> TranslateA1FormulaInput {
@@ -48,8 +54,15 @@ impl Grid {
 
     fn update(&mut self, source_a1: &str, authored: &str) -> Result<DesignerResponse, String> {
         let input = self.input(authored);
-        let source = self.runtime.translate_a1_formula(&self.input(source_a1.trim_start_matches('='))).unwrap().source;
-        let target = FieldTarget { entity: input.row_entity_id, field: input.target_field_id };
+        let source = self
+            .runtime
+            .translate_a1_formula(&self.input(source_a1.trim_start_matches('=')))
+            .unwrap()
+            .source;
+        let target = FieldTarget {
+            entity: input.row_entity_id,
+            field: input.target_field_id,
+        };
         let revision = input.expected_revision;
         let request = serde_json::from_value::<DesignerRequest>(json!({
             "type": "formula_update",
@@ -57,26 +70,33 @@ impl Grid {
             "target": target,
             "source": source,
             "authored": {"text": input.text, "geometry": input.geometry},
-        })).map_err(|error| error.to_string())?;
-        self.runtime.handle(request).map_err(|error| error.failure_projection(&revision).code)
+        }))
+        .map_err(|error| error.to_string())?;
+        self.runtime
+            .handle(request)
+            .map_err(|error| error.failure_projection(&revision).code)
     }
 
     fn editable(&self) -> String {
         let input = self.input("");
-        let formula = self.runtime.render_a1_formula(&RenderA1FormulaInput {
-            expected_revision: input.expected_revision,
-            collection_id: input.collection_id,
-            row_entity_id: input.row_entity_id,
-            target_field_id: input.target_field_id,
-            geometry: input.geometry,
-        }).unwrap();
+        let formula = self
+            .runtime
+            .render_a1_formula(&RenderA1FormulaInput {
+                expected_revision: input.expected_revision,
+                collection_id: input.collection_id,
+                row_entity_id: input.row_entity_id,
+                target_field_id: input.target_field_id,
+                geometry: input.geometry,
+            })
+            .unwrap();
         format!("={}", formula.source)
     }
 
     fn history(&mut self, operation: &str) {
         let request = serde_json::from_value(json!({
             "type": operation, "expected_revision": self.runtime.current_revision(),
-        })).unwrap();
+        }))
+        .unwrap();
         self.runtime.handle(request).unwrap();
     }
 }
@@ -93,10 +113,20 @@ fn authored_formula_edit_and_reopen() {
         let mut grid = Grid::new(if typed.starts_with("=VLOOKUP") { 3 } else { 4 });
         grid.update(typed, typed).unwrap();
         assert_eq!(grid.editable(), expected);
-        let export = grid.runtime.export_project_v3(grid.runtime.current_revision()).unwrap();
+        let export = grid
+            .runtime
+            .export_project_v3(grid.runtime.current_revision())
+            .unwrap();
         let mut reopened = None;
         open_project(&mut reopened, &export.bytes, OCCURRENCE).unwrap();
-        assert_eq!(Grid { runtime: reopened.unwrap(), collection: grid.collection.clone() }.editable(), expected);
+        assert_eq!(
+            Grid {
+                runtime: reopened.unwrap(),
+                collection: grid.collection.clone()
+            }
+            .editable(),
+            expected
+        );
     }
 }
 
@@ -113,7 +143,10 @@ fn authored_formula_spelling_history_and_refusal() {
     grid.history("redo");
     assert_eq!(grid.editable(), "=A2 * 2");
     let before = grid.runtime.current_revision().to_owned();
-    assert_eq!(grid.update("=A2*2", "=A3*2").unwrap_err(), "authored_formula_mismatch");
+    assert_eq!(
+        grid.update("=A2*2", "=A3*2").unwrap_err(),
+        "authored_formula_mismatch"
+    );
     assert_eq!(grid.runtime.current_revision(), before);
     assert_eq!(grid.editable(), "=A2 * 2");
 }
@@ -124,19 +157,32 @@ fn authored_formula_drops_on_row_insert() {
     grid.update("=A2*2", "=A2*2").unwrap();
     let input = grid.input("");
     let before = RowPosition::Before(input.geometry.rows[0].as_str().into());
-    grid.runtime.insert_row((Some(&before), 1), &input.expected_revision, &grid.collection, &[]).unwrap();
+    grid.runtime
+        .insert_row(
+            (Some(&before), 1),
+            &input.expected_revision,
+            &grid.collection,
+            &[],
+        )
+        .unwrap();
     assert_ne!(grid.editable(), "=A2*2");
     assert!(tachiko_storage::encode_roproj_v3(grid.runtime.session.document()).is_ok());
 }
 
 #[test]
 fn authored_formula_project_format_window() {
-    use tachiko_storage::{decode_roproj_current, decode_roproj_v3, encode_roproj_current, encode_roproj_v3, to_canonical_string};
+    use tachiko_storage::{
+        decode_roproj_current, decode_roproj_v3, encode_roproj_current, encode_roproj_v3,
+        to_canonical_string,
+    };
     let mut grid = Grid::new(4);
     let empty_store = Default::default();
     let document = grid.runtime.session.document();
     let legacy = encode_roproj_v3(document).unwrap();
-    assert_eq!(encode_roproj_current(document, &empty_store).unwrap(), legacy);
+    assert_eq!(
+        encode_roproj_current(document, &empty_store).unwrap(),
+        legacy
+    );
     assert_eq!(decode_roproj_v3(&legacy).unwrap(), *document);
 
     grid.update("=A2*2", "=A2*2").unwrap();
@@ -145,7 +191,13 @@ fn authored_formula_project_format_window() {
     let manifest = std::str::from_utf8(current.file("manifest.json").unwrap()).unwrap();
     assert!(manifest.contains(r#""format_version": 4"#));
     assert_eq!(decode_roproj_current(&current).unwrap(), *document);
-    for error in [encode_roproj_v3(document).unwrap_err(), to_canonical_string(document).unwrap_err()] {
-        assert!(matches!(error, tachiko_storage::FormatError::UnsupportedAuthoredFormula));
+    for error in [
+        encode_roproj_v3(document).unwrap_err(),
+        to_canonical_string(document).unwrap_err(),
+    ] {
+        assert!(matches!(
+            error,
+            tachiko_storage::FormatError::UnsupportedAuthoredFormula
+        ));
     }
 }

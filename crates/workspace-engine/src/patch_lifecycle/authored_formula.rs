@@ -101,7 +101,12 @@ fn changes_layout(command: &SemanticCommand) -> bool {
 }
 
 fn formula<'a>(document: &'a Document, field: &FieldRef) -> Option<&'a Expression> {
-    match document.entities.get(&field.entity)?.fields.get(&field.field)? {
+    match document
+        .entities
+        .get(&field.entity)?
+        .fields
+        .get(&field.field)?
+    {
         Value::Formula(expression) => Some(expression),
         _ => None,
     }
@@ -113,13 +118,31 @@ fn same_references(
     target: &FieldRef,
     (before, after): (&Layout<'_>, &Layout<'_>),
 ) -> bool {
-    let Some(expression) = formula(candidate, target) else { return false };
+    let Some(expression) = formula(candidate, target) else {
+        return false;
+    };
     if formula(base, target) != Some(expression) {
         return false;
     }
     let old = extract_dependencies(base, target, expression);
     let new = extract_dependencies(candidate, target, expression);
-    old == new && old.iter().all(|field| before.address(field) == after.address(field))
+    old == new
+        && old
+            .iter()
+            .all(|field| before.address(field) == after.address(field))
+        && expression
+            .column_totals()
+            .into_iter()
+            .chain(
+                expression
+                    .range_uses()
+                    .into_iter()
+                    .map(|(column, ..)| column),
+            )
+            .all(|column| {
+                let key = (&column.schema, &column.field);
+                before.columns.get(&key) == after.columns.get(&key)
+            })
 }
 
 struct Layout<'a> {
@@ -132,18 +155,26 @@ impl<'a> Layout<'a> {
         let mut ordered = document.entities.values().collect::<Vec<_>>();
         ordered.sort_unstable_by(|left, right| compare_row_order(left, right));
         let mut next_row = BTreeMap::new();
-        let rows = ordered.into_iter().map(|row| {
-            let position = next_row.entry(&row.schema).or_insert_with(|| {
-                usize::from(!document.schemas[&row.schema].headerless)
-            });
-            *position += 1;
-            (&row.id, (&row.schema, *position))
-        }).collect();
-        let columns = document.schemas.values().flat_map(|schema| {
-            schema.ordered_fields().enumerate().map(|(position, field)| {
-                ((&schema.id, &field.id), position)
+        let rows = ordered
+            .into_iter()
+            .map(|row| {
+                let position = next_row
+                    .entry(&row.schema)
+                    .or_insert_with(|| usize::from(!document.schemas[&row.schema].headerless));
+                *position += 1;
+                (&row.id, (&row.schema, *position))
             })
-        }).collect();
+            .collect();
+        let columns = document
+            .schemas
+            .values()
+            .flat_map(|schema| {
+                schema
+                    .ordered_fields()
+                    .enumerate()
+                    .map(|(position, field)| ((&schema.id, &field.id), position))
+            })
+            .collect();
         Self { rows, columns }
     }
 

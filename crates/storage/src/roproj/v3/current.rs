@@ -1,9 +1,9 @@
 use super::{
     CanonicalRoProjectV3, CanonicalRoProjectV3AdmissionError, Document, Expression, FormatError,
-    PresentationStore, ROPROJ_V3_MAX_JSON_NESTING, ROPROJ_V3_PATHS, ROPROJ_V3_FORMAT_VERSION, ROPROJ_V4_FORMAT_VERSION, Value,
-    decode_presentation, decode_with_limit, encode_presented, invalid_representation,
-    presentation_error, validate_presentation, deserialize_roproj, inspect_roproj,
-    map_frontend_error, utf8, VersionToken,
+    PresentationStore, ROPROJ_V3_FORMAT_VERSION, ROPROJ_V3_MAX_JSON_NESTING, ROPROJ_V3_PATHS,
+    ROPROJ_V4_FORMAT_VERSION, Value, VersionToken, decode_presentation, decode_with_limit,
+    deserialize_roproj, encode_presented, inspect_roproj, invalid_representation,
+    map_frontend_error, presentation_error, utf8, validate_presentation,
 };
 use crate::number_format::{document_uses_time, is_time};
 
@@ -77,7 +77,10 @@ fn presentation_uses_time(store: &PresentationStore) -> bool {
 /// Lowest project format that can preserve the document without presentation.
 #[must_use]
 pub fn document_version(document: &Document) -> u32 {
-    if !document.authored_formulas.is_empty() || document_uses_time(document) || uses_v4_expressions(document) {
+    if !document.authored_formulas.is_empty()
+        || document_uses_time(document)
+        || uses_v4_expressions(document)
+    {
         ROPROJ_V4_FORMAT_VERSION
     } else {
         ROPROJ_V3_FORMAT_VERSION
@@ -176,4 +179,3 @@ pub(crate) fn manifest_version(bytes: &[u8]) -> Result<u32, FormatError> {
         Some(VersionToken::Other) => Err(FormatError::RoProjectVersionMalformed),
     }
 }
-

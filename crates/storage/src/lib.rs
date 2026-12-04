@@ -618,3 +618,13 @@ pub(crate) fn reject_authored_formulas(document: &Document) -> Result<(), Format
         Err(FormatError::UnsupportedAuthoredFormula)
     }
 }
+
+fn reject_legacy_project_facets(document: &Document) -> Result<(), FormatError> {
+    reject_authored_formulas(document)?;
+    reject_row_ranks(document)?;
+    reject_display_names(document)?;
+    reject_field_constraints(document)?;
+    reject_number_formats(document)?;
+    reject_date_formats(document)?;
+    reject_field_orders(document)
+}

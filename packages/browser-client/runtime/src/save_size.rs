@@ -12,8 +12,8 @@
 //! written formula references. Saturating `u64` arithmetic keeps that bound
 //! an over-estimate instead of wrapping below the save limit.
 
-mod schema;
 mod authored;
+mod schema;
 mod typed_expression;
 
 use tachiko_storage::encode_presentation;

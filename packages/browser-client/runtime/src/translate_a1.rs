@@ -6,23 +6,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use tachiko_formula_engine::{bind_expression, parse_expression, project_expression};
 use tachiko_workspace_engine::patch_lifecycle::{ProposalId, SemanticRevision, TrustedInstant};
-use tachiko_workspace_engine::{
-    Document, FieldRef, FieldType, RangeAggregateFunction, Value,
-};
+use tachiko_workspace_engine::{Document, FieldRef, FieldType, RangeAggregateFunction, Value};
 
-use crate::interop_document::{
-    A1ColumnMode, A1Geometry, FormulaReferences,
-    excel_extremum, parse_a1_address, positional_aggregate_source,
-    qualified_a1_range, render_expression, row_is_absolute, stored_a1_span,
-    vertical_a1_range,
-};
-pub(super) use authored_grid::bound_grid_expression;
 pub use crate::authored_formula::AuthoredFormulaInput;
-use authored_grid::{render_grid, translate_grid_source};
+use crate::interop_document::{
+    A1ColumnMode, A1Geometry, FormulaReferences, excel_extremum, parse_a1_address,
+    positional_aggregate_source, qualified_a1_range, render_expression, row_is_absolute,
+    stored_a1_span, vertical_a1_range,
+};
 use crate::{
     DesignerError, DesignerRuntime, FormulaUpdateRequest, constraint_failure, designer_lifecycle,
     designer_preview,
 };
+pub(super) use authored_grid::bound_grid_expression;
+use authored_grid::{render_grid, translate_grid_source};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -470,8 +467,13 @@ impl DesignerRuntime {
             return Err(refusal(A1RefusalCode::FormulaSyntax));
         };
         if let Some(source) = document.authored_formula(&target).filter(|text| {
-            bound_grid_expression(document, (&input.collection_id, &target), &input.geometry, text)
-                .is_ok_and(|bound| &bound == expression)
+            bound_grid_expression(
+                document,
+                (&input.collection_id, &target),
+                &input.geometry,
+                text,
+            )
+            .is_ok_and(|bound| &bound == expression)
         }) {
             return Ok(A1Translation {
                 revision: self.current_revision().to_owned(),
@@ -507,7 +509,11 @@ impl DesignerRuntime {
         let document = snapshot.document();
         let (source, geometry) = translate_grid_source(
             document,
-            (&input.collection_id, &input.row_entity_id, &input.target_field_id),
+            (
+                &input.collection_id,
+                &input.row_entity_id,
+                &input.target_field_id,
+            ),
             &input.geometry,
             &input.text,
         )?;

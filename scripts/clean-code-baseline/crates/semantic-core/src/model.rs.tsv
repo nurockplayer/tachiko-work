@@ -1,6 +1,6 @@
 rule	path	item	ceiling
 branches	crates/semantic-core/src/model.rs	<Expression>::reference_uses	20
 depth	crates/semantic-core/src/model.rs	<Expression>::reference_uses	4
-file	crates/semantic-core/src/model.rs		1257
+file	crates/semantic-core/src/model.rs		1218
 inline-test	crates/semantic-core/src/model.rs	tests[cfg(test)]	62
-pub	crates/semantic-core/src/model.rs		103
+pub	crates/semantic-core/src/model.rs		97

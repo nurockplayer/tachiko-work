@@ -2,17 +2,19 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use tachiko_formula_engine::{bind_expression, parse_expression};
-use tachiko_workspace_engine::{formula_operations::FormulaUpdateRequest, patch_lifecycle::FormulaUpdateCommand};
+use tachiko_workspace_engine::{
+    formula_operations::FormulaUpdateRequest, patch_lifecycle::FormulaUpdateCommand,
+};
 
+use super::translate_a1::{bound_grid_expression, refusal};
 use super::{
     A1GeometryInput, A1RefusalCode, DesignerError, DesignerRuntime, Document, FieldTarget,
-    HistoryAction, HistoryEntry, PatchLifecycle, PatchLifecycleError,
-    PREFLIGHT_OCCURRENCE, ProposalId, PublicationProjection, ResidentSnapshot, SemanticCommand,
-    SemanticPatchBody, SemanticRevision, SessionProfile, Value, WorkingAdmission, constraint_failure,
-    designer_execute, designer_lifecycle, designer_preview, ensure_document_profile, formula_sources,
-    tracker_error, value_command,
+    HistoryAction, HistoryEntry, PREFLIGHT_OCCURRENCE, PatchLifecycle, PatchLifecycleError,
+    ProposalId, PublicationProjection, ResidentSnapshot, SemanticCommand, SemanticPatchBody,
+    SemanticRevision, SessionProfile, Value, WorkingAdmission, constraint_failure,
+    designer_execute, designer_lifecycle, designer_preview, ensure_document_profile,
+    formula_sources, tracker_error, value_command,
 };
-use super::translate_a1::{bound_grid_expression, refusal};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -21,7 +23,37 @@ pub struct AuthoredFormulaInput {
     pub geometry: A1GeometryInput,
 }
 
+#[derive(Clone)]
+pub(super) struct FormulaHistoryEdit {
+    target: FieldTarget,
+    source: String,
+    authored_a1: Option<String>,
+}
+
+impl FormulaHistoryEdit {
+    pub(super) fn approx_bytes(&self) -> usize {
+        self.target.entity.len()
+            + self.target.field.len()
+            + self.source.len()
+            + self.authored_a1.as_deref().map_or(0, str::len)
+    }
+}
+
 impl DesignerRuntime {
+    pub(super) fn replay_formula_update(
+        &mut self,
+        expected: &str,
+        edit: &FormulaHistoryEdit,
+    ) -> Result<PublicationProjection, DesignerError> {
+        self.publish_formula_update(
+            expected,
+            &edit.target,
+            (&edit.source, edit.authored_a1.as_deref()),
+            None,
+        )
+        .map(|(publication, _)| publication)
+    }
+
     #[cfg(test)]
     pub(super) fn update_formula(
         &mut self,
@@ -41,18 +73,23 @@ impl DesignerRuntime {
     ) -> Result<PublicationProjection, DesignerError> {
         let mut inverse = None;
         let source = source.strip_prefix('=').unwrap_or(source);
-        let authored_a1 = authored.map(|input| self.admit_authored_formula(expected_revision, target, source, input)).transpose()?;
+        let authored_a1 = authored
+            .map(|input| self.admit_authored_formula(expected_revision, target, source, input))
+            .transpose()?;
         let (publication, forward) = self.publish_formula_update(
-            expected_revision, target, (source, authored_a1.as_deref()), Some(&mut inverse),
+            expected_revision,
+            target,
+            (source, authored_a1.as_deref()),
+            Some(&mut inverse),
         )?;
         let inverse =
             inverse.ok_or_else(|| tracker_error("accepted formula inverse is unavailable"))?;
         self.record_history_entry(HistoryEntry::new(
-            HistoryAction::FormulaUpdate {
+            HistoryAction::FormulaUpdate(FormulaHistoryEdit {
                 target: target.clone(),
                 source: forward,
                 authored_a1,
-            },
+            }),
             inverse,
         ));
         Ok(publication)
@@ -79,15 +116,18 @@ impl DesignerRuntime {
                     value: value.clone(),
                 })
             }
-            Value::Formula(_) => Ok(HistoryAction::FormulaUpdate {
+            Value::Formula(_) => Ok(HistoryAction::FormulaUpdate(FormulaHistoryEdit {
                 target: target.clone(),
-                authored_a1: snapshot.document().authored_formula(&field).map(str::to_owned),
+                authored_a1: snapshot
+                    .document()
+                    .authored_formula(&field)
+                    .map(str::to_owned),
                 source: self
                     .formula_sources
                     .get(&field)
                     .cloned()
                     .ok_or_else(|| tracker_error("previous formula source is unavailable"))?,
-            }),
+            })),
             Value::Reference(_) => Err(tracker_error(
                 "formula authoring requires a scalar prior value",
             )),
@@ -96,7 +136,7 @@ impl DesignerRuntime {
 
     /// A formula whose result breaks its column's constraint, or a dependent
     /// field's, gets the same typed refusal as a scalar edit (#578).
-    pub(super) fn publish_formula_update(
+    fn publish_formula_update(
         &mut self,
         expected_revision: &str,
         target: &FieldTarget,
@@ -144,7 +184,8 @@ impl DesignerRuntime {
                 target.as_field_ref(),
                 source,
                 self.principal.clone(),
-            ).with_authored_a1(authored_a1.map(str::to_owned)),
+            )
+            .with_authored_a1(authored_a1.map(str::to_owned)),
             self.clock.tick(),
         )?;
         let proposal = designer_preview(
@@ -169,8 +210,14 @@ impl DesignerRuntime {
         if let Some(inverse) = inverse {
             *inverse = Some(self.formula_inverse_action(target)?);
         }
-        let (working_admission, forward) = self.preflight_admitted_formula(snapshot.document(), command)?;
-        let publication = self.execute_formula_update(&snapshot, &mut lifecycle, &proposal_id, working_admission)?;
+        let (working_admission, forward) =
+            self.preflight_admitted_formula(snapshot.document(), command)?;
+        let publication = self.execute_formula_update(
+            &snapshot,
+            &mut lifecycle,
+            &proposal_id,
+            working_admission,
+        )?;
         Ok((publication, forward))
     }
 
@@ -277,12 +324,21 @@ impl DesignerRuntime {
         let document = self.session.document();
         let target = target.as_field_ref();
         let mismatch = || refusal(A1RefusalCode::AuthoredFormulaMismatch);
-        let collection = &document.entities.get(&target.entity)
-            .ok_or_else(|| refusal(A1RefusalCode::InvalidGeometry))?.schema;
+        let collection = &document
+            .entities
+            .get(&target.entity)
+            .ok_or_else(|| refusal(A1RefusalCode::InvalidGeometry))?
+            .schema;
         let text = input.text.strip_prefix('=').unwrap_or(&input.text);
-        let expression = bound_grid_expression(document, (collection.as_str(), &target), &input.geometry, text)?;
+        let expression = bound_grid_expression(
+            document,
+            (collection.as_str(), &target),
+            &input.geometry,
+            text,
+        )?;
         let normalized = normalize_authored_text(text);
-        let source_matches = parse_expression(source).ok()
+        let source_matches = parse_expression(source)
+            .ok()
             .and_then(|parsed| bind_expression(document, &target, &parsed).ok())
             .is_some_and(|bound| bound == expression);
         if !source_matches {
@@ -301,14 +357,17 @@ fn normalize_authored_text(text: &str) -> String {
     while let Some(ch) = text[cursor..].chars().next() {
         let start = cursor;
         cursor += ch.len_utf8();
-        if quote.is_some() || matches!(ch, '\'' | '"') {
-            update_quote(&mut quote, ch);
-            output.push(ch);
-        } else if ch.is_ascii_alphabetic() || ch == '_' {
-            cursor = identifier_end(text, cursor);
-            write_identifier(&mut output, text, start, cursor);
-        } else if !is_inner_padding(text, start, ch) {
-            output.push(ch);
+        match ch {
+            next if quote.is_some() || matches!(next, '\'' | '"') => {
+                update_quote(&mut quote, next);
+                output.push(next);
+            }
+            next if next.is_ascii_alphabetic() || next == '_' => {
+                cursor = identifier_end(text, cursor);
+                write_identifier(&mut output, text, start, cursor);
+            }
+            next if !is_inner_padding(text, start, next) => output.push(next),
+            _ => {}
         }
     }
     output

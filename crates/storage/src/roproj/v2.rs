@@ -372,13 +372,7 @@ impl DefinitionV2 {
 /// Returns [`FormatError::InvalidDocument`] when semantic validation fails or
 /// [`FormatError::Json`] when canonical JSON string encoding fails.
 pub fn encode(document: &Document) -> Result<CanonicalRoProjectV2, FormatError> {
-    super::super::reject_authored_formulas(document)?;
-    super::super::reject_row_ranks(document)?;
-    super::super::reject_display_names(document)?;
-    super::super::reject_field_constraints(document)?;
-    super::super::reject_number_formats(document)?;
-    super::super::reject_date_formats(document)?;
-    super::super::reject_field_orders(document)?;
+    super::super::reject_legacy_project_facets(document)?;
     super::super::check_document(document)?;
     validate_semantic_expression_limits(document)?;
     validate_keyed_grouped_sum_definitions(document).map_err(|error| {
@@ -543,7 +537,10 @@ fn decode_unvalidated(tree: &CanonicalRoProjectV2) -> Result<Document, FormatErr
         schemas,
         entities,
         keyed_grouped_sum_definitions: definitions,
-        ..Document::empty(DocumentId::from(manifest.document.id), manifest.document.title)
+        ..Document::empty(
+            DocumentId::from(manifest.document.id),
+            manifest.document.title,
+        )
     };
     validate_keyed_grouped_sum_definitions(&document).map_err(|error| {
         FormatError::InvalidRoProjectRepresentation {

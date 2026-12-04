@@ -1,6 +1,9 @@
 use super::{Document, FieldRef, WorkspaceError};
 
-pub(super) fn remove_field_value(candidate: &mut Document, field: &FieldRef) -> Result<(), WorkspaceError> {
+pub(super) fn remove_field_value(
+    candidate: &mut Document,
+    field: &FieldRef,
+) -> Result<(), WorkspaceError> {
     candidate
         .entities
         .get_mut(&field.entity)

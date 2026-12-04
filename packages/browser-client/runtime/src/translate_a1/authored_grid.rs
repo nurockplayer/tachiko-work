@@ -3,7 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use tachiko_formula_engine::{bind_expression, parse_expression};
 use tachiko_workspace_engine::{ColumnRef, Document, Expression, FieldRef, FieldType};
 
-use super::{A1GeometryInput, A1RefusalCode, A1SheetGeometry, DesignerError, GridGeometry, refusal, validate_sheet};
+use super::{
+    A1GeometryInput, A1RefusalCode, A1SheetGeometry, DesignerError, GridGeometry, refusal,
+    validate_sheet,
+};
 use crate::interop_document::{
     ExportCell, ExportColumn, column_letters, criterion_type, excel_extremum, translate_a1_with,
 };
@@ -21,13 +24,16 @@ pub(super) fn translate_grid_source<'a>(
         columns: input.columns.clone(),
     };
     validate_sheet(&current, document)?;
-    if !current.rows.iter().any(|row| row == entity) || !current.columns.iter().any(|id| id == field) {
+    if !current.rows.iter().any(|row| row == entity)
+        || !current.columns.iter().any(|id| id == field)
+    {
         return Err(refusal(A1RefusalCode::InvalidGeometry));
     }
     let mut geometry = GridGeometry {
         sheets: vec![("", current)],
         owner: entity,
-        auto_lookup_results: document.schemas[collection].fields[field].field_type == FieldType::Auto,
+        auto_lookup_results: document.schemas[collection].fields[field].field_type
+            == FieldType::Auto,
         notes: BTreeSet::new(),
         tokens: Vec::new(),
         conditional_span: None,
@@ -44,11 +50,7 @@ pub(super) fn translate_grid_source<'a>(
     Ok((source, geometry))
 }
 
-fn bind_grid_source(
-    document: &Document,
-    target: &FieldRef,
-    source: &str,
-) -> Option<Expression> {
+fn bind_grid_source(document: &Document, target: &FieldRef, source: &str) -> Option<Expression> {
     let parsed = parse_expression(source).ok()?;
     bind_expression(document, target, &parsed).ok()
 }
@@ -60,15 +62,27 @@ pub(crate) fn bound_grid_expression(
     text: &str,
 ) -> Result<Expression, DesignerError> {
     let mismatch = || refusal(A1RefusalCode::AuthoredFormulaMismatch);
-    let (source, grid) = translate_grid_source(document, (collection, target.entity.as_str(), target.field.as_str()), geometry, text)?;
+    let (source, grid) = translate_grid_source(
+        document,
+        (collection, target.entity.as_str(), target.field.as_str()),
+        geometry,
+        text,
+    )?;
     let mut expression = bind_grid_source(document, target, &source).ok_or_else(mismatch)?;
-    if grid.tokens.iter().any(|(_, span)| matches!(&source[span.clone()], "min" | "max")) {
+    if grid
+        .tokens
+        .iter()
+        .any(|(_, span)| matches!(&source[span.clone()], "min" | "max"))
+    {
         expression = excel_extremum(expression, target, document).map_err(|_| mismatch())?;
     }
     Ok(expression)
 }
 
-type RenderAddresses = (BTreeMap<FieldRef, ExportCell>, BTreeMap<ColumnRef, ExportColumn>);
+type RenderAddresses = (
+    BTreeMap<FieldRef, ExportCell>,
+    BTreeMap<ColumnRef, ExportColumn>,
+);
 
 pub(super) fn render_grid(
     document: &Document,
@@ -78,11 +92,9 @@ pub(super) fn render_grid(
     let mut addresses = BTreeMap::new();
     let mut columns = BTreeMap::new();
     let mut names = BTreeSet::new();
-    for (name, grid) in std::iter::once(("", current)).chain(
-        sheets
-            .iter()
-            .map(|(name, grid)| (name.as_str(), grid)),
-    ) {
+    for (name, grid) in std::iter::once(("", current))
+        .chain(sheets.iter().map(|(name, grid)| (name.as_str(), grid)))
+    {
         if !names.insert(name.to_lowercase()) {
             return Err(refusal(A1RefusalCode::InvalidGeometry));
         }

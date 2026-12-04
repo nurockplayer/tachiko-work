@@ -1881,7 +1881,13 @@ fn render_manifest(manifest: &ManifestV3) -> Result<String, FormatError> {
     }
     if let Some(records) = &manifest.authored_formulas {
         output.push_str(",\n");
-        pretty_member_literal(&mut output, 1, "authored_formulas", &serde_json::to_string(records)?, false)?;
+        pretty_member_literal(
+            &mut output,
+            1,
+            "authored_formulas",
+            &serde_json::to_string(records).map_err(FormatError::Json)?,
+            false,
+        )?;
     } else {
         output.push('\n');
     }

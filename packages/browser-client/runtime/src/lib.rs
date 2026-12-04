@@ -12,10 +12,11 @@ pub use {
     auto_sum::{AutoSumProjection, AutoSumRefusal, AutoSumRow},
     move_cells::{CellMove, PositionalCellMove},
 };
+mod authored_formula;
+use authored_formula::FormulaHistoryEdit;
 #[cfg(test)]
 mod positional_insert_tests;
 mod row_removal;
-mod authored_formula;
 mod translate_a1;
 mod window_totals;
 mod working_admission;
@@ -51,6 +52,8 @@ use column_presentation::ColumnPresentation;
 use table_visibility::column_projections;
 pub use table_visibility::{ColumnProjection, RowProjection};
 #[cfg(test)]
+mod authored_formula_tests;
+#[cfg(test)]
 mod constraints_tests;
 #[cfg(test)]
 mod display_names_tests;
@@ -64,8 +67,6 @@ mod formula_new_row_tests;
 mod header_promotion;
 #[cfg(test)]
 mod header_promotion_tests;
-#[cfg(test)]
-mod authored_formula_tests;
 #[cfg(test)]
 mod number_format_tests;
 #[cfg(test)]
@@ -105,9 +106,7 @@ use tachiko_workspace_engine::{
     Number, NumberFormat, PreparedVerdict, PresentationStore, Schema, SchemaId, SchemaKey,
     SemanticIdKind, SemanticSubject, StarterTemplate, ValidationReport, Value, WorkspaceError,
     create_document, diagnostic_codes,
-    formula_operations::{
-        FormulaCalculationOutcome, FormulaInverseRestoreRequest,
-    },
+    formula_operations::{FormulaCalculationOutcome, FormulaInverseRestoreRequest},
     formula_source_projections,
     keyed_grouped_sum_operations::{KeyedGroupedSumOutcome, evaluate_keyed_grouped_sum},
     patch_lifecycle::{
@@ -2623,11 +2622,7 @@ enum HistoryAction {
         style: Option<CellStyle>,
         width: Option<u32>,
     },
-    FormulaUpdate {
-        target: FieldTarget,
-        source: String,
-        authored_a1: Option<String>,
-    },
+    FormulaUpdate(FormulaHistoryEdit),
     FormulaInverseRestore {
         target: FieldTarget,
         value: Value,
@@ -2667,9 +2662,7 @@ impl HistoryAction {
             Self::ColumnPresentation { schema, field, .. } => {
                 schema.as_str().len() + field.as_str().len() + 128
             }
-            Self::FormulaUpdate { target, source, authored_a1 } => {
-                target.entity.len() + target.field.len() + source.len() + authored_a1.as_deref().map_or(0, str::len)
-            }
+            Self::FormulaUpdate(edit) => edit.approx_bytes(),
             Self::FormulaInverseRestore { target, .. } => {
                 target.entity.len() + target.field.len() + 16
             }
@@ -4447,8 +4440,12 @@ impl DesignerRuntime {
                 relative_columns,
             )?)),
             DesignerRequest::FormulaUpdate {
-                expected_revision, target, source, authored,
-            } => self.edit_formula(&expected_revision, &target, &source, authored.as_ref())
+                expected_revision,
+                target,
+                source,
+                authored,
+            } => self
+                .edit_formula(&expected_revision, &target, &source, authored.as_ref())
                 .map(DesignerResponse::Published),
             DesignerRequest::CreateKeyedGroupedSum {
                 expected_revision,
@@ -8376,9 +8373,7 @@ impl DesignerRuntime {
                 style,
                 width,
             } => self.apply_column_presentation(expected, schema, field, style.clone(), *width),
-            HistoryAction::FormulaUpdate { target, source, authored_a1 } => self
-                .publish_formula_update(expected, target, (source, authored_a1.as_deref()), None)
-                .map(|(publication, _)| publication),
+            HistoryAction::FormulaUpdate(edit) => self.replay_formula_update(expected, edit),
             HistoryAction::FormulaInverseRestore { target, value } => {
                 self.restore_formula_inverse(expected, target, value.clone())
             }
