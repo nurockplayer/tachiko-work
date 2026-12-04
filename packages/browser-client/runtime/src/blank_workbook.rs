@@ -5,8 +5,7 @@ use crate::{
     DesignerError, DesignerResponse, DesignerRuntime, FieldDefinition, FieldKey, FieldRef,
     FieldType, IdGenerator, NewTableIds, PasteCellInput, PublicationProjection, RowIds,
     ScalarEditInput, SchemaId, SemanticCommand, SemanticIdKind, appended_field_id, auto_input,
-    cell_edit_commands, native_table_row, parse_column_initializer, pasted_column_input,
-    table_error,
+    cell_edit_commands, initial_value, native_table_row, pasted_column_input, table_error,
 };
 
 pub(super) fn candidate(
@@ -90,12 +89,7 @@ impl DesignerRuntime {
             self.proposal_serial,
             &self.row_namespace,
         )?;
-        let fields = spec
-            .columns
-            .iter()
-            .map(|c| &schema.fields[&c.id])
-            .chain(added.iter())
-            .collect::<Vec<_>>();
+        let fields = paste_fields(&spec, schema, &added);
         let mut plan = PasteCellPlan::default();
         let mut row_ids = RowIds::new(&self.row_namespace, self.row_serial, "native_table_row");
         let mut allocated = BTreeSet::new();
@@ -117,6 +111,7 @@ impl DesignerRuntime {
                         schema,
                         definition: fields[column - 1 + c],
                         entity_id: &entity_id,
+                        presentation: &self.presentation,
                     },
                     cell,
                     new_row.as_deref_mut(),
@@ -176,13 +171,12 @@ impl DesignerRuntime {
                 &[vec![PasteCellInput::Typed(input.clone())]],
             );
         }
-        let value = if definition.field_type == FieldType::Auto {
-            auto_input::value(input)?
-        } else if matches!(input, ScalarEditInput::Clear) {
-            None
-        } else {
-            Some(parse_column_initializer(&definition.field_type, input)?)
-        };
+        let value = paste_cell_value(
+            definition,
+            input,
+            &self.presentation,
+            spec.entities.get(row - 1),
+        )?;
         let mut row_ids = RowIds::new(&self.row_namespace, self.row_serial, "native_table_row");
         let mut plan = plan_cell_write(
             CellWriteContext {
@@ -234,12 +228,25 @@ impl DesignerRuntime {
     }
 }
 
+fn paste_fields<'a>(
+    spec: &crate::CollectionSpec,
+    schema: &'a crate::Schema,
+    added: &'a [FieldDefinition],
+) -> Vec<&'a FieldDefinition> {
+    spec.columns
+        .iter()
+        .map(|column| &schema.fields[&column.id])
+        .chain(added)
+        .collect()
+}
+
 #[derive(Clone, Copy)]
 struct PasteCellContext<'a> {
     document: &'a crate::Document,
     schema: &'a crate::Schema,
     definition: &'a FieldDefinition,
     entity_id: &'a crate::EntityId,
+    presentation: &'a crate::PresentationStore,
 }
 
 #[derive(Clone, Copy)]
@@ -283,7 +290,12 @@ impl PasteCellPlan {
                 return Ok(());
             }
         }
-        let value = paste_cell_value(field_type, &input)?;
+        let value = paste_cell_value(
+            context.definition,
+            &input,
+            context.presentation,
+            Some(context.entity_id),
+        )?;
         auto_input::collect_display(field_type, &target, &input, &mut self.displays);
         if let Some(entity) = new_row {
             set_pasted_row_value(entity, &target.field, value);
@@ -388,15 +400,21 @@ impl PasteCellPlan {
 }
 
 fn paste_cell_value(
-    field_type: &FieldType,
+    definition: &FieldDefinition,
     input: &ScalarEditInput,
+    presentation: &crate::PresentationStore,
+    entity: Option<&crate::EntityId>,
 ) -> Result<Option<crate::Value>, DesignerError> {
-    if *field_type == FieldType::Auto {
-        auto_input::value(input)
+    let style =
+        entity.and_then(|id| auto_input::stored_style(presentation, id.as_str(), &definition.id));
+    let (format, _) =
+        auto_input::layered_formats(style, definition.number_format.as_ref(), None, false);
+    if definition.field_type == FieldType::Auto {
+        auto_input::value(input, format)
     } else if matches!(input, ScalarEditInput::Clear) {
         Ok(None)
     } else {
-        parse_column_initializer(field_type, input).map(Some)
+        initial_value(&definition.field_type, input, format).map(Some)
     }
 }
 

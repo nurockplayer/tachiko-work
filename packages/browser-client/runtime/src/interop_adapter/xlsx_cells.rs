@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, fmt::Write};
 
 use tachiko_formula_engine::CellFailureCode;
+use tachiko_workspace_engine::{FieldType, NumberFormatKind as StoredNumberFormatKind};
 
 use super::{
     FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck, NumberFormatKind,
@@ -22,6 +23,28 @@ pub(super) fn source_formula_format_supported(cell: &Xml, format: NumberFormatKi
 
 pub(super) fn export_formula_format_supported(cell: &SourceCell, format: NumberFormatKind) -> bool {
     formula_format_supported(format, matches!(cell.value, SourceValue::Date { .. }))
+}
+
+pub(super) fn validate_column_formats(sheet: &SourceSheet) -> Result<()> {
+    for (index, column) in sheet.columns.iter().enumerate() {
+        let Some(format) = &column.number_format else {
+            continue;
+        };
+        if matches!(format.kind, StoredNumberFormatKind::Time { .. }) {
+            return fail("XLSX export does not support clock or elapsed Number formats");
+        }
+        format
+            .validate_for(&FieldType::Number)
+            .map_err(|error| InteropError::Invalid(error.to_string()))?;
+        if sheet.rows.iter().any(|row| {
+            row.get(index).is_none_or(|cell| {
+                !matches!(cell.value, SourceValue::Empty | SourceValue::Number { .. })
+            })
+        }) {
+            return fail("Column number format requires Number values");
+        }
+    }
+    Ok(())
 }
 
 /// Cached XLSX errors by zero-based row and column, including the header.

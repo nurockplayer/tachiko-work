@@ -1,6 +1,19 @@
 //! Storage-owned optional number-format declaration shared by the current codecs.
 use serde::{Deserialize, Deserializer, Serialize};
-use tachiko_semantic_core::{NumberFormat, NumberFormatKind};
+use tachiko_semantic_core::{Document, NumberFormat, NumberFormatKind, TimeFormatPattern};
+
+pub(crate) fn is_time(format: &NumberFormat) -> bool {
+    matches!(format.kind, NumberFormatKind::Time { .. })
+}
+
+pub(crate) fn document_uses_time(document: &Document) -> bool {
+    document
+        .schemas
+        .values()
+        .flat_map(|schema| schema.fields.values())
+        .filter_map(|field| field.number_format.as_ref())
+        .any(is_time)
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -18,6 +31,7 @@ enum Kind {
     Plain(EmptyKind),
     Currency(CurrencyKind),
     Percent(EmptyKind),
+    Time(TimeKind),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -30,6 +44,12 @@ struct CurrencyKind {
     code: String,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TimeKind {
+    pattern: TimeFormatPattern,
+}
+
 impl From<&NumberFormat> for NumberFormatDto {
     fn from(format: &NumberFormat) -> Self {
         Self {
@@ -40,6 +60,7 @@ impl From<&NumberFormat> for NumberFormatDto {
                     Kind::Currency(CurrencyKind { code: code.clone() })
                 }
                 NumberFormatKind::Percent => Kind::Percent(EmptyKind {}),
+                NumberFormatKind::Time { pattern } => Kind::Time(TimeKind { pattern: *pattern }),
             },
             thousands_separator: format.thousands_separator,
         }
@@ -54,6 +75,7 @@ impl From<NumberFormatDto> for NumberFormat {
                 Kind::Plain(_) => NumberFormatKind::Plain,
                 Kind::Currency(CurrencyKind { code }) => NumberFormatKind::Currency { code },
                 Kind::Percent(_) => NumberFormatKind::Percent,
+                Kind::Time(TimeKind { pattern }) => NumberFormatKind::Time { pattern },
             },
             thousands_separator: format.thousands_separator,
         }
@@ -81,9 +103,12 @@ pub(crate) fn optional_v2<'de, D: Deserializer<'de>>(
     {
         value["decimals"] = integer.into();
     }
-    serde_json::from_value(value)
-        .map(Some)
-        .map_err(serde::de::Error::custom)
+    let format: NumberFormatDto =
+        serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+    if matches!(format.kind, Kind::Time(_)) {
+        return Err(serde::de::Error::custom("time formats require .roproj/v4"));
+    }
+    Ok(Some(format))
 }
 
 /// Write the compact object used inside a canonical JSONL record.
@@ -94,15 +119,7 @@ pub(crate) fn write_compact(
     output.push_str("{\"decimals\":");
     output.push_str(&format.decimals.to_string());
     output.push_str(",\"kind\":");
-    match &format.kind {
-        Kind::Plain(_) => output.push_str("{\"type\":\"plain\"}"),
-        Kind::Currency(CurrencyKind { code }) => {
-            output.push_str("{\"type\":\"currency\",\"code\":");
-            output.push_str(&serde_json::to_string(code)?);
-            output.push('}');
-        }
-        Kind::Percent(_) => output.push_str("{\"type\":\"percent\"}"),
-    }
+    output.push_str(&serde_json::to_string(&format.kind)?);
     output.push_str(",\"thousands_separator\":");
     output.push_str(if format.thousands_separator {
         "true"

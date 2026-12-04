@@ -1,4 +1,4 @@
 rule	path	item	ceiling
 args	packages/browser-client/runtime/src/blank_workbook.rs	<DesignerRuntime>::paste_cells_at	6
 args	packages/browser-client/runtime/src/blank_workbook.rs	<DesignerRuntime>::write_cell_at	6
-body	packages/browser-client/runtime/src/blank_workbook.rs	<DesignerRuntime>::paste_cells_at	80
+body	packages/browser-client/runtime/src/blank_workbook.rs	<DesignerRuntime>::paste_cells_at	76

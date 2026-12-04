@@ -205,6 +205,7 @@ pub(crate) fn to_excel(format: &NumberFormat) -> String {
         StoredNumberFormatKind::Plain => numeric,
         StoredNumberFormatKind::Percent => format!("{numeric}%"),
         StoredNumberFormatKind::Currency { code } => format!("\"{code}\" {numeric}"),
+        StoredNumberFormatKind::Time { pattern } => pattern.as_str().to_owned(),
     }
 }
 

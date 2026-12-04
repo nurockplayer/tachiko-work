@@ -5976,20 +5976,7 @@ pub(crate) fn validate_output_for_profile(
         {
             return fail("Export exceeds sheet bounds");
         }
-        for (column_index, column) in s.columns.iter().enumerate() {
-            if let Some(number_format) = &column.number_format {
-                number_format
-                    .validate_for(&tachiko_workspace_engine::FieldType::Number)
-                    .map_err(|error| InteropError::Invalid(error.to_string()))?;
-                if s.rows.iter().any(|row| {
-                    row.get(column_index).is_none_or(|cell| {
-                        !matches!(cell.value, SourceValue::Empty | SourceValue::Number { .. })
-                    })
-                }) {
-                    return fail("Column number format requires Number values");
-                }
-            }
-        }
+        xlsx_cells::validate_column_formats(s)?;
         for row in &s.rows {
             if row.len() != s.columns.len() {
                 return fail("Export rows must be rectangular");

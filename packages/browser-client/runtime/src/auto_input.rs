@@ -53,21 +53,25 @@ pub(super) fn inverse_formula(
     }
 }
 
-pub(super) fn value(input: &ScalarEditInput) -> Result<Option<crate::Value>, DesignerError> {
+pub(super) fn value(
+    input: &ScalarEditInput,
+    format: Option<&NumberFormat>,
+) -> Result<Option<crate::Value>, DesignerError> {
     use crate::Value;
     Ok(match input {
         ScalarEditInput::Auto { input, date_order } => {
+            if let Some(number) = crate::time_format::parse(input, format) {
+                return Ok(Some(Value::Number(number)));
+            }
             return classified_value(classified(input, *date_order));
         }
         // Explicit tagged input keeps empty Text distinct from a clear.
         ScalarEditInput::Text { value } => Some(Value::Text(value.clone())),
         ScalarEditInput::Boolean { value } => Some(Value::Boolean(*value)),
         ScalarEditInput::Number { .. } => {
-            Some(crate::parse_column_initializer(&FieldType::Number, input)?)
+            Some(crate::initial_value(&FieldType::Number, input, format)?)
         }
-        ScalarEditInput::Date { .. } => {
-            Some(crate::parse_column_initializer(&FieldType::Date, input)?)
-        }
+        ScalarEditInput::Date { .. } => Some(crate::initial_value(&FieldType::Date, input, None)?),
         ScalarEditInput::Clear => None,
     })
 }

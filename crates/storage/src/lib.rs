@@ -133,6 +133,8 @@ pub enum FormatError {
     UnsupportedDisplayName,
     #[error("this frozen representation does not support durable number formats; use .roproj/v3")]
     UnsupportedNumberFormat,
+    #[error("this frozen representation does not support clock or elapsed formats; use .roproj/v4")]
+    UnsupportedTimeFormat,
     #[error("this frozen representation does not support durable date formats; use .roproj/v3")]
     UnsupportedDateFormat,
     #[error("this frozen representation does not support durable field order; use .roproj/v3")]
@@ -179,6 +181,9 @@ pub fn to_canonical_string(document: &Document) -> Result<String, FormatError> {
     reject_display_names(document)?;
     reject_date_formats(document)?;
     reject_field_constraints(document)?;
+    if number_format::document_uses_time(document) {
+        return Err(FormatError::UnsupportedTimeFormat);
+    }
     check_document(document)?;
     let dto = DocumentV2::from_semantic(document).map_err(map_v2_encode_error)?;
     let encoded = direct_ro::v2::encode(&dto).map_err(map_v2_encode_error)?;

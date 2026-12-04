@@ -62,6 +62,34 @@ The runtime derives this member from an XLSX import with rows above the header
 or a recognized live Total. It changes presentation only. Omission preserves
 the previous export behavior. A v3 manifest cannot carry the member.
 
+## Clock and elapsed Number formats
+
+The optional `number_format` object on a Number or Auto field or presentation
+style adds this kind:
+
+```json
+{"decimals":0,"kind":{"type":"time","pattern":"hh:mm"},"thousands_separator":false}
+```
+
+The five patterns are `h:mm`, `hh:mm`, `hh:mm:ss`, `[h]:mm`, and
+`[h]:mm:ss`. Member order is canonical as shown. Strict admission rejects
+unknown patterns, unknown or missing members, nonzero decimals, and a
+thousands separator. The time kind in any field or stored style requires v4.
+Frozen v3 and direct `.ro/v2` reject the time kind. Existing Number formats
+retain their canonical bytes.
+
+Values and formula results remain Numbers in days. Display rounds to the
+nearest minute or second. Clock hours wrap at 24, with two hour digits when
+the pattern starts with `hh`. Elapsed hours can exceed 24 and negative elapsed
+values display with a minus sign. Excel's 1900 date system can show `#####`
+for negative time values. This difference is an XLSX fidelity finding for the
+interop follow-up.
+
+In time-formatted cells, entry accepts hour and two-digit minute components,
+with optional two-digit seconds. Clock input accepts hours 0–23. Elapsed input
+allows larger hours and an optional leading minus sign. A cell's format
+overrides its column format for both entry and display.
+
 ## Portable package
 
 The portable package uses `payload_format_version: 4` for this tree and
