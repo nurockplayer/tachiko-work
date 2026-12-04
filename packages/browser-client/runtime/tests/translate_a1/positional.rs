@@ -312,3 +312,113 @@ fn deleting_an_entire_range_obeys_destination_type() {
         assert_range(&mut runtime, "SUM(B3:B4)", 4);
     }
 }
+
+#[test]
+fn finite_exact_lookup_spellings_bind_and_calculate() {
+    let mut document = auto_total_document();
+    numbered_rows(&mut document, 3);
+    let mut runtime = Some(runtime(document));
+    let stored = rows(&mut runtime, &json!({}));
+    for formula in [
+        "=VLOOKUP(2,B2:C3,2,FALSE)",
+        "=XLOOKUP(2,B2:B3,C2:C3)",
+        "=INDEX(C2:C3,MATCH(2,B2:B3,0))",
+    ] {
+        write_formula(&mut runtime, "r1", formula, geometry(&stored));
+        assert_eq!(
+            field_value(&mut runtime, "r1")["value"].as_f64(),
+            Some(2.0)
+        );
+        assert_eq!(
+            render(&mut runtime, "r1", &stored),
+            "INDEX($C$2:$C$3,MATCH(2,$B$2:$B$3,0))"
+        );
+    }
+}
+
+fn assert_lookup_span(runtime: &mut Option<DesignerRuntime>, (first, last): (u32, u32), value: Json) {
+    let stored = rows(runtime, &json!({}));
+    assert_eq!(
+        render(runtime, "r1", &stored),
+        format!("INDEX($C${first}:$C${last},MATCH(999,$B${first}:$B${last},0))")
+    );
+    assert_eq!(field_value(runtime, "r1"), value);
+}
+
+#[test]
+fn finite_exact_lookup_follows_row_edits_and_undo() {
+    let mut document = auto_total_document();
+    numbered_rows(&mut document, 3);
+    let mut runtime = Some(runtime(document));
+    let stored = rows(&mut runtime, &json!({}));
+    let miss = json!({"status": "failure", "code": "lookup_missing_key", "message": "#N/A"});
+    write_formula(
+        &mut runtime,
+        "r1",
+        "=VLOOKUP(999,B2:C4,2,FALSE)",
+        geometry(&stored),
+    );
+    insert(&mut runtime, None, "999");
+    assert_lookup_span(&mut runtime, (2, 4), miss.clone());
+    insert(&mut runtime, Some("r1"), "999");
+    assert_lookup_span(&mut runtime, (3, 5), miss.clone());
+    insert(&mut runtime, Some("r2"), "999");
+    let hit = field_value(&mut runtime, "r1");
+    assert_eq!(hit["value"].as_f64(), Some(0.0));
+    assert_lookup_span(&mut runtime, (3, 6), hit.clone());
+
+    let stored = rows(&mut runtime, &json!({}));
+    checked(
+        &mut runtime,
+        json!({"type": "remove_table_rows", "collection": "Items", "entities": [&stored[2]]}),
+    );
+    assert_lookup_span(&mut runtime, (3, 5), miss.clone());
+    checked(&mut runtime, json!({"type": "undo"}));
+    assert_lookup_span(&mut runtime, (3, 6), hit);
+    checked(&mut runtime, json!({"type": "undo"}));
+    checked(&mut runtime, json!({"type": "undo"}));
+    assert_lookup_span(&mut runtime, (2, 4), miss);
+}
+
+#[test]
+fn finite_exact_lookup_requires_v4_and_reopens() {
+    let mut document = fixture_document();
+    for schema in document.schemas.values_mut() {
+        schema.display_name = None;
+    }
+    assert!(tachiko_storage::to_canonical_string(&document).is_ok());
+    numbered_rows(&mut document, 3);
+    let mut runtime = Some(self::runtime(document.clone()));
+    let stored = rows(&mut runtime, &json!({}));
+    let mut req = request("VLOOKUP(2,B2:C4,2,FALSE)");
+    req["geometry"] = geometry(&stored);
+    let reply = checked(&mut runtime, req);
+    let source = reply["source"].as_str().unwrap();
+    let owner = tachiko_workspace_engine::FieldRef::new("r2", "total");
+    let expression = tachiko_formula_engine::bind_expression(
+        &document,
+        &owner,
+        &tachiko_formula_engine::parse_expression(source).unwrap(),
+    )
+    .unwrap();
+    document.entities.get_mut("r2").unwrap().fields.insert("total".into(), Value::Formula(expression));
+    assert!(matches!(
+        tachiko_storage::encode_roproj_v3(&document),
+        Err(tachiko_storage::FormatError::InvalidRoProjectRepresentation { .. })
+    ));
+    assert!(matches!(
+        tachiko_storage::to_canonical_string(&document),
+        Err(tachiko_storage::FormatError::InvalidRepresentation { .. })
+    ));
+
+    let mut runtime = Some(self::runtime(document));
+    let saved = runtime.as_ref().unwrap().export_project_v3("resident/0").unwrap();
+    let expected = render(&mut runtime, "r2", &stored);
+    tachiko_designer_runtime::open_project(
+        &mut runtime,
+        &saved.bytes,
+        "00000000-0000-4000-8000-000000000980",
+    ).unwrap();
+    assert_eq!(render(&mut runtime, "r2", &stored), expected);
+    assert_eq!(field_value(&mut runtime, "r2")["value"].as_f64(), Some(2.0));
+}
