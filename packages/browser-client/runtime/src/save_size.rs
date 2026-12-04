@@ -9,11 +9,10 @@
 //!
 //! Every count is a `u64`: on the browser's wasm32 target `usize` is 32 bits,
 //! and a document within the working-size limits can carry more than 4 GiB of
-//! written formula references. Saturating `u64` arithmetic keeps that bound
-//! an over-estimate instead of wrapping below the save limit.
+//! written formula references. Saturating arithmetic keeps the bound from wrapping.
 
+mod authored;
 mod typed_expression;
-
 use tachiko_storage::encode_presentation;
 use tachiko_workspace_engine::{
     ColumnRef, ComparisonOperator, ConditionalAggregate, Document, Entity, Expression,
@@ -197,7 +196,7 @@ fn manifest_bytes(document: &Document) -> u64 {
         indent_bytes(1),
         2, // "}\n"
         collection_order,
-        2, // "}\n"
+        2 + authored::bytes(document), // final "}\n" and optional records
     ])
 }
 

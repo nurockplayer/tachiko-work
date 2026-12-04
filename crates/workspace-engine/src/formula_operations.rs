@@ -160,6 +160,7 @@ pub struct FormulaUpdateRequest {
     target: FieldRef,
     source: String,
     originator: PrincipalId,
+    authored_a1: Option<String>,
 }
 
 impl FormulaUpdateRequest {
@@ -177,7 +178,14 @@ impl FormulaUpdateRequest {
             target,
             source: source.into(),
             originator,
+            authored_a1: None,
         }
+    }
+    /// Attach A1 text already bound against this base by the host.
+    #[must_use]
+    pub fn with_authored_a1(mut self, text: Option<String>) -> Self {
+        self.authored_a1 = text;
+        self
     }
 }
 
@@ -417,7 +425,8 @@ impl PatchLifecycle {
                 });
             }
         };
-        let command = FormulaUpdateCommand::new(document, request.target, expression);
+        let command = FormulaUpdateCommand::new(document, request.target, expression)
+            .with_authored_a1(request.authored_a1);
         let disclosure = self.update_disclosure_requirements(document_scope, document, &command);
         self.require_query_for_admission(&request.originator, &disclosure, now)?;
 

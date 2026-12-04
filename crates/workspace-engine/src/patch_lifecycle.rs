@@ -37,12 +37,12 @@ use super::{
     SchemaId, SemanticChange, ValidationReport, Value, WorkspaceError,
     apply_field_value_candidate_with_planning, finalize_edit_changes_with_validation,
     formula_inverse_restore_candidate_in_place, formula_restore_candidate_in_place,
-    formula_update_candidate_in_place,
     resident_session::{DocumentWitness, ResidentWorkspaceSession},
     unset_field_candidate_in_place,
 };
 
 mod append_collection_collision;
+mod authored_formula;
 
 /// What a run of `AppendEntity` commands has already proved about the candidate:
 /// its entity keys, once its whole structure has been checked.
@@ -622,6 +622,7 @@ fn field_id_list_approx_bytes(order: &[FieldId]) -> usize {
 fn formula_update_approx_bytes(command: &FormulaUpdateCommand) -> usize {
     field_approx_bytes(command.target())
         + expression_approx_bytes(command.expression())
+        + command.authored_a1().map_or(0, str::len)
         + command
             .references()
             .iter()
@@ -809,33 +810,7 @@ pub struct FormulaUpdateCommand {
     target: FieldRef,
     expression: Expression,
     references: BTreeSet<FieldRef>,
-}
-
-impl FormulaUpdateCommand {
-    pub(crate) fn new(document: &Document, target: FieldRef, expression: Expression) -> Self {
-        let references =
-            tachiko_formula_engine::extract_dependencies(document, &target, &expression);
-        Self {
-            target,
-            expression,
-            references,
-        }
-    }
-
-    #[must_use]
-    pub fn target(&self) -> &FieldRef {
-        &self.target
-    }
-
-    #[must_use]
-    pub fn expression(&self) -> &Expression {
-        &self.expression
-    }
-
-    #[must_use]
-    pub fn references(&self) -> &BTreeSet<FieldRef> {
-        &self.references
-    }
+    authored_a1: Option<String>,
 }
 
 /// One app-private replacement of a stored formula with a scalar: either the
@@ -4770,12 +4745,7 @@ impl PatchLifecycle {
                         mutation_class: MutationClass::Formula,
                         scope,
                     });
-                    formula_update_candidate_in_place(
-                        &mut candidate,
-                        field,
-                        command.expression(),
-                        &mut field_edits,
-                    )?;
+                    command.apply(&mut candidate, &mut field_edits)?;
                 }
                 SemanticCommand::FormulaInverseRestore(command) => {
                     let field = command.target();
@@ -4855,6 +4825,7 @@ impl PatchLifecycle {
                 }
             }
         }
+        authored_formula::invalidate_layout_changes(document, &mut candidate, body.commands());
         include_write_entities(&mut entity_scope, &writes);
         Ok(CandidatePlan {
             candidate,
@@ -7135,6 +7106,7 @@ mod tests {
             title: "Document".to_owned(),
             schemas: BTreeMap::new(),
             entities: BTreeMap::new(),
+            authored_formulas: BTreeMap::new(),
             keyed_grouped_sum_definitions: BTreeMap::new(),
         };
 
@@ -8247,17 +8219,18 @@ mod tests {
             14,
         );
 
-        // BTreeSet<FieldRef> in FormulaUpdate.
-        let formula = Expression::Number(Number::new(1.0).unwrap());
+        let expression = Expression::Number(Number::new(1.0).unwrap());
         assert_weight_grows(
             &SemanticCommand::FormulaUpdate(FormulaUpdateCommand {
                 target: FieldRef::new("e", "f"),
-                expression: formula.clone(),
+                expression: expression.clone(),
+                authored_a1: None,
                 references: BTreeSet::from([FieldRef::new("e", "f")]),
             }),
             &SemanticCommand::FormulaUpdate(FormulaUpdateCommand {
                 target: FieldRef::new("e", "f"),
-                expression: formula.clone(),
+                expression,
+                authored_a1: None,
                 references: BTreeSet::from([FieldRef::new("e", "f"), FieldRef::new("e2", "f2")]),
             }),
             std::mem::size_of::<FieldRef>(),
@@ -8287,16 +8260,16 @@ mod tests {
                 target: FieldRef::new("e", "f"),
                 expression: short_reference,
                 references: BTreeSet::new(),
+                authored_a1: None,
             }),
             &SemanticCommand::FormulaUpdate(FormulaUpdateCommand {
                 target: FieldRef::new("e", "f"),
                 expression: Expression::Reference(FieldRef::new("entity", "field")),
                 references: BTreeSet::new(),
+                authored_a1: None,
             }),
             9,
         );
-
-        // Other formula node kinds carry their own identities.
         assert_weight_grows(
             &value_command(Value::Formula(Expression::SameRowReference(FieldId::from(
                 "f",

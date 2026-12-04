@@ -15,7 +15,7 @@ impl Grid {
     fn new(rows: usize) -> Self {
         let columns = ["A", "B", "C", "D", "Result"].map(|name| NewTableColumnInput {
             name: name.into(),
-            field_type: "number".into(),
+            field_type: if name == "Result" { "auto" } else { "number" }.into(),
             required: false,
         });
         let mut document = DesignerRuntime::new_table_document(OCCURRENCE, "Grid", &columns).unwrap();
@@ -146,6 +146,6 @@ fn authored_formula_project_format_window() {
     assert!(manifest.contains(r#""format_version": 4"#));
     assert_eq!(decode_roproj_current(&current).unwrap(), *document);
     for error in [encode_roproj_v3(document).unwrap_err(), to_canonical_string(document).unwrap_err()] {
-        assert_eq!(error.to_string(), "this frozen representation does not support authored formula text; use .roproj/v4");
+        assert!(matches!(error, tachiko_storage::FormatError::UnsupportedAuthoredFormula));
     }
 }

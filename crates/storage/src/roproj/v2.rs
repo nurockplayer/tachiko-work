@@ -372,6 +372,7 @@ impl DefinitionV2 {
 /// Returns [`FormatError::InvalidDocument`] when semantic validation fails or
 /// [`FormatError::Json`] when canonical JSON string encoding fails.
 pub fn encode(document: &Document) -> Result<CanonicalRoProjectV2, FormatError> {
+    super::super::reject_authored_formulas(document)?;
     super::super::reject_row_ranks(document)?;
     super::super::reject_display_names(document)?;
     super::super::reject_field_constraints(document)?;
@@ -543,6 +544,7 @@ fn decode_unvalidated(tree: &CanonicalRoProjectV2) -> Result<Document, FormatErr
         title: manifest.document.title,
         schemas,
         entities,
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: definitions,
     };
     validate_keyed_grouped_sum_definitions(&document).map_err(|error| {

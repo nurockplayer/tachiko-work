@@ -33,6 +33,7 @@ fn document() -> Document {
                 fields: BTreeMap::new(),
             },
         )]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

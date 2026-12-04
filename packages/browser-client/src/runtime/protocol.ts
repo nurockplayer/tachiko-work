@@ -614,13 +614,15 @@ export type FormulaFailureCode =
   | "formula_syntax"
   | "formula_unknown_reference"
   | "formula_type_mismatch"
-  | "formula_cycle";
+  | "formula_cycle"
+  | "authored_formula_mismatch";
 
 const FORMULA_FAILURE_CODES: readonly string[] = [
   "formula_syntax",
   "formula_unknown_reference",
   "formula_type_mismatch",
   "formula_cycle",
+  "authored_formula_mismatch",
 ];
 
 export type FormulaFailureProjection = FailureProjection & { code: FormulaFailureCode };
@@ -711,15 +713,19 @@ export type TranslateA1FormulaInput = {
   text: string; geometry: A1Geometry;
 };
 export type RenderA1FormulaInput = Omit<TranslateA1FormulaInput, "text">;
+/** Original A1 text and its geometry at the update's expected revision. */
+export type AuthoredFormulaInput = {text: string; geometry: A1Geometry};
+
+type A1WireGeometry = {header_row: number; rows: string[]; columns: string[]; sheets?: Record<string, {collection_id: string; header_row: number; rows: string[]; columns: string[]}>};
 export type A1TranslationNote = "relative_copy_semantics_changed" | "range_tracks_collection";
 export type A1RefusalCode = "unknown_sheet" | "out_of_bounds" | "header_reference" | "unsupported_range"
   | "unsupported_criterion" | "unsupported_function" | "unsupported_operator" | "formula_syntax"
-  | "formula_type_mismatch" | "formula_cycle" | "invalid_geometry" | "stale_revision";
+  | "formula_type_mismatch" | "formula_cycle" | "invalid_geometry" | "stale_revision" | "authored_formula_mismatch";
 export type A1Translation = {revision: string; source: string; notes: A1TranslationNote[]};
 
 export type DesignerRequest =
-  | {type: "render_a1_formula"; expected_revision: string; collection_id: string; row_entity_id: string; target_field_id: string; geometry: {header_row: number; rows: string[]; columns: string[]; sheets?: Record<string, {collection_id: string; header_row: number; rows: string[]; columns: string[]}>}}
-  | {type: "translate_a1_formula"; expected_revision: string; collection_id: string; row_entity_id: string; target_field_id: string; text: string; geometry: {header_row: number; rows: string[]; columns: string[]; sheets?: Record<string, {collection_id: string; header_row: number; rows: string[]; columns: string[]}>}}
+  | {type: "render_a1_formula"; expected_revision: string; collection_id: string; row_entity_id: string; target_field_id: string; geometry: A1WireGeometry}
+  | {type: "translate_a1_formula"; expected_revision: string; collection_id: string; row_entity_id: string; target_field_id: string; text: string; geometry: A1WireGeometry}
   | {type: "preview_cleanup"; expected_revision: string; operation: CleanupOperation}
   | {type: "commit_cleanup"; expected_revision: string; preview_id: string}
   | TrackerCommand
@@ -821,6 +827,7 @@ export type DesignerRequest =
       expected_revision: string;
       target: FieldTarget;
       source: string;
+      authored?: {text: string; geometry: A1WireGeometry};
     }
   | {type: "create_keyed_grouped_sum"; expected_revision: string; definition: KeyedGroupedSumDefinitionInput}
   | {type: "query_keyed_grouped_sum"; definition_id: string};

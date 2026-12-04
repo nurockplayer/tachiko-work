@@ -89,6 +89,7 @@ fn document() -> Document {
         title: "Formula R2".to_owned(),
         schemas: BTreeMap::from([(SchemaId::from("schema"), schema)]),
         entities: BTreeMap::from([(EntityId::from("row"), entity)]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

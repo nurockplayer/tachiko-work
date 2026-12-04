@@ -15,12 +15,13 @@ pub use {
 #[cfg(test)]
 mod positional_insert_tests;
 mod row_removal;
+mod authored_formula;
 mod translate_a1;
 mod window_totals;
 mod working_admission;
 pub use translate_a1::{
     A1GeometryInput, A1RefusalCode, A1SheetGeometry, A1TokenSpan, A1Translation, A1TranslationNote,
-    RenderA1FormulaInput, TranslateA1FormulaInput,
+    AuthoredFormulaInput, RenderA1FormulaInput, TranslateA1FormulaInput,
 };
 
 mod capacity;
@@ -105,7 +106,7 @@ use tachiko_workspace_engine::{
     SemanticIdKind, SemanticSubject, StarterTemplate, ValidationReport, Value, WorkspaceError,
     create_document, diagnostic_codes,
     formula_operations::{
-        FormulaCalculationOutcome, FormulaInverseRestoreRequest, FormulaUpdateRequest,
+        FormulaCalculationOutcome, FormulaInverseRestoreRequest,
     },
     formula_source_projections,
     keyed_grouped_sum_operations::{KeyedGroupedSumOutcome, evaluate_keyed_grouped_sum},
@@ -687,6 +688,8 @@ pub enum DesignerRequest {
         expected_revision: String,
         target: FieldTarget,
         source: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        authored: Option<AuthoredFormulaInput>,
     },
     CreateKeyedGroupedSum {
         expected_revision: String,
@@ -2623,6 +2626,7 @@ enum HistoryAction {
     FormulaUpdate {
         target: FieldTarget,
         source: String,
+        authored_a1: Option<String>,
     },
     FormulaInverseRestore {
         target: FieldTarget,
@@ -2663,8 +2667,8 @@ impl HistoryAction {
             Self::ColumnPresentation { schema, field, .. } => {
                 schema.as_str().len() + field.as_str().len() + 128
             }
-            Self::FormulaUpdate { target, source } => {
-                target.entity.len() + target.field.len() + source.len()
+            Self::FormulaUpdate { target, source, authored_a1 } => {
+                target.entity.len() + target.field.len() + source.len() + authored_a1.as_deref().map_or(0, str::len)
             }
             Self::FormulaInverseRestore { target, .. } => {
                 target.entity.len() + target.field.len() + 16
@@ -4443,14 +4447,9 @@ impl DesignerRuntime {
                 relative_columns,
             )?)),
             DesignerRequest::FormulaUpdate {
-                expected_revision,
-                target,
-                source,
-            } => Ok(DesignerResponse::Published(self.update_formula(
-                &expected_revision,
-                &target,
-                &source,
-            )?)),
+                expected_revision, target, source, authored,
+            } => self.edit_formula(&expected_revision, &target, &source, authored.as_ref())
+                .map(DesignerResponse::Published),
             DesignerRequest::CreateKeyedGroupedSum {
                 expected_revision,
                 definition,
@@ -7164,214 +7163,6 @@ impl DesignerRuntime {
         next_proposal_id(&mut self.proposal_serial, &self.row_namespace)
     }
 
-    fn update_formula(
-        &mut self,
-        expected_revision: &str,
-        target: &FieldTarget,
-        source: &str,
-    ) -> Result<PublicationProjection, DesignerError> {
-        let mut inverse = None;
-        let source = source.strip_prefix('=').unwrap_or(source);
-        let (publication, forward) =
-            self.publish_formula_update(expected_revision, target, source, Some(&mut inverse))?;
-        let inverse =
-            inverse.ok_or_else(|| tracker_error("accepted formula inverse is unavailable"))?;
-        self.record_history_entry(HistoryEntry::new(
-            HistoryAction::FormulaUpdate {
-                target: target.clone(),
-                source: forward,
-            },
-            inverse,
-        ));
-        Ok(publication)
-    }
-
-    fn formula_inverse_action(&self, target: &FieldTarget) -> Result<HistoryAction, DesignerError> {
-        let field = target.as_field_ref();
-        let snapshot = self.session.export_snapshot();
-        let previous = snapshot
-            .document()
-            .entities
-            .get(&field.entity)
-            .ok_or_else(|| tracker_error("formula target is unavailable"))?
-            .fields
-            .get(&field.field);
-        // A formula written into a blank cell undoes back to the blank cell.
-        let Some(previous) = previous else {
-            return Ok(HistoryAction::Commands(vec![value_command(&field, None)]));
-        };
-        match previous {
-            value @ (Value::Number(_) | Value::Date(_) | Value::Text(_) | Value::Boolean(_)) => {
-                Ok(HistoryAction::FormulaInverseRestore {
-                    target: target.clone(),
-                    value: value.clone(),
-                })
-            }
-            Value::Formula(_) => Ok(HistoryAction::FormulaUpdate {
-                target: target.clone(),
-                source: self
-                    .formula_sources
-                    .get(&field)
-                    .cloned()
-                    .ok_or_else(|| tracker_error("previous formula source is unavailable"))?,
-            }),
-            Value::Reference(_) => Err(tracker_error(
-                "formula authoring requires a scalar prior value",
-            )),
-        }
-    }
-
-    /// A formula whose result breaks its column's constraint, or a dependent
-    /// field's, gets the same typed refusal as a scalar edit (#578).
-    fn publish_formula_update(
-        &mut self,
-        expected_revision: &str,
-        target: &FieldTarget,
-        source: &str,
-        inverse: Option<&mut Option<HistoryAction>>,
-    ) -> Result<(PublicationProjection, String), DesignerError> {
-        self.publish_formula_update_unmapped(expected_revision, target, source, inverse)
-            .map_err(|error| match &error {
-                DesignerError::Lifecycle(PatchLifecycleError::ValidationFailed { report }) => {
-                    constraint_failure(
-                        self.session.export_snapshot().document(),
-                        &BTreeSet::new(),
-                        report,
-                    )
-                    .unwrap_or(error)
-                }
-                _ => error,
-            })
-    }
-
-    fn publish_formula_update_unmapped(
-        &mut self,
-        expected_revision: &str,
-        target: &FieldTarget,
-        source: &str,
-        inverse: Option<&mut Option<HistoryAction>>,
-    ) -> Result<(PublicationProjection, String), DesignerError> {
-        let snapshot = self.session.export_snapshot();
-        // This app-private human request owns its complete lifecycle. Keep
-        // admitted-but-unpublishable candidates and finished proposal evidence
-        // request-local rather than retaining them in the resident session.
-        let mut lifecycle = designer_lifecycle(
-            snapshot.document_scope(),
-            snapshot.document(),
-            &self.principal,
-        )?;
-        let proposal_id = self.next_proposal_id()?;
-        lifecycle.propose_formula_update(
-            snapshot.document_scope(),
-            snapshot.document(),
-            snapshot.revision(),
-            FormulaUpdateRequest::new(
-                proposal_id.clone(),
-                SemanticRevision::from(expected_revision.to_owned()),
-                target.as_field_ref(),
-                source,
-                self.principal.clone(),
-            ),
-            self.clock.tick(),
-        )?;
-        let proposal = designer_preview(
-            &mut lifecycle,
-            snapshot.document_scope(),
-            snapshot.document(),
-            snapshot.revision(),
-            &proposal_id,
-            &self.principal,
-            self.clock.tick(),
-        )?;
-        // Use the admitted bound command from this exact authorized preview.
-        // The full open-time profile must pass before publication, including
-        // formula count, aggregate strings and every bounded projection.
-        let SemanticPatchBody::Command(SemanticCommand::FormulaUpdate(command)) =
-            proposal.exact_change().body()
-        else {
-            return Err(tracker_error(
-                "formula proposal did not contain one admitted formula command",
-            ));
-        };
-        if let Some(inverse) = inverse {
-            *inverse = Some(self.formula_inverse_action(target)?);
-        }
-        let mut candidate = snapshot.document().clone();
-        let entity = candidate
-            .entities
-            .get_mut(&command.target().entity)
-            .ok_or_else(|| tracker_error("admitted formula target is unavailable"))?;
-        entity.fields.insert(
-            command.target().field.clone(),
-            Value::Formula(command.expression().clone()),
-        );
-        let forward = formula_sources(&candidate)?
-            .get(command.target())
-            .cloned()
-            .ok_or_else(|| tracker_error("accepted formula source is unavailable"))?;
-        let working_admission = self.preflight_formula_candidate(candidate)?;
-        let invalidation = {
-            let execute_now = self.clock.tick();
-            let mut publication = self.session.publication_authority(&mut self.clock);
-            let receipt = designer_execute(
-                &mut lifecycle,
-                &proposal_id,
-                &self.principal,
-                &mut publication,
-                execute_now,
-            )?;
-            publication
-                .projection_invalidation_for(
-                    snapshot.document_scope(),
-                    &receipt.base_revision,
-                    &receipt.resulting_revision,
-                )
-                .ok_or(DesignerError::MissingInvalidation)?
-                .clone()
-        };
-        self.refresh_structure();
-        if let Some(admission) = working_admission {
-            self.working_admission = Some(admission);
-        }
-        if let Ok(sources) = self.session.formula_source_projections() {
-            self.formula_sources = sources;
-        }
-        Ok((self.published_projection(&invalidation), forward))
-    }
-
-    fn preflight_formula_candidate(
-        &self,
-        candidate: Document,
-    ) -> Result<Option<WorkingAdmission>, DesignerError> {
-        if !self.presentation.is_empty() {
-            self.preflight_presentation(
-                &candidate,
-                &self.presentation,
-                self.imported.as_ref().map(|state| &state.metadata),
-            )?;
-        }
-        match self.profile {
-            // Working size never rebuilds the occurrence; it re-proves only its
-            // own document bounds against the exact candidate.
-            SessionProfile::WorkingSize => {
-                ensure_document_profile(&candidate, SessionProfile::WorkingSize)?;
-                self.ensure_working_saved_bytes_for(&candidate)?;
-                return Self::measure_working_admission(&candidate).map(Some);
-            }
-            SessionProfile::TextCapacity | SessionProfile::Ordinary if self.opened_from_v3 => {
-                Self::from_document_profile_with_opened(
-                    candidate,
-                    PREFLIGHT_OCCURRENCE,
-                    self.profile,
-                )?;
-            }
-            SessionProfile::TextCapacity | SessionProfile::Ordinary => {
-                Self::from_document_profile(candidate, PREFLIGHT_OCCURRENCE, self.profile)?;
-            }
-        }
-        Ok(None)
-    }
-
     fn restore_formula_inverse(
         &mut self,
         expected_revision: &str,
@@ -7417,7 +7208,8 @@ impl DesignerRuntime {
             .entities
             .get_mut(&field.entity)
             .ok_or_else(|| tracker_error("formula inverse target is unavailable"))?;
-        entity.fields.insert(field.field, value);
+        entity.fields.insert(field.field.clone(), value);
+        candidate.set_authored_formula(&field, None);
         let mut working_admission = None;
         match self.profile {
             // Working size never rebuilds the occurrence; it re-proves only its
@@ -7438,33 +7230,7 @@ impl DesignerRuntime {
                 Self::from_document_profile(candidate, PREFLIGHT_OCCURRENCE, self.profile)?;
             }
         }
-        let execute_now = self.clock.tick();
-        let invalidation = {
-            let mut publication = self.session.publication_authority(&mut self.clock);
-            let receipt = designer_execute(
-                &mut lifecycle,
-                &proposal_id,
-                &self.principal,
-                &mut publication,
-                execute_now,
-            )?;
-            publication
-                .projection_invalidation_for(
-                    snapshot.document_scope(),
-                    &receipt.base_revision,
-                    &receipt.resulting_revision,
-                )
-                .ok_or(DesignerError::MissingInvalidation)?
-                .clone()
-        };
-        self.refresh_structure();
-        if let Some(admission) = working_admission {
-            self.working_admission = Some(admission);
-        }
-        if let Ok(sources) = self.session.formula_source_projections() {
-            self.formula_sources = sources;
-        }
-        Ok(self.published_projection(&invalidation))
+        self.execute_formula_update(&snapshot, &mut lifecycle, &proposal_id, working_admission)
     }
 
     /// Resolve private copy gestures once against the exact canonical snapshot.
@@ -8242,6 +8008,7 @@ impl DesignerRuntime {
             title: name.to_owned(),
             schemas: BTreeMap::from([(schema_id, schema)]),
             entities: BTreeMap::new(),
+            authored_formulas: BTreeMap::new(),
             keyed_grouped_sum_definitions: BTreeMap::new(),
         };
         Ok(document)
@@ -8609,8 +8376,8 @@ impl DesignerRuntime {
                 style,
                 width,
             } => self.apply_column_presentation(expected, schema, field, style.clone(), *width),
-            HistoryAction::FormulaUpdate { target, source } => self
-                .publish_formula_update(expected, target, source, None)
+            HistoryAction::FormulaUpdate { target, source, authored_a1 } => self
+                .publish_formula_update(expected, target, (source, authored_a1.as_deref()), None)
                 .map(|(publication, _)| publication),
             HistoryAction::FormulaInverseRestore { target, value } => {
                 self.restore_formula_inverse(expected, target, value.clone())

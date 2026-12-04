@@ -46,6 +46,7 @@ fn basic_document() -> Document {
         title: "base".into(),
         schemas: BTreeMap::from([("schema".into(), schema)]),
         entities: BTreeMap::from([("row".into(), entity)]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

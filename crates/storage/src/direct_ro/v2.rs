@@ -273,6 +273,7 @@ impl DocumentV2 {
                 .into_iter()
                 .map(|(id, entity)| Ok((EntityId::from(id), entity.into_semantic()?)))
                 .collect::<Result<_, CodecError>>()?,
+            authored_formulas: BTreeMap::new(),
             keyed_grouped_sum_definitions: BTreeMap::new(),
         })
     }

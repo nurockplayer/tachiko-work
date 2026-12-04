@@ -135,6 +135,8 @@ pub enum FormatError {
     UnsupportedNumberFormat,
     #[error("this frozen representation does not support clock or elapsed formats; use .roproj/v4")]
     UnsupportedTimeFormat,
+    #[error("this frozen representation does not support authored formula text; use .roproj/v4")]
+    UnsupportedAuthoredFormula,
     #[error("this frozen representation does not support durable date formats; use .roproj/v3")]
     UnsupportedDateFormat,
     #[error("this frozen representation does not support durable field order; use .roproj/v3")]
@@ -177,6 +179,7 @@ pub enum FormatError {
 /// profile, or a representation error if conversion or canonical encoding
 /// fails.
 pub fn to_canonical_string(document: &Document) -> Result<String, FormatError> {
+    reject_authored_formulas(document)?;
     reject_row_ranks(document)?;
     reject_display_names(document)?;
     reject_date_formats(document)?;
@@ -605,5 +608,13 @@ fn map_v2_encode_error(error: V2CodecError) -> FormatError {
             message,
             source: None,
         },
+    }
+}
+
+pub(crate) fn reject_authored_formulas(document: &Document) -> Result<(), FormatError> {
+    if document.authored_formulas.is_empty() {
+        Ok(())
+    } else {
+        Err(FormatError::UnsupportedAuthoredFormula)
     }
 }

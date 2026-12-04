@@ -978,6 +978,7 @@ fn rename_table_preserves_cross_table_formula_history_and_v3() {
     let mut runtime = DesignerRuntime::budget(OCCURRENCE).unwrap();
     runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/0".into(),
             target: "monthly_summary.remaining".into(),
             source: "IF(NOT(ISBLANK([utilities.actual])),[utilities.actual],0)".into(),

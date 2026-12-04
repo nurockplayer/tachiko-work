@@ -278,6 +278,7 @@ fn synthetic_document(entity_count: usize) -> Document {
             },
         )]),
         entities,
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -336,6 +337,7 @@ fn oracle_chain_document(entity_count: usize, cycle: bool) -> Document {
             },
         )]),
         entities,
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

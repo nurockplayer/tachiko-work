@@ -1,4 +1,4 @@
-import type { A1Translation, RenderA1FormulaInput, TranslateA1FormulaInput } from "./protocol.ts";
+import type { A1Geometry, A1Translation, AuthoredFormulaInput, RenderA1FormulaInput, TranslateA1FormulaInput } from "./protocol.ts";
 import type { CleanupOperation, CleanupPreview, ImportedProjection, ImportedWindowProjection, ImportOptions, ImportSelection, InteropMetadata, NativeBudgetExportPresentation, NativeTrackerExportPresentation, SourceWorkbook, SpreadsheetExport, SpreadsheetFormat, SpreadsheetOperation } from "./interop-protocol.ts";
 import { projectTransferFromEntries } from "../host/project-transfer.ts";
 import { isCapacityFailure } from "./protocol.ts";
@@ -59,6 +59,20 @@ import type {
   WorkerReply,
   WorkerRequest,
 } from "./protocol.ts";
+
+function a1WireGeometry(geometry: A1Geometry) {
+  return {
+    header_row: geometry.headerRow,
+    rows: geometry.rows,
+    columns: geometry.columns,
+    ...(geometry.sheets === undefined ? {} : {
+      sheets: Object.fromEntries(Object.entries(geometry.sheets).map(([name, sheet]) => [
+        name,
+        {collection_id: sheet.collectionId, header_row: sheet.headerRow, rows: sheet.rows, columns: sheet.columns},
+      ])),
+    }),
+  };
+}
 
 type PendingRequest = {
   resolve(response: Exclude<WorkerReply, { status: "error" }>): void;
@@ -211,22 +225,16 @@ export class WorkerDesignerClient implements DesignerClient {
     return expectResponse("a1_translation", await this.#command({type: "translate_a1_formula",
       expected_revision: input.expectedRevision, collection_id: input.collectionId,
       row_entity_id: input.rowEntityId, target_field_id: input.targetFieldId,
-      text: input.text, geometry: {
-        header_row: input.geometry.headerRow, rows: input.geometry.rows, columns: input.geometry.columns,
-        ...(input.geometry.sheets === undefined ? {} : {sheets: Object.fromEntries(Object.entries(input.geometry.sheets).map(([name, sheet]) =>
-          [name, {collection_id: sheet.collectionId, header_row: sheet.headerRow, rows: sheet.rows, columns: sheet.columns}]))}),
-      }}));
+      text: input.text, geometry: a1WireGeometry(input.geometry),
+    }));
   }
 
   async renderA1Formula(input: RenderA1FormulaInput): Promise<A1Translation> {
     return expectResponse("a1_translation", await this.#command({type: "render_a1_formula",
       expected_revision: input.expectedRevision, collection_id: input.collectionId,
       row_entity_id: input.rowEntityId, target_field_id: input.targetFieldId,
-      geometry: {
-        header_row: input.geometry.headerRow, rows: input.geometry.rows, columns: input.geometry.columns,
-        ...(input.geometry.sheets === undefined ? {} : {sheets: Object.fromEntries(Object.entries(input.geometry.sheets).map(([name, sheet]) =>
-          [name, {collection_id: sheet.collectionId, header_row: sheet.headerRow, rows: sheet.rows, columns: sheet.columns}]))}),
-      }}));
+      geometry: a1WireGeometry(input.geometry),
+    }));
   }
 
   async previewCleanup(expectedRevision: string, operation: CleanupOperation): Promise<CleanupPreview> {
@@ -881,11 +889,12 @@ export class WorkerDesignerClient implements DesignerClient {
     expectedRevision: string,
     target: FieldTarget,
     source: string,
+    authored?: AuthoredFormulaInput,
   ): Promise<PublicationProjection> {
-    return expectResponse(
-      "published",
-      await this.#command({ type: "formula_update", expected_revision: expectedRevision, target, source }),
-    );
+    return expectResponse("published", await this.#command({
+      type: "formula_update", expected_revision: expectedRevision, target, source,
+      ...(authored === undefined ? {} : {authored: {text: authored.text, geometry: a1WireGeometry(authored.geometry)}}),
+    }));
   }
 
   close(): void {

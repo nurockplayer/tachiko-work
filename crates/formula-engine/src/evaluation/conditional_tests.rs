@@ -213,6 +213,7 @@ fn document(rows: Vec<Entity>, summary_fields: &[(&str, Value)]) -> Document {
             (SchemaId::from("summary"), summary_schema()),
         ]),
         entities,
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

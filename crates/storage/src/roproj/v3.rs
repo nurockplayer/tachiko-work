@@ -1,8 +1,11 @@
 //! Storage-owned `.roproj/v3` DTOs and canonical tree codec.
 
+mod authored_formulas;
 mod current;
+use authored_formulas::AuthoredFormulaRecord;
 mod typed;
 use current::check_document_version;
+pub(crate) use current::manifest_version;
 pub use current::{decode_current, document_version, encode_current};
 
 use std::{
@@ -247,6 +250,7 @@ struct ManifestV3 {
     format_version: u32,
     document: DocumentIdentityV3,
     collection_order: Option<Vec<String>>,
+    authored_formulas: Option<Vec<AuthoredFormulaRecord>>,
 }
 
 #[derive(Deserialize)]
@@ -708,6 +712,7 @@ fn encode_with_collection_order(
         }
     })?;
     validate_collection_order(document, order)?;
+    authored_formulas::validate(document)?;
     encode_validated(document, order, version)
 }
 
@@ -895,11 +900,13 @@ fn decode_unvalidated(
             message: "canonical tree is missing definitions.json".to_owned(),
         }
     })?)?;
+    let authored_formulas = authored_formulas::decode(manifest.authored_formulas, &entities)?;
     let document = Document {
         id: DocumentId::from(manifest.document.id),
         title: manifest.document.title,
         schemas,
         entities,
+        authored_formulas,
         keyed_grouped_sum_definitions: definitions,
     };
     check_document_version(&document, manifest.format_version)?;
@@ -978,36 +985,6 @@ fn decode_manifest(bytes: &[u8], supported: u32) -> Result<ManifestV3, FormatErr
     }
     require_id("document id", &manifest.document.id)?;
     Ok(manifest)
-}
-
-pub(crate) fn manifest_version(bytes: &[u8]) -> Result<u32, FormatError> {
-    let path = ROPROJ_V3_PATHS[0];
-    let source = utf8(path, bytes)?;
-    let inspection = inspect_roproj(source, ROPROJ_V3_MAX_JSON_NESTING)
-        .map_err(|error| map_frontend_error(path, error))?;
-    let value: serde_json::Value = deserialize_roproj(path, source)?;
-    let object = value
-        .as_object()
-        .ok_or(FormatError::RoProjectFormatMalformed)?;
-    match object.get("format") {
-        None => return Err(FormatError::RoProjectFormatMissing),
-        Some(serde_json::Value::String(format)) if format == "tachiko.roproj" => {}
-        Some(_) => return Err(FormatError::RoProjectFormatMalformed),
-    }
-    match inspection.version {
-        None => Err(FormatError::RoProjectVersionMissing),
-        Some(VersionToken::Unsigned(version)) => {
-            let version = version
-                .parse::<u32>()
-                .map_err(|_| FormatError::RoProjectVersionMalformed)?;
-            if version == 0 {
-                Err(FormatError::RoProjectVersionMalformed)
-            } else {
-                Ok(version)
-            }
-        }
-        Some(VersionToken::Other) => Err(FormatError::RoProjectVersionMalformed),
-    }
 }
 
 fn decode_json_file<T>(path: &str, bytes: &[u8]) -> Result<T, FormatError>
@@ -1638,6 +1615,7 @@ impl ManifestV3 {
                 title: document.title.clone(),
             },
             collection_order: custom_order.then(|| order.iter().map(ToString::to_string).collect()),
+            authored_formulas: authored_formulas::encode(document),
         }
     }
 }
@@ -1901,7 +1879,13 @@ fn render_manifest(manifest: &ManifestV3) -> Result<String, FormatError> {
         }
         output.push(']');
     }
-    output.push_str("\n}\n");
+    if let Some(records) = &manifest.authored_formulas {
+        output.push_str(",\n");
+        pretty_member_literal(&mut output, 1, "authored_formulas", &serde_json::to_string(records)?, false)?;
+    } else {
+        output.push('\n');
+    }
+    output.push_str("}\n");
     Ok(output)
 }
 
