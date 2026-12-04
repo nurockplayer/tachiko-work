@@ -1073,6 +1073,7 @@ fn translate_a1_iferror() {
 #[test]
 fn translate_a1_lookup_spellings_share_one_node() {
     let mut rt = Some(fixture());
+    // Explicit row bounds stay positional even when they cover every current row.
     for text in [
         "VLOOKUP(A3,A2:C4,3,FALSE)",
         "VLOOKUP(A3,$A$2:$C$4,3,0)",
@@ -1087,6 +1088,12 @@ fn translate_a1_lookup_spellings_share_one_node() {
             &[],
         );
     }
+    ok(
+        &mut rt,
+        "VLOOKUP(A3,A2:C3,3,FALSE)",
+        "LOOKUP([.name],[items.name:column:1:2],[items.price:column:1:2])",
+        &[],
+    );
     ok(
         &mut rt,
         "XLOOKUP(A3,A2:A4,C2:C4,0)",
@@ -1285,6 +1292,7 @@ fn translate_a1_lookup_refuses_unsupported_shapes() {
         refused(&mut rt, &request(text), "unsupported_function");
     }
     for text in [
+        "VLOOKUP(A3,A2:E3,3,FALSE)",
         "VLOOKUP(A3,A1:C4,3,FALSE)",
         "VLOOKUP(A3,A2:E4,3,FALSE)",
         "XLOOKUP(A3,A2:A3,C2:C4)",
