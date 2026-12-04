@@ -1004,10 +1004,12 @@ fn value_type_name(value: &Value) -> &'static str {
 #[cfg(feature = "issue-175-research")]
 mod issue_175_research {
     mod schema_fields;
+    mod unexpected_field;
 
     use std::collections::BTreeMap;
 
     use schema_fields::validate_schema_fields;
+    use unexpected_field::unexpected_field_diagnostic;
 
     use super::{
         Diagnostic, DiagnosticCode, DiagnosticFact, Document, Expression, FieldRef, FieldType,
@@ -1204,29 +1206,17 @@ mod issue_175_research {
                 let field_path = format!("{entity_path}.fields.{field}");
                 let field_ref = FieldRef::new(entity_id.clone(), field.clone());
                 let Some(definition) = schema.fields.get(field) else {
-                    diagnostics.push(
-                        core_diagnostic(
-                            field_path,
-                            DiagnosticCode::UNEXPECTED_FIELD,
-                            format!("field '{field}' is not declared by schema '{}'", schema.id),
-                            vec![SemanticSubject::EntityField(field_ref)],
-                        )
-                        .with_related_subjects(vec![
-                            SemanticSubject::SchemaField {
-                                schema: schema.id.clone(),
-                                field: field.clone(),
-                            },
-                        ]),
-                    );
+                    diagnostics.push(unexpected_field_diagnostic(field_path, field_ref, schema));
                     continue;
                 };
                 validate_value(
-                    document,
-                    &field_ref,
+                    ResearchFieldContext {
+                        document,
+                        field: &field_ref,
+                        definition,
+                        path: &field_path,
+                    },
                     value,
-                    &definition.field_type,
-                    &definition.constraint,
-                    &field_path,
                     include_formula_references,
                     diagnostics,
                     cancelled,
@@ -1392,20 +1382,28 @@ mod issue_175_research {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[derive(Clone, Copy)]
+    struct ResearchFieldContext<'a> {
+        document: &'a Document,
+        field: &'a FieldRef,
+        definition: &'a crate::FieldDefinition,
+        path: &'a str,
+    }
+
     fn validate_value(
-        document: &Document,
-        field: &FieldRef,
+        ResearchFieldContext {
+            document,
+            field,
+            definition,
+            path,
+        }: ResearchFieldContext<'_>,
         value: &Value,
-        expected: &FieldType,
-        constraint: &crate::FieldConstraint,
-        path: &str,
         include_formula_references: bool,
         diagnostics: &mut Vec<Diagnostic>,
         cancelled: &mut impl FnMut() -> bool,
     ) -> ValidationControl {
         poll_cancellation(cancelled)?;
-        match (expected, value) {
+        match (&definition.field_type, value) {
             (
                 FieldType::Auto,
                 Value::Number(_) | Value::Text(_) | Value::Boolean(_) | Value::Date(_),
@@ -1451,7 +1449,7 @@ mod issue_175_research {
                     );
                 }
             }
-            _ => diagnostics.push(
+            (expected, _) => diagnostics.push(
                 core_diagnostic(
                     path,
                     DiagnosticCode::TYPE_MISMATCH,
@@ -1470,7 +1468,7 @@ mod issue_175_research {
             ),
         }
         let subject = || (field.clone(), path.to_owned());
-        validate_stored_value_constraint(constraint, value, subject, diagnostics);
+        validate_stored_value_constraint(&definition.constraint, value, subject, diagnostics);
         Ok(())
     }
 

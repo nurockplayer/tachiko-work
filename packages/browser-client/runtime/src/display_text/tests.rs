@@ -26,7 +26,7 @@ fn time_formats_render_day_fractions() {
     for (pattern, value, display) in [
         (PaddedClockMinutes, 0.375, "09:00"),
         (ClockMinutes, 1.375, "9:00"),
-        (PaddedClockMinutes, 1439.75 / 1440.0, "00:00"),
+        (PaddedClockMinutes, 86399.6 / 86400.0, "00:00"),
         (ClockSeconds, 32430.0 / 86400.0, "09:00:30"),
         (ElapsedMinutes, 2415.0 / 1440.0, "40:15"),
         (ElapsedMinutes, -90.0 / 1440.0, "-1:30"),
@@ -38,6 +38,35 @@ fn time_formats_render_day_fractions() {
                 Some(&crate::number_format_tests::time_format(pattern))
             ),
             display
+        );
+    }
+}
+
+#[test]
+fn minute_time_formats_round_seconds_before_hiding_them() {
+    use tachiko_workspace_engine::TimeFormatPattern::{
+        ClockMinutes, ElapsedMinutes, ElapsedSeconds,
+    };
+
+    for (pattern, seconds, expected) in [
+        (ClockMinutes, 3630.0, "1:00"),
+        (ClockMinutes, 90_030.0, "1:00"),
+        (ClockMinutes, 3599.6, "1:00"),
+        (ElapsedMinutes, 3630.0, "1:00"),
+        (ElapsedMinutes, 90_030.0, "25:00"),
+        (ElapsedMinutes, 3599.6, "1:00"),
+        (ElapsedMinutes, 89_999.6, "25:00"),
+        (ElapsedMinutes, -0.1, "0:00"),
+        (ElapsedMinutes, -59.4, "0:00"),
+        (ElapsedSeconds, -0.1, "0:00:00"),
+    ] {
+        assert_eq!(
+            format_number(
+                seconds / 86400.0,
+                Some(&crate::number_format_tests::time_format(pattern))
+            ),
+            expected,
+            "{pattern:?} at {seconds} seconds"
         );
     }
 }
