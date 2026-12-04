@@ -7,6 +7,8 @@ All notable changes to Tachiko Work are documented in this file.
 - Open, edit, save as a Work project, and export a headered XLSX list with up to
   20,000 data rows in one formula-free table. Ordinary XLSX inspection reports
   XML element exhaustion as a capacity refusal so the client can try working size.
+- Distribute the experimental browser core-kit as immutable, checksummed
+  snapshots for qualified main commit SHAs.
 - Open and export XLSX timesheets with clock and elapsed formats, numeric time
   serials, and live arithmetic formulas (#1228).
 
