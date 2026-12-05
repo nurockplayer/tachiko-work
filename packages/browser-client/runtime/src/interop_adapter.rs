@@ -6382,8 +6382,7 @@ mod capacity_proof_tests {
     #[test]
     fn working_title_summary_import_and_refusal_use_data_rows() {
         // #819.2: titles, blank prefixes and excluded summaries are not data.
-        for summary in [false, true] {
-            let maximum = if summary { 10_000 } else { 20_000 };
+        for (summary, maximum) in [(false, 20_000), (true, 10_000)] {
             for explicit in [false, true] {
                 let options = ImportOptions {
                     header_rows: if explicit { vec![Some(3)] } else { Vec::new() },
@@ -6396,18 +6395,15 @@ mod capacity_proof_tests {
                 assert_eq!(workbook.sheets[0].layout.rows_above_header, 2);
                 assert_eq!(workbook.sheets[0].layout.summary_row.is_some(), summary);
                 assert!(!workbook.ledger.iter().any(|finding| finding.blocking));
-                let error = import_xlsx_source(
-                    &capacity_xlsx_with_title(maximum + 11, summary),
-                    &options,
-                    true,
-                )
-                .unwrap_err();
+                let attempted = maximum + 11;
+                let overflow = capacity_xlsx_with_title(attempted, summary);
+                let error = import_xlsx_source(&overflow, &options, true).unwrap_err();
                 assert_eq!(
                     error,
                     InteropError::Capacity(CapacityExceeded {
                         limit: CapacityLimit::TableRows,
                         maximum,
-                        attempted: maximum + 11,
+                        attempted,
                         collection: Some("Imported table".into()),
                     })
                 );
