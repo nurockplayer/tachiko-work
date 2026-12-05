@@ -27,29 +27,7 @@ use conditional::{ConditionalCriteria, reduce};
 use conditional_walks::{bypass_caches, record_row, record_walk};
 use criterion_index_cell::criterion_cell;
 
-#[derive(Clone, Copy)]
-struct LookupOperands<'a> {
-    key: &'a Expression,
-    key_column: &'a ColumnRef,
-    result_column: &'a ColumnRef,
-    if_missing: Option<&'a Expression>,
-}
-
-impl<'a> LookupOperands<'a> {
-    fn new(
-        key: &'a Expression,
-        key_column: &'a ColumnRef,
-        result_column: &'a ColumnRef,
-        if_missing: Option<&'a Expression>,
-    ) -> Self {
-        Self {
-            key,
-            key_column,
-            result_column,
-            if_missing,
-        }
-    }
-}
+use lookup::LookupOperands;
 
 /// In a normal build the walk counters and the forced-walk switch do not exist.
 #[cfg(not(test))]
@@ -378,13 +356,21 @@ impl<V: ValueStore> Evaluation<'_, V> {
                     key_column,
                     result_column,
                     if_missing,
+                    rows,
                 } => {
                     pending.push(key);
                     for column in [key_column, result_column] {
-                        references.extend(first_failed_cell(self.document, column, failures));
+                        let failed = match rows {
+                            Some((first, last)) => {
+                                crate::range_aggregate::cells(self.document, column, *first, *last)
+                                    .find(|cell| failures.contains_key(cell))
+                            }
+                            None => first_failed_cell(self.document, column, failures),
+                        };
+                        references.extend(failed);
                     }
                     if let Some(value) = if_missing {
-                        if matches!(self.lookup_row(key, key_column), Ok(None)) {
+                        if matches!(self.lookup_row(key, key_column, *rows), Ok(None)) {
                             pending.push(value);
                         }
                     }
@@ -447,15 +433,11 @@ impl<V: ValueStore> Evaluation<'_, V> {
                     aggregate,
                     criteria,
                 } => self.failed_conditional(aggregate, criteria, &mut pending, &mut references),
-                Expression::Lookup {
-                    key,
-                    key_column,
-                    result_column,
-                    if_missing,
-                } => self.failed_lookup(
-                    LookupOperands::new(key, key_column, result_column, if_missing.as_deref()),
+                Expression::Lookup { .. } => self.failed_lookup(
+                    LookupOperands::from_expression(node),
                     &mut pending,
                     &mut references,
+                    is_failed,
                 ),
                 Expression::If {
                     condition,
@@ -550,12 +532,9 @@ impl<V: ValueStore> Evaluation<'_, V> {
             Expression::DatePart { .. } | Expression::Weekday { .. } | Expression::Days { .. } => {
                 self.date_number(expression)
             }
-            Expression::Lookup {
-                key,
-                key_column,
-                result_column,
-                if_missing,
-            } => self.lookup_number(key, key_column, result_column, if_missing.as_deref()),
+            Expression::Lookup { .. } => {
+                self.lookup_number(LookupOperands::from_expression(expression))
+            }
             Expression::Round { value, digits } => round(self.number(value)?, *digits),
             Expression::Abs(value) => number_result(self.number(value)?.get().abs()),
             Expression::RoundUp { value, digits } => {

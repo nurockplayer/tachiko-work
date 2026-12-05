@@ -1,6 +1,6 @@
 rule	path	item	ceiling
-body	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	104
+body	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	101
 branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	40
-file	crates/formula-engine/src/evaluation.rs		1125
+file	crates/formula-engine/src/evaluation.rs		1096
 reason	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression allow(clippy::too_many_lines)	1
 reason	crates/formula-engine/src/evaluation.rs	shift_date allow(clippy::cast_possible_truncation)	1

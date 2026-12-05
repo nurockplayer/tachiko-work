@@ -44,13 +44,18 @@ pub(super) fn bind_lookup(
     document: &Document,
     index: &AddressIndex,
     owner: &FieldRef,
-    key: &UnboundExpression,
-    (key_column, result_column, if_missing): (
-        &ColumnAddress,
-        &ColumnAddress,
-        Option<&UnboundExpression>,
-    ),
+    expression: &UnboundExpression,
 ) -> Result<Expression, FormulaBindError> {
+    let UnboundExpression::Lookup {
+        key,
+        key_column,
+        result_column,
+        if_missing,
+        rows,
+    } = expression
+    else {
+        unreachable!("lookup binding requires a LOOKUP expression");
+    };
     let auto = field_type(document, owner) == Some(&FieldType::Auto);
     let key_column = bind_criterion_column(document, index, key_column)?;
     let result_column = bind_column_reference(document, index, result_column, auto)?;
@@ -64,6 +69,7 @@ pub(super) fn bind_lookup(
         });
     }
     let if_missing = if_missing
+        .as_deref()
         .map(|value| bind_node(document, index, owner, value).map(Box::new))
         .transpose()?;
     Ok(Expression::Lookup {
@@ -71,6 +77,7 @@ pub(super) fn bind_lookup(
         key_column,
         result_column,
         if_missing,
+        rows: *rows,
     })
 }
 
@@ -115,9 +122,9 @@ pub(super) fn project_columns(
     let mut column_totals = extract_column_totals(expression);
     column_totals.extend(
         expression
-            .range_uses()
+            .positional_columns()
             .into_iter()
-            .map(|(column, _, _, _)| column.clone()),
+            .map(|(column, _, _)| column.clone()),
     );
     let numeric_columns = if column_totals.is_empty() {
         BTreeSet::new()

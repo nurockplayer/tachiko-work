@@ -85,7 +85,7 @@ fn value_only_reason(
         .find_map(|child| value_only_reason(child, owner, owner_is_auto, document, false))
 }
 
-pub(super) fn lookup_recalculates(
+pub(crate) fn lookup_recalculates(
     expression: &Expression,
     owner: &FieldRef,
     document: &Document,
@@ -160,15 +160,18 @@ pub(super) fn retain_unique_lookup_keys(
         formulas.live_lookups.retain(|&(row, col)| {
             let owner = FieldRef::new(spec.entities[row].clone(), spec.columns[col].id.clone());
             let Value::Formula(Expression::Lookup {
-                key, key_column, ..
+                key,
+                key_column,
+                rows,
+                ..
             }) = &document.entities[&owner.entity].fields[&owner.field]
             else {
                 unreachable!("live lookup candidates are root lookup formulas");
             };
             let key = exact_match_key(key, &owner, document).expect("live lookup has an exact key");
             let (counts, has_dates) = key_counts
-                .entry(key_column)
-                .or_insert_with(|| projected_lookup_key_counts(key_column, specs, sheets));
+                .entry((key_column, *rows))
+                .or_insert_with(|| projected_lookup_key_counts(key_column, *rows, specs, sheets));
             // Excel can match a numeric lookup key against a date serial, even for a Work miss.
             if *has_dates && matches!(key, ExactLookupKey::Number(_)) {
                 return false;
@@ -184,6 +187,7 @@ pub(super) fn retain_unique_lookup_keys(
 
 fn projected_lookup_key_counts(
     column: &ColumnRef,
+    rows: Option<(u32, u32)>,
     specs: &[&CollectionSpec],
     sheets: &[SourceSheet],
 ) -> (BTreeMap<ExactLookupKey, usize>, bool) {
@@ -199,7 +203,10 @@ fn projected_lookup_key_counts(
         .expect("XLSX exports every field in the collection");
     let mut counts = BTreeMap::new();
     let mut has_dates = false;
-    for row in &sheet.rows {
+    let (start, count) = rows.map_or((0, sheet.rows.len()), |(first, last)| {
+        (first as usize - 1, (last - first + 1) as usize)
+    });
+    for row in sheet.rows.iter().skip(start).take(count) {
         let key = match &row[index].value {
             SourceValue::Number { value } => {
                 ExactLookupKey::Number(Number::new(*value).expect("projected numbers are finite"))

@@ -891,6 +891,7 @@ fn lookup_has_pinned_bytes_with_and_without_fallback() {
             .insert(
                 "formula".into(),
                 Value::Formula(Expression::Lookup {
+                    rows: None,
                     key: Box::new(Expression::Number(number(10.0))),
                     key_column: ColumnRef::new("schema", "number"),
                     result_column: ColumnRef::new("schema", "number"),
@@ -924,6 +925,7 @@ fn lookup_strict_reader_refuses_missing_extra_and_null_members() {
         .insert(
             "formula".into(),
             Value::Formula(Expression::Lookup {
+                rows: None,
                 key: Box::new(Expression::Number(number(10.0))),
                 key_column: ColumnRef::new("schema", "number"),
                 result_column: ColumnRef::new("schema", "number"),
@@ -1015,6 +1017,7 @@ fn frozen_and_direct_formats_refuse_lookup() {
         .insert(
             "formula".into(),
             Value::Formula(Expression::Lookup {
+                rows: None,
                 key: Box::new(Expression::Number(number(10.0))),
                 key_column: ColumnRef::new("schema", "number"),
                 result_column: ColumnRef::new("schema", "number"),

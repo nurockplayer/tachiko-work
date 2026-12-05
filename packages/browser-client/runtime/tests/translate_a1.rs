@@ -1086,6 +1086,12 @@ fn translate_a1_lookup_spellings_share_one_node() {
     }
     ok(
         &mut rt,
+        "VLOOKUP(A3,A2:C3,3,FALSE)",
+        "LOOKUP([.name],[items.name:column:1:2],[items.price:column:1:2])",
+        &[],
+    );
+    ok(
+        &mut rt,
         "XLOOKUP(A3,A2:A4,C2:C4,0)",
         "LOOKUP([.name],[items.name:column],[items.price:column],0)",
         &["range_tracks_collection"],
@@ -1264,7 +1270,7 @@ fn commit_auto_lookup(document: Document, formula: &str) -> Json {
 }
 
 #[test]
-fn translate_a1_lookup_refuses_other_shapes_and_partial_ranges() {
+fn translate_a1_lookup_refuses_unsupported_shapes() {
     let mut rt = Some(fixture());
     for text in [
         "VLOOKUP(A3,A2:C4,3,TRUE)",
@@ -1282,7 +1288,7 @@ fn translate_a1_lookup_refuses_other_shapes_and_partial_ranges() {
         refused(&mut rt, &request(text), "unsupported_function");
     }
     for text in [
-        "VLOOKUP(A3,A2:C3,3,FALSE)",
+        "VLOOKUP(A3,A2:E3,3,FALSE)",
         "VLOOKUP(A3,A1:C4,3,FALSE)",
         "VLOOKUP(A3,A2:E4,3,FALSE)",
         "XLOOKUP(A3,A2:A3,C2:C4)",
@@ -1453,6 +1459,7 @@ fn deleting_a_text_lookup_key_persists_reference_error_until_undo() {
     document.entities.get_mut("r2").unwrap().fields.insert(
         "total".into(),
         Value::Formula(Expression::Lookup {
+            rows: None,
             key: Box::new(Expression::Reference(FieldRef::new("r1", "name"))),
             key_column: tachiko_workspace_engine::ColumnRef::new("Items", "name"),
             result_column: tachiko_workspace_engine::ColumnRef::new("Items", "price"),

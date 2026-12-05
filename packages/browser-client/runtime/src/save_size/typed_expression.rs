@@ -107,3 +107,38 @@ fn date_part_bytes(part: &str, operand: &Expression) -> u64 {
         2,
     ])
 }
+
+pub(super) fn lookup_bytes(expression: &Expression) -> u64 {
+    use super::column_bytes;
+    let Expression::Lookup {
+        key,
+        key_column,
+        result_column,
+        if_missing,
+        rows,
+    } = expression
+    else {
+        unreachable!("lookup size requires a LOOKUP expression")
+    };
+    total([
+        1,
+        compact_string("op", "lookup", true),
+        compact_prefix("args"),
+        1,
+        compact_prefix("key"),
+        expression_bytes(key),
+        1,
+        compact_prefix("key_column"),
+        column_bytes(key_column),
+        1,
+        compact_prefix("result_column"),
+        column_bytes(result_column),
+        if_missing.as_deref().map_or(0, |value| {
+            total([1, compact_prefix("if_missing"), expression_bytes(value)])
+        }),
+        rows.map_or(0, |(first, last)| {
+            4 + compact_prefix("rows") + u64::from(first.ilog10() + last.ilog10() + 2)
+        }),
+        2,
+    ])
+}

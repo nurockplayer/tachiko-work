@@ -363,20 +363,34 @@ impl A1Geometry for GridGeometry<'_> {
         document: &Document,
         references: &mut FormulaReferences,
     ) -> Result<String, DesignerError> {
-        let column = self.whole_column(argument, current, document)?;
+        let column = if mode.is_lookup() {
+            self.vertical_column(argument, current, document)?
+        } else {
+            self.whole_column(argument, current, document)?
+        };
         let auto_result = mode == A1ColumnMode::LookupResult
             && self.auto_lookup_results
             && column.field_type == FieldType::Auto;
         if mode.needs_number() && column.field_type != FieldType::Number && !auto_result {
             return Err(refusal(A1RefusalCode::UnsupportedRange));
         }
-        // A criterion range holding the header could match the header in Excel,
-        // and the column form reads data rows only.
-        if column.last_row + 1 - column.first_row != column.rows.len() {
-            return Err(refusal(A1RefusalCode::UnsupportedRange));
-        }
         let span = (column.sheet, column.first_row, column.last_row);
         if self.conditional_span.is_some_and(|first| first != span) {
+            return Err(refusal(A1RefusalCode::UnsupportedRange));
+        }
+        if mode.is_lookup() && !column.covers_column() {
+            let (first, last) =
+                stored_a1_span(column.first_row, column.last_row, column.header_row)
+                    .ok_or_else(|| refusal(A1RefusalCode::UnsupportedRange))?;
+            let rendered = format!(
+                "[{}.{}:column:{first}:{last}]",
+                column.schema_key, column.field_key
+            );
+            self.conditional_span = Some(span);
+            return Ok(rendered);
+        }
+        // Conditional column forms read data rows only.
+        if column.last_row + 1 - column.first_row != column.stored_count {
             return Err(refusal(A1RefusalCode::UnsupportedRange));
         }
         for row in column.rows {
