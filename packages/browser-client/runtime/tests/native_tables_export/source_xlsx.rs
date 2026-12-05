@@ -291,8 +291,13 @@ fn invoice_metadata_is_disclosed_on_prepare_and_preserved_on_save() {
                 && finding["location"] == format!("Invoice!1:{lead}")
                 && finding["blocking"] == false
         }));
-        let output = import_xlsx(&prepared.bytes.unwrap()).unwrap();
-        assert_eq!(output.sheets[0].layout.rows_above_header, 0);
+        let prepared = prepared.bytes.unwrap();
+        let worksheet = xml(&prepared, FIRST_SHEET);
+        for row in 2..lead {
+            assert!(!worksheet.contains(&format!(r#"<c r="B{row}""#)));
+        }
+        let output = import_xlsx(&prepared).unwrap();
+        assert_eq!(output.sheets[0].layout.title, source.sheets[0].layout.title);
         assert_eq!(output.sheets[0].rows, source.sheets[0].rows);
 
         let ids = &opened["metadata"]["sheets"][0];
