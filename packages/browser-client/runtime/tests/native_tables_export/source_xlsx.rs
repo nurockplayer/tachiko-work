@@ -13,6 +13,9 @@ use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use super::{OCCURRENCE, xml};
 
+#[path = "../support/invoice_metadata.rs"]
+mod invoice_metadata;
+
 const BUDGET: &[u8] = include_bytes!("fixtures/10-department-budget.xlsx");
 const FIXTURES: [(&str, &[u8]); 4] = [
     (
@@ -265,6 +268,48 @@ fn title_blocks_keep_the_live_total_and_source_layout() {
             xml(original, "xl/styles.xml"),
             xml(&output, "xl/styles.xml")
         );
+    }
+}
+
+#[test]
+fn invoice_metadata_is_disclosed_on_prepare_and_preserved_on_save() {
+    for (_, lead, original) in invoice_metadata::invoices() {
+        let source = import_xlsx(&original).unwrap();
+        let (mut host, opened, _) = open(&original, &source.sheets, false);
+        let prepared = send(
+            &mut host,
+            &json!({
+                "type":"export", "expected_revision":"resident/0", "format":"xlsx",
+                "metadata":opened["metadata"],
+                "collection":opened["opened"]["bootstrap"]["default_collection"],
+            }),
+            &[],
+        );
+        let receipt = ok(&prepared.reply);
+        assert!(receipt["ledger"].as_array().unwrap().iter().any(|finding| {
+            finding["code"] == "rows_above_header_skipped"
+                && finding["location"] == format!("Invoice!1:{lead}")
+                && finding["blocking"] == false
+        }));
+        let prepared = prepared.bytes.unwrap();
+        let worksheet = xml(&prepared, FIRST_SHEET);
+        for row in 2..lead {
+            assert!(!worksheet.contains(&format!(r#"<c r="B{row}""#)));
+        }
+        let output = import_xlsx(&prepared).unwrap();
+        assert_eq!(output.sheets[0].layout.title, source.sheets[0].layout.title);
+        assert_eq!(output.sheets[0].rows, source.sheets[0].rows);
+
+        let ids = &opened["metadata"]["sheets"][0];
+        let saved = edit_existing_and_save(&mut host, ids, 0, "Updated item");
+        let edited = format!(r#"<c r="A{}""#, lead + 2);
+        let after = xml(saved.bytes.as_ref().unwrap(), FIRST_SHEET);
+        let before = xml(&original, FIRST_SHEET);
+        assert_eq!(
+            before.split_once(&edited).unwrap().0,
+            after.split_once(&edited).unwrap().0
+        );
+        check_saved(&original, 0, "Updated item".into(), saved);
     }
 }
 

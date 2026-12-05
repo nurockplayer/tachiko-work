@@ -11,19 +11,24 @@ pub(super) fn rows_above_header(
     if width < 2 {
         return 0;
     }
+    let preview = &rows[..rows.len().min(MAX_DETECTED_ROWS_ABOVE_HEADER + 1)];
+    let lead = title_block_header(preview, merges);
+    if lead > 0 {
+        return lead;
+    }
+    invoice_header(preview)
+}
+
+fn title_block_header(rows: &[Vec<SourceCell>], merges: Option<&Xml>) -> usize {
     // A full row could be a record. Stop there, or at any formula-bearing row.
     let Some(lead @ 1..) = rows
         .iter()
-        .take(MAX_DETECTED_ROWS_ABOVE_HEADER + 1)
         .take_while(|row| row.iter().all(|cell| cell.formula.is_none()))
         .position(|row| row.iter().all(present))
     else {
         return 0;
     };
-    let text_header = rows[lead]
-        .iter()
-        .all(|cell| matches!(&cell.value, SourceValue::Text { value } if !value.is_empty()));
-    if !text_header || rows[lead - 1].iter().any(present) {
+    if !text_header(&rows[lead]) || rows[lead - 1].iter().any(present) {
         return 0;
     }
     let mut title_rows = rows[..lead]
@@ -38,6 +43,80 @@ pub(super) fn rows_above_header(
         return 0;
     }
     lead
+}
+
+fn text_header(row: &[SourceCell]) -> bool {
+    row.iter().all(|cell| {
+        cell.formula.is_none()
+            && matches!(&cell.value, SourceValue::Text { value } if !value.is_empty())
+    })
+}
+
+fn invoice_header(rows: &[Vec<SourceCell>]) -> usize {
+    let Some((title, body)) = rows.split_first() else {
+        return 0;
+    };
+    if !title_or_blank(title) || !present(&title[0]) {
+        return 0;
+    }
+    let Some(separator @ 1..=2) = body.iter().position(|row| !row.iter().any(present)) else {
+        return 0;
+    };
+    let Some((header, records)) = body[separator + 1..].split_first() else {
+        return 0;
+    };
+    if !text_header(header) || !body[..separator].iter().all(|row| metadata(row, records)) {
+        return 0;
+    }
+    separator + 2
+}
+
+fn metadata(row: &[SourceCell], records: &[Vec<SourceCell>]) -> bool {
+    let label = &row[0];
+    let value = &row[1];
+    let SourceValue::Text { value: label_text } = &label.value else {
+        return false;
+    };
+    if label.formula.is_some()
+        || value.formula.is_some()
+        || !present(value)
+        || row[2..].iter().any(present)
+    {
+        return false;
+    }
+    let label = label_text.trim();
+    if label
+        .strip_suffix(':')
+        .is_some_and(|label| !label.trim().is_empty())
+    {
+        return true;
+    }
+    unmarked_metadata(label, &value.value, records)
+}
+
+// Unmarked labels need a recognised value and a contrasting data column.
+fn unmarked_metadata(label: &str, value: &SourceValue, records: &[Vec<SourceCell>]) -> bool {
+    let same_kind: fn(&SourceValue) -> bool = match label {
+        label if label.eq_ignore_ascii_case("Date") => date_value,
+        label if label.eq_ignore_ascii_case("Customer") => {
+            |value| matches!(value, SourceValue::Text { .. })
+        }
+        _ => return false,
+    };
+    let mut values = records
+        .iter()
+        .map(|row| &row[1])
+        .filter(|cell| present(cell))
+        .peekable();
+    same_kind(value) && values.peek().is_some() && values.all(|cell| !same_kind(&cell.value))
+}
+
+fn date_value(value: &SourceValue) -> bool {
+    match value {
+        SourceValue::Date { .. } => true,
+        SourceValue::Text { value } => tachiko_workspace_engine::Date::parse(value).is_ok(),
+        _ => false,
+    }
 }
 
 // A merged text label in column A may have a single date outside its merge.
