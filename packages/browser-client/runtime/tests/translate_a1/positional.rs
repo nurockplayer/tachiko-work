@@ -223,7 +223,7 @@ fn recommitting_a_whole_column_lookup_keeps_appended_rows_visible() {
         &mut runtime,
         json!({
             "type": "formula_update", "target": {"entity": "r2", "field": "total"},
-            "source": r#"LOOKUP("needle",[items.name:column],[items.price:column],42)"#,
+            "source": "LOOKUP(999,[items.qty:column],[items.price:column],42)",
         }),
     );
     let stored = rows(&mut runtime, &json!({}));
@@ -240,8 +240,8 @@ fn recommitting_a_whole_column_lookup_keeps_appended_rows_visible() {
         json!({
             "type": "insert_row", "collection": "Items",
             "initializers": [
-                {"field": "name", "input": {"kind": "text", "value": "needle"}},
-                {"field": "qty", "input": {"kind": "number", "input": "0"}},
+                {"field": "name", "input": {"kind": "text", "value": ""}},
+                {"field": "qty", "input": {"kind": "number", "input": "999"}},
                 {"field": "price", "input": {"kind": "number", "input": "47"}},
                 {"field": "total", "input": {"kind": "number", "input": "0"}},
             ],
