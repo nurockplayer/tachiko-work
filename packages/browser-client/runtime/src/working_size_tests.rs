@@ -287,6 +287,21 @@ fn text_grid(rows: usize, columns: usize) -> Document {
     document
 }
 
+fn headerless_text_grid(rows: usize) -> Document {
+    let mut document = text_grid(rows, 1);
+    document.schemas.get_mut("grid").unwrap().headerless = true;
+    document
+}
+
+fn formula_grid_for_open(rows: usize) -> Document {
+    let mut document = number_grid_filled(rows, 1, 0);
+    document.entities.get_mut("r00000").unwrap().fields.insert(
+        FieldId::from("c0"),
+        Value::Formula(Expression::Number(Number::new(1.0).unwrap())),
+    );
+    document
+}
+
 fn fill_text(document: &mut Document, row: usize, column: usize, len: usize) {
     document
         .entities
@@ -371,7 +386,7 @@ fn failed_working_size_open_keeps_the_previous_occurrence() {
     let before = runtime.session.export_snapshot().into_document();
     let mut resident = Some(runtime);
 
-    let too_large = text_grid(10_001, 1);
+    let too_large = formula_grid_for_open(10_001);
     let bundle = project_bundle(&too_large);
     let raw = raw_document(&too_large);
     let portable = portable_ro(&too_large);
@@ -412,7 +427,7 @@ fn a_ten_thousand_row_document_opens_at_working_size_only() {
     let mut resident: Option<DesignerRuntime> = None;
     let error = open_local_document_working_size(
         &mut resident,
-        &raw_document(&text_grid(10_001, 1)),
+        &raw_document(&formula_grid_for_open(10_001)),
         OCCURRENCE,
     )
     .unwrap_err();
@@ -423,7 +438,8 @@ fn a_ten_thousand_row_document_opens_at_working_size_only() {
 #[test]
 fn working_size_admits_ten_thousand_rows_and_refuses_the_next() {
     let mut runtime =
-        DesignerRuntime::from_document_working_size(text_grid(10_000, 1), OCCURRENCE).unwrap();
+        DesignerRuntime::from_document_working_size(headerless_text_grid(10_000), OCCURRENCE)
+            .unwrap();
     assert_eq!(runtime.profile, SessionProfile::WorkingSize);
     let current = revision(&runtime);
     let error = runtime
@@ -739,7 +755,7 @@ fn ordinary_and_text_capacity_limits_are_unchanged() {
 #[test]
 fn working_size_native_row_removal_follows_the_working_row_limit() {
     let mut runtime =
-        DesignerRuntime::from_document_working_size(text_grid(300, 1), OCCURRENCE).unwrap();
+        DesignerRuntime::from_document_working_size(headerless_text_grid(300), OCCURRENCE).unwrap();
     let removed = (0..200).map(|row| format!("r{row:05}")).collect::<Vec<_>>();
     let current = revision(&runtime);
     runtime
@@ -801,7 +817,7 @@ fn working_size_native_row_removal_follows_the_working_row_limit() {
 #[test]
 fn working_size_capacity_query_reports_the_working_limits() {
     let mut runtime =
-        DesignerRuntime::from_document_working_size(text_grid(2, 1), OCCURRENCE).unwrap();
+        DesignerRuntime::from_document_working_size(headerless_text_grid(2), OCCURRENCE).unwrap();
     let response = runtime
         .handle(DesignerRequest::QueryCapacity {
             expected_revision: None,
@@ -3107,7 +3123,7 @@ fn a_paste_past_the_working_limits_refuses_and_changes_nothing() {
     let (runtime, collection, fields) = blank_working_table(OCCURRENCE, 1);
     let mut resident = Some(runtime);
     let before = revision(resident.as_ref().unwrap());
-    let rows = (0..10_001)
+    let rows = (0..20_001)
         .map(|_| vec![PasteCellInput::Text("1".to_owned())])
         .collect::<Vec<Vec<PasteCellInput>>>();
     let request = paste_request(
@@ -3123,7 +3139,7 @@ fn a_paste_past_the_working_limits_refuses_and_changes_nothing() {
     let DesignerWireReply::Error { error } = reply else {
         panic!("a paste past the row limit refuses, got {reply:?}");
     };
-    assert_wire_capacity(&error, CapacityLimit::TableRows, 10_000, 10_001);
+    assert_wire_capacity(&error, CapacityLimit::TableRows, 20_000, 20_001);
     assert_eq!(revision(resident.as_ref().unwrap()), before);
 
     let (runtime, collection, fields) = blank_working_table(OTHER_OCCURRENCE, 11);

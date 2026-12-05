@@ -21,6 +21,10 @@ pub(super) fn admit(
 }
 
 impl DesignerRuntime {
+    pub(super) fn capacity_limits(&self) -> capacity::CapacityLimits {
+        capacity::document_limits(self.profile, self.session.document(), &self.capacity_usage)
+    }
+
     pub(super) fn from_saved_working_size(
         document: Document,
         occurrence_id: &str,

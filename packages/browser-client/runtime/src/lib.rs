@@ -4288,7 +4288,7 @@ impl DesignerRuntime {
                 Ok(DesignerResponse::Capacity(CapacityProjection {
                     revision: self.current_revision().to_owned(),
                     usage: self.capacity_usage.clone(),
-                    limits: capacity::limits_for_profile(self.profile),
+                    limits: self.capacity_limits(),
                 }))
             }
             DesignerRequest::QueryTable { collection } => Ok(DesignerResponse::Table(
@@ -7714,10 +7714,9 @@ impl DesignerRuntime {
         };
         let capacity_usage = match &working_edit {
             Some(totals) => {
-                totals
-                    .capacity
-                    .check(capacity::limits_for_profile(self.profile))?;
-                totals.capacity.clone()
+                let usage = &totals.capacity;
+                usage.check(capacity::document_limits(self.profile, candidate, usage))?;
+                usage.clone()
             }
             None => capacity::check_document_for(candidate, self.profile)?,
         };
@@ -8067,7 +8066,7 @@ impl DesignerRuntime {
     }
 
     fn max_table_rows(&self) -> usize {
-        capacity::limits_for_profile(self.profile).table_rows
+        self.capacity_limits().table_rows
     }
 
     /// Most targets one fill or cell edit carries: a working-size session's whole table.
@@ -8082,9 +8081,7 @@ impl DesignerRuntime {
     /// current serial.
     fn row_identity_reserve(&self) -> usize {
         match self.profile {
-            SessionProfile::WorkingSize => {
-                capacity::WORKING_LIMITS.total_entities + capacity::WORKING_LIMITS.table_rows
-            }
+            SessionProfile::WorkingSize => capacity::MAX_PLAIN_WORKING_ROWS * 2,
             SessionProfile::Ordinary | SessionProfile::TextCapacity => {
                 MAX_TOTAL_ENTITIES + MAX_TABLE_ROWS
             }
@@ -11935,9 +11932,7 @@ fn ensure_static_profile(
         });
     }
     for collection in collection_specs.values() {
-        if collection.columns.len() > MAX_TABLE_FIELDS
-            || collection.entities.len() > capacity::limits_for_profile(profile).table_rows
-        {
+        if collection.columns.len() > MAX_TABLE_FIELDS {
             return Err(DesignerError::UnsupportedProject {
                 message: DesignerError::CollectionTooLarge {
                     collection: collection.summary.key.clone(),

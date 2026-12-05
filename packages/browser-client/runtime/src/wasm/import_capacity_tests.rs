@@ -712,7 +712,7 @@ fn assert_working_refusal(source: &[u8], format: &str, limit: &str) {
 
 #[test]
 fn working_size_xlsx_last_excel_row_refuses_before_allocation() {
-    let source = source_xlsx(1, 1, 1, false, false);
+    let source = source_xlsx(1, 1, 1, false, true);
     let mut input = ZipArchive::new(Cursor::new(source)).unwrap();
     let mut output = ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..input.len() {
@@ -749,7 +749,7 @@ fn working_size_xlsx_last_excel_row_refuses_before_allocation() {
 
 #[test]
 fn working_size_output_bounds_are_typed() {
-    let mut book = import_xlsx(&source_xlsx(1, 1, 1, false, false)).unwrap();
+    let mut book = import_xlsx(&source_xlsx(1, 1, 1, false, true)).unwrap();
     let row = book.sheets[0].rows[0].clone();
     book.sheets[0].rows = vec![row; crate::capacity::WORKING_LIMITS.table_rows + 1];
     let error = validate_output_for_profile(&book, OutputProfile::WorkingSize).unwrap_err();
@@ -764,6 +764,7 @@ fn working_size_output_bounds_are_typed() {
     );
 
     book.sheets[0].rows.truncate(1);
+    book.sheets[0].rows[0][0].formula = None;
     book.sheets[0].rows[0][0].value = SourceValue::Text {
         value: "x".repeat(crate::interop_adapter::MAX_NATIVE_TABLES_OUTPUT_BYTES),
     };
@@ -899,6 +900,17 @@ fn tracker_document_with_rows(count: usize) -> crate::Document {
         );
     }
     document
+        .entities
+        .get_mut(&EntityId::from("row-00000"))
+        .unwrap()
+        .fields
+        .insert(
+            FieldId::from("estimate"),
+            StoredValue::Formula(tachiko_workspace_engine::Expression::Number(
+                Number::new(1.0).unwrap(),
+            )),
+        );
+    document
 }
 
 fn assert_tracker_overflow(
@@ -943,18 +955,7 @@ fn assert_tracker_overflow(
 }
 
 fn assert_tracker_exports(count: usize) {
-    let mut document = tracker_document_with_rows(count);
-    document
-        .entities
-        .get_mut(&EntityId::from("row-00000"))
-        .unwrap()
-        .fields
-        .insert(
-            FieldId::from("estimate"),
-            StoredValue::Formula(tachiko_workspace_engine::Expression::Number(
-                Number::new(1.0).unwrap(),
-            )),
-        );
+    let document = tracker_document_with_rows(count);
     let presentation = NativeTrackerExportPresentation {
         version: 1,
         rows: document
@@ -1363,7 +1364,7 @@ fn working_size_xlsx_summary_row_does_not_count_as_data() {
 #[test]
 fn working_size_xlsx_header_offset_refuses_exact_data_row_count() {
     let error = crate::interop_adapter::import_xlsx_source(
-        &working_xlsx_with_layout(10_001, 3, false),
+        &working_xlsx_with_layout(20_001, 3, false),
         &ImportOptions::default(),
         true,
     )
@@ -1372,8 +1373,8 @@ fn working_size_xlsx_header_offset_refuses_exact_data_row_count() {
         error,
         InteropError::Capacity(CapacityExceeded {
             limit: CapacityLimit::TableRows,
-            maximum: 10_000,
-            attempted: 10_001,
+            maximum: 20_000,
+            attempted: 20_001,
             collection: Some("Sales1".into()),
         })
     );

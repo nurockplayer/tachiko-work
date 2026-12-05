@@ -3477,7 +3477,7 @@ fn reconcile_import_rows(
         )?;
         super::capacity::check_limit(
             super::CapacityLimit::TableRows,
-            super::capacity::WORKING_LIMITS.table_rows,
+            super::capacity::MAX_PLAIN_WORKING_ROWS,
             sheet.rows.len(),
             Some(&sheet.name),
         )?;
@@ -3492,7 +3492,7 @@ fn reconcile_import_rows(
             > match profile {
                 SessionProfile::TextCapacity => super::interop_adapter::MAX_TEXT_CAPACITY_ROWS,
                 SessionProfile::Ordinary => MAX_DATA_ROWS,
-                SessionProfile::WorkingSize => super::capacity::WORKING_LIMITS.table_rows,
+                SessionProfile::WorkingSize => super::capacity::MAX_PLAIN_WORKING_ROWS,
             }
     {
         return Err(refuse(
@@ -3671,7 +3671,7 @@ fn validate_exact_import_metadata(
                 > match profile {
                     SessionProfile::TextCapacity => super::interop_adapter::MAX_TEXT_CAPACITY_ROWS,
                     SessionProfile::Ordinary => MAX_DATA_ROWS,
-                    SessionProfile::WorkingSize => super::capacity::WORKING_LIMITS.table_rows,
+                    SessionProfile::WorkingSize => super::capacity::MAX_PLAIN_WORKING_ROWS,
                 }
         {
             return Err(tracker_error(
@@ -3757,7 +3757,7 @@ fn validate_metadata_envelope(
             )?;
             super::capacity::check_limit(
                 super::CapacityLimit::TableRows,
-                super::capacity::WORKING_LIMITS.table_rows,
+                super::capacity::MAX_PLAIN_WORKING_ROWS,
                 sheet.rows.len(),
                 Some(&sheet.name),
             )?;
