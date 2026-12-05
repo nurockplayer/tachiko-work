@@ -378,7 +378,7 @@ impl A1Geometry for GridGeometry<'_> {
         if self.conditional_span.is_some_and(|first| first != span) {
             return Err(refusal(A1RefusalCode::UnsupportedRange));
         }
-        if mode.is_lookup() {
+        if mode.is_lookup() && !column.covers_column() {
             let (first, last) =
                 stored_a1_span(column.first_row, column.last_row, column.header_row)
                     .ok_or_else(|| refusal(A1RefusalCode::UnsupportedRange))?;
@@ -390,7 +390,7 @@ impl A1Geometry for GridGeometry<'_> {
             return Ok(rendered);
         }
         // Conditional column forms read data rows only.
-        if column.last_row + 1 - column.first_row != column.rows.len() {
+        if column.last_row + 1 - column.first_row != column.stored_count {
             return Err(refusal(A1RefusalCode::UnsupportedRange));
         }
         for row in column.rows {

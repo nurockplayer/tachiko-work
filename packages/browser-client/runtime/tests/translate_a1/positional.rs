@@ -389,7 +389,7 @@ fn assert_lookup_span(
 #[test]
 fn finite_exact_lookup_follows_row_edits_and_undo() {
     let mut document = auto_total_document();
-    numbered_rows(&mut document, 3);
+    numbered_rows(&mut document, 4);
     let mut runtime = Some(runtime(document));
     let stored = rows(&mut runtime, &json!({}));
     let miss = json!({"status": "failure", "code": "lookup_missing_key", "message": "#N/A"});
@@ -428,7 +428,7 @@ fn finite_exact_lookup_requires_v4_and_reopens() {
         schema.display_name = None;
     }
     assert!(tachiko_storage::to_canonical_string(&document).is_ok());
-    numbered_rows(&mut document, 3);
+    numbered_rows(&mut document, 4);
     let mut runtime = Some(self::runtime(document.clone()));
     let stored = rows(&mut runtime, &json!({}));
     let mut req = request("VLOOKUP(2,B2:C4,2,FALSE)");

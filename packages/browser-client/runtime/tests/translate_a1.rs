@@ -329,10 +329,7 @@ fn render_a1_lookup_guards_optional_text_and_number_keys() {
         translation["expected_revision"] = revision;
         let rebound = call(&mut runtime, &translation);
         assert_eq!(rebound["status"], "ok", "{rebound}");
-        assert_eq!(
-            rebound["response"]["payload"]["source"],
-            source.replace(":column]", ":column:1:3]")
-        );
+        assert_eq!(rebound["response"]["payload"]["source"], source);
     }
 }
 
@@ -1073,7 +1070,6 @@ fn translate_a1_iferror() {
 #[test]
 fn translate_a1_lookup_spellings_share_one_node() {
     let mut rt = Some(fixture());
-    // Explicit row bounds stay positional even when they cover every current row.
     for text in [
         "VLOOKUP(A3,A2:C4,3,FALSE)",
         "VLOOKUP(A3,$A$2:$C$4,3,0)",
@@ -1084,8 +1080,8 @@ fn translate_a1_lookup_spellings_share_one_node() {
         ok(
             &mut rt,
             text,
-            "LOOKUP([.name],[items.name:column:1:3],[items.price:column:1:3])",
-            &[],
+            "LOOKUP([.name],[items.name:column],[items.price:column])",
+            &["range_tracks_collection"],
         );
     }
     ok(
@@ -1097,27 +1093,27 @@ fn translate_a1_lookup_spellings_share_one_node() {
     ok(
         &mut rt,
         "XLOOKUP(A3,A2:A4,C2:C4,0)",
-        "LOOKUP([.name],[items.name:column:1:3],[items.price:column:1:3],0)",
-        &[],
+        "LOOKUP([.name],[items.name:column],[items.price:column],0)",
+        &["range_tracks_collection"],
     );
     ok(
         &mut rt,
         "XLOOKUP(B3+0,B2:B4,C2:C4,1/0)",
-        "LOOKUP([.qty]+0,[items.qty:column:1:3],[items.price:column:1:3],1/0)",
-        &[],
+        "LOOKUP([.qty]+0,[items.qty:column],[items.price:column],1/0)",
+        &["range_tracks_collection"],
     );
     // The entire rectangle must exist even when the selected column is earlier.
     ok(
         &mut rt,
         "VLOOKUP(B3,B2:D4,2,FALSE)",
-        "LOOKUP([.qty],[items.qty:column:1:3],[items.price:column:1:3])",
-        &[],
+        "LOOKUP([.qty],[items.qty:column],[items.price:column])",
+        &["range_tracks_collection"],
     );
     ok(
         &mut rt,
         "VLOOKUP(2,B2:C4,1,FALSE)",
-        "LOOKUP(2,[items.qty:column:1:3],[items.qty:column:1:3])",
-        &[],
+        "LOOKUP(2,[items.qty:column],[items.qty:column])",
+        &["range_tracks_collection"],
     );
 }
 
@@ -1317,8 +1313,8 @@ fn translate_a1_lookup_recognizes_only_exported_key_wrappers() {
         ok(
             &mut rt,
             &format!("IFNA(INDEX(C2:C4,MATCH({key},A2:A4,0)),0)"),
-            "LOOKUP([.name],[items.name:column:1:3],[items.price:column:1:3],0)",
-            &[],
+            "LOOKUP([.name],[items.name:column],[items.price:column],0)",
+            &["range_tracks_collection"],
         );
     }
     // A different substitution is a function, not an export wrapper.
@@ -1352,8 +1348,8 @@ fn translate_a1_blank_guarded_lookup_key_keeps_failure_outside_ifna() {
     ok(
         &mut rt,
         "IFERROR(IFNA(INDEX(C2:C4,MATCH(IF(ISBLANK(A3),1/0,A3),A2:A4,0)),42),7)",
-        "iferror(LOOKUP([.name],[items.name:column:1:3],[items.price:column:1:3],42),7)",
-        &[],
+        "iferror(LOOKUP([.name],[items.name:column],[items.price:column],42),7)",
+        &["range_tracks_collection"],
     );
 }
 
