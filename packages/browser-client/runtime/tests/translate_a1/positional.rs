@@ -228,11 +228,16 @@ fn recommitting_a_whole_column_lookup_keeps_appended_rows_visible() {
     );
     let stored = rows(&mut runtime, &json!({}));
     let displayed = render(&mut runtime, "r2", &stored);
-    write_formula(
+    let mut translate = request(displayed.as_str().unwrap());
+    translate["geometry"] = geometry(&stored);
+    let translated = checked(&mut runtime, translate);
+    let prior = revision(runtime.as_ref());
+    let recommit = call(
         &mut runtime,
-        "r2",
-        &format!("={}", displayed.as_str().unwrap()),
-        geometry(&stored),
+        &json!({
+            "type": "formula_update", "expected_revision": prior,
+            "target": {"entity": "r2", "field": "total"}, "source": translated["source"],
+        }),
     );
 
     checked(
@@ -251,6 +256,7 @@ fn recommitting_a_whole_column_lookup_keeps_appended_rows_visible() {
         field_value(&mut runtime, "r2")["value"].as_f64(),
         Some(47.0)
     );
+    assert_eq!(recommit["error"]["code"], "no_change", "{recommit}");
 }
 
 fn assert_range(runtime: &mut Option<DesignerRuntime>, text: &str, value: u32) {
