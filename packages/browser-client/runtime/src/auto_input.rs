@@ -342,7 +342,7 @@ impl DesignerRuntime {
         &mut self,
         expected: &str,
         forward: Vec<SemanticCommand>,
-        inverse: Vec<SemanticCommand>,
+        mut inverse: Vec<SemanticCommand>,
         displays: Vec<CellDisplay>,
     ) -> Result<PublicationProjection, DesignerError> {
         let mut styles = Vec::new();
@@ -375,7 +375,9 @@ impl DesignerRuntime {
             cells: styles,
             columns: None,
         };
-        let publication = self.publish_input_commands(expected, &forward, &styles, None)?;
+        let publication = self.publish_with_authored_undo(&mut inverse, |runtime| {
+            runtime.publish_input_commands(expected, &forward, &styles, None)
+        })?;
         self.record_history_entry(HistoryEntry::new(
             HistoryAction::InputCommands {
                 commands: forward,

@@ -8189,23 +8189,6 @@ impl DesignerRuntime {
         }
     }
 
-    fn record_edit(
-        &mut self,
-        expected: &str,
-        forward: Vec<SemanticCommand>,
-        inverse: Vec<SemanticCommand>,
-    ) -> Result<PublicationProjection, DesignerError> {
-        if forward.is_empty() {
-            return Err(PatchLifecycleError::NoChange.into());
-        }
-        let publication = self.publish_commands(expected, &forward)?;
-        self.record_history_entry(HistoryEntry::new(
-            HistoryAction::Commands(forward),
-            HistoryAction::Commands(inverse),
-        ));
-        Ok(publication)
-    }
-
     fn edit_cells(
         &mut self,
         expected: &str,

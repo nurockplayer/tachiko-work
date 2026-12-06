@@ -1,2 +1,2 @@
 rule	path	item	ceiling
-file	crates/cli/src/commands.rs		1441
+file	crates/cli/src/commands.rs		1419

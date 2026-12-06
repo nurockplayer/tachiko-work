@@ -36,7 +36,7 @@ use super::{
     FieldType, Number, PreparedEvaluation, PreparedInstallation, PreparedVerdict, RowRank,
     SchemaId, SemanticChange, ValidationReport, Value, WorkspaceError,
     apply_field_value_candidate_with_planning, finalize_edit_changes_with_validation,
-    formula_inverse_restore_candidate_in_place, formula_restore_candidate_in_place,
+    formula_inverse_restore_candidate_in_place,
     resident_session::{DocumentWitness, ResidentWorkspaceSession},
     unset_field_candidate_in_place,
 };
@@ -586,9 +586,7 @@ fn command_payload_approx_bytes(command: &SemanticCommand) -> usize {
         SemanticCommand::UnsetField { field } => field_approx_bytes(field),
         SemanticCommand::FormulaUpdate(command) => formula_update_approx_bytes(command),
         SemanticCommand::FormulaInverseRestore(command) => field_approx_bytes(command.target()),
-        SemanticCommand::FormulaRestore(command) => {
-            field_approx_bytes(command.target()) + expression_approx_bytes(command.expression())
-        }
+        SemanticCommand::FormulaRestore(command) => command.approx_bytes(),
         SemanticCommand::UpsertKeyedGroupedSumDefinition { definition } => {
             definition_approx_bytes(definition)
         }
@@ -876,22 +874,7 @@ impl FormulaInverseRestoreCommand {
 pub struct FormulaRestoreCommand {
     target: FieldRef,
     expression: Expression,
-}
-
-impl FormulaRestoreCommand {
-    pub(crate) fn new(target: FieldRef, expression: Expression) -> Self {
-        Self { target, expression }
-    }
-
-    #[must_use]
-    pub fn target(&self) -> &FieldRef {
-        &self.target
-    }
-
-    #[must_use]
-    pub fn expression(&self) -> &Expression {
-        &self.expression
-    }
+    authored_a1: Option<String>,
 }
 
 /// One Command or one ordered, non-empty `AtomicBatch`.
@@ -4776,12 +4759,7 @@ impl PatchLifecycle {
                         mutation_class: MutationClass::Formula,
                         scope,
                     });
-                    formula_restore_candidate_in_place(
-                        &mut candidate,
-                        field,
-                        command.expression(),
-                        &mut field_edits,
-                    )?;
+                    command.apply(&mut candidate, &mut field_edits)?;
                 }
                 SemanticCommand::UpsertKeyedGroupedSumDefinition { definition } => {
                     // ADR-0036: create and update both require only
@@ -4825,7 +4803,7 @@ impl PatchLifecycle {
                 }
             }
         }
-        authored_formula::invalidate_layout_changes(document, &mut candidate, body.commands());
+        authored_formula::finish_batch(document, &mut candidate, body.commands())?;
         include_write_entities(&mut entity_scope, &writes);
         Ok(CandidatePlan {
             candidate,

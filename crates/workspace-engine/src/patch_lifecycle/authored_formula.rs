@@ -4,10 +4,11 @@ use tachiko_formula_engine::extract_dependencies;
 use tachiko_semantic_core::compare_row_order;
 
 use super::{
-    Document, EntityId, Expression, FieldEditPlanning, FieldId, FieldRef, FormulaUpdateCommand,
-    SchemaId, SemanticCommand, Value, WorkspaceError,
+    Document, EntityId, Expression, FieldEditPlanning, FieldId, FieldRef, FormulaRestoreCommand,
+    FormulaUpdateCommand, SchemaId, SemanticCommand, Value, WorkspaceError,
+    expression_approx_bytes, field_approx_bytes,
 };
-use crate::formula_update_candidate_in_place;
+use crate::{formula_restore_candidate_in_place, formula_update_candidate_in_place};
 
 impl FormulaUpdateCommand {
     pub(crate) fn new(document: &Document, target: FieldRef, expression: Expression) -> Self {
@@ -65,7 +66,88 @@ impl FormulaUpdateCommand {
     }
 }
 
-pub(super) fn invalidate_layout_changes(
+impl SemanticCommand {
+    /// Host-history only: append after the commands that restore the original
+    /// formula and layout. The expression and A1 text come from that revision.
+    #[must_use]
+    pub fn restore_authored_formula(field: FieldRef, expression: Expression, text: String) -> Self {
+        Self::FormulaRestore(FormulaRestoreCommand {
+            target: field,
+            expression,
+            authored_a1: Some(text),
+        })
+    }
+}
+
+impl FormulaRestoreCommand {
+    pub(super) fn new(target: FieldRef, expression: Expression) -> Self {
+        Self {
+            target,
+            expression,
+            authored_a1: None,
+        }
+    }
+
+    #[must_use]
+    pub fn target(&self) -> &FieldRef {
+        &self.target
+    }
+
+    #[must_use]
+    pub fn expression(&self) -> &Expression {
+        &self.expression
+    }
+
+    pub(super) fn approx_bytes(&self) -> usize {
+        field_approx_bytes(self.target())
+            + expression_approx_bytes(self.expression())
+            + self.authored_a1.as_deref().map_or(0, str::len)
+    }
+
+    pub(super) fn apply(
+        &self,
+        candidate: &mut Document,
+        planning: &mut FieldEditPlanning,
+    ) -> Result<(), WorkspaceError> {
+        if self.authored_a1.is_none() {
+            return formula_restore_candidate_in_place(
+                candidate,
+                self.target(),
+                self.expression(),
+                planning,
+            );
+        }
+        Ok(())
+    }
+
+    fn restore_spelling(&self, candidate: &mut Document) -> Result<(), WorkspaceError> {
+        if let Some(text) = &self.authored_a1 {
+            if formula(candidate, self.target()) != Some(self.expression()) {
+                return Err(WorkspaceError::FormulaEdit {
+                    field: self.target().clone(),
+                });
+            }
+            candidate.set_authored_formula(self.target(), Some(text.clone()));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn finish_batch(
+    base: &Document,
+    candidate: &mut Document,
+    commands: &[SemanticCommand],
+) -> Result<(), WorkspaceError> {
+    invalidate_layout_changes(base, candidate, commands);
+    for command in commands {
+        if let SemanticCommand::FormulaRestore(command) = command {
+            command.restore_spelling(candidate)?;
+        }
+    }
+    Ok(())
+}
+
+fn invalidate_layout_changes(
     base: &Document,
     candidate: &mut Document,
     commands: &[SemanticCommand],

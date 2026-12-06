@@ -8,12 +8,12 @@ use tachiko_workspace_engine::{
 
 use super::translate_a1::{bound_grid_expression, refusal};
 use super::{
-    A1GeometryInput, A1RefusalCode, DesignerError, DesignerRuntime, Document, FieldTarget,
-    HistoryAction, HistoryEntry, PREFLIGHT_OCCURRENCE, PatchLifecycle, PatchLifecycleError,
-    ProposalId, PublicationProjection, ResidentSnapshot, SemanticCommand, SemanticPatchBody,
-    SemanticRevision, SessionProfile, Value, WorkingAdmission, constraint_failure,
-    designer_execute, designer_lifecycle, designer_preview, ensure_document_profile,
-    formula_sources, tracker_error, value_command,
+    A1GeometryInput, A1RefusalCode, DesignerError, DesignerRuntime, Document, FieldRef,
+    FieldTarget, HistoryAction, HistoryEntry, PREFLIGHT_OCCURRENCE, PatchLifecycle,
+    PatchLifecycleError, ProposalId, PublicationProjection, ResidentSnapshot, SemanticCommand,
+    SemanticPatchBody, SemanticRevision, SessionProfile, Value, WorkingAdmission,
+    constraint_failure, designer_execute, designer_lifecycle, designer_preview,
+    ensure_document_profile, formula_sources, tracker_error, value_command,
 };
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -41,6 +41,61 @@ impl FormulaHistoryEdit {
 }
 
 impl DesignerRuntime {
+    pub(super) fn record_edit(
+        &mut self,
+        expected: &str,
+        forward: Vec<SemanticCommand>,
+        mut inverse: Vec<SemanticCommand>,
+    ) -> Result<PublicationProjection, DesignerError> {
+        if forward.is_empty() {
+            return Err(PatchLifecycleError::NoChange.into());
+        }
+        let publication = self.publish_with_authored_undo(&mut inverse, |runtime| {
+            runtime.publish_commands(expected, &forward)
+        })?;
+        self.record_history_entry(HistoryEntry::new(
+            HistoryAction::Commands(forward),
+            HistoryAction::Commands(inverse),
+        ));
+        Ok(publication)
+    }
+
+    pub(super) fn publish_with_authored_undo(
+        &mut self,
+        inverse: &mut Vec<SemanticCommand>,
+        publish: impl FnOnce(&mut Self) -> Result<PublicationProjection, DesignerError>,
+    ) -> Result<PublicationProjection, DesignerError> {
+        let document = self.session.document();
+        let before = document
+            .authored_formulas
+            .iter()
+            .flat_map(|(entity, records)| {
+                records.iter().map(move |(field, text)| {
+                    let Value::Formula(expression) = &document.entities[entity].fields[field]
+                    else {
+                        unreachable!("authored text belongs to a stored formula");
+                    };
+                    (
+                        FieldRef::new(entity.clone(), field.clone()),
+                        expression.clone(),
+                        text.clone(),
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        let publication = publish(self)?;
+        let document = self.session.document();
+        inverse.extend(
+            before
+                .into_iter()
+                .filter(|(field, ..)| document.authored_formula(field).is_none())
+                .map(|(field, expression, text)| {
+                    SemanticCommand::restore_authored_formula(field, expression, text)
+                }),
+        );
+        Ok(publication)
+    }
+
     pub(super) fn replay_formula_update(
         &mut self,
         expected: &str,
