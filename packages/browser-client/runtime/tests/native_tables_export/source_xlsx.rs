@@ -7,7 +7,9 @@ use std::{
 use serde_json::{Value, json};
 use tachiko_designer_runtime::{
     host_bridge::{DesignerHost, HostReply},
-    interop_adapter::{ImportOptions, SourceSheet, SourceValue, import_xlsx, import_xlsx_with},
+    interop_adapter::{
+        ImportOptions, SourceCell, SourceSheet, SourceValue, import_xlsx, import_xlsx_with,
+    },
 };
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -328,7 +330,7 @@ fn invoice_reopens_after_clearing_data_columns() {
             let mut edits = Vec::new();
             for (row, cells) in expected_rows.iter_mut().enumerate() {
                 for column in cleared.clone() {
-                    cells[column] = Default::default();
+                    cells[column] = SourceCell::default();
                     edits.push(json!({
                         "target": {"entity":ids["rows"][row]["entity_id"], "field":ids["columns"][column]["field_id"]},
                         "input": {"kind":"clear"}
