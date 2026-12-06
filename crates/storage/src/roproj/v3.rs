@@ -510,6 +510,8 @@ pub(crate) struct LookupArgumentsV3 {
     key: Box<ExpressionV3>,
     key_column: ColumnRefV3,
     result_column: ColumnRefV3,
+    #[serde(default, deserialize_with = "typed::optional_lookup_rows")]
+    rows: Option<(u32, u32)>,
     #[serde(default, deserialize_with = "optional_lookup_fallback")]
     if_missing: Option<Box<ExpressionV3>>,
 }
@@ -1310,15 +1312,7 @@ impl ExpressionV3 {
                 | Self::ColumnAggregate(ColumnAggregateArgsV3 { column, .. }) => {
                     require_formula_column_ids(column)?;
                 }
-                Self::Lookup(arguments) => {
-                    for column in [&arguments.key_column, &arguments.result_column] {
-                        require_formula_column_ids(column)?;
-                    }
-                    stack.push((&arguments.key, depth + 1));
-                    if let Some(value) = &arguments.if_missing {
-                        stack.push((value, depth + 1));
-                    }
-                }
+                Self::Lookup(arguments) => arguments.push_children(depth, &mut stack)?,
                 Self::ColumnConditional(arguments) => {
                     validate_conditional(arguments, depth, &mut stack)?;
                 }
@@ -1582,6 +1576,7 @@ impl LookupArgumentsV3 {
             key: Box::new(self.key.into_semantic()?),
             key_column: ColumnRef::new(self.key_column.schema, self.key_column.field),
             result_column: ColumnRef::new(self.result_column.schema, self.result_column.field),
+            rows: self.rows,
             if_missing: self
                 .if_missing
                 .map(|value| value.into_semantic().map(Box::new))
@@ -1747,19 +1742,7 @@ impl ExpressionV3 {
                 aggregate,
                 criteria,
             } => wire_conditional(aggregate, criteria),
-            Expression::Lookup {
-                key,
-                key_column,
-                result_column,
-                if_missing,
-            } => Self::Lookup(LookupArgumentsV3 {
-                key: Box::new(Self::from_semantic(key)),
-                key_column: wire_column(key_column),
-                result_column: wire_column(result_column),
-                if_missing: if_missing
-                    .as_deref()
-                    .map(|value| Box::new(Self::from_semantic(value))),
-            }),
+            Expression::Lookup { .. } => Self::Lookup(LookupArgumentsV3::from_semantic(expression)),
             Expression::Add { left, right } => {
                 Self::Add(BinaryArgumentsV3::from_semantic(left, right))
             }
@@ -2293,30 +2276,7 @@ pub(crate) fn write_expression(
             write_compact_column(output, &args.column)?;
             output.push('}');
         }
-        ExpressionV3::Lookup(args) => {
-            compact_member_string(output, "op", "lookup", true)?;
-            compact_member_prefix(output, "args")?;
-            output.push('{');
-            compact_member_prefix(output, "key")?;
-            write_expression(output, &args.key)?;
-            for (name, column) in [
-                ("key_column", &args.key_column),
-                ("result_column", &args.result_column),
-            ] {
-                output.push(',');
-                compact_member_prefix(output, name)?;
-                output.push('{');
-                compact_member_string(output, "schema", &column.schema, true)?;
-                compact_member_string(output, "field", &column.field, false)?;
-                output.push('}');
-            }
-            if let Some(value) = &args.if_missing {
-                output.push(',');
-                compact_member_prefix(output, "if_missing")?;
-                write_expression(output, value)?;
-            }
-            output.push('}');
-        }
+        ExpressionV3::Lookup(args) => args.write(output)?,
         ExpressionV3::ColumnConditional(args) => {
             compact_member_string(output, "op", "column_conditional", true)?;
             compact_member_prefix(output, "args")?;

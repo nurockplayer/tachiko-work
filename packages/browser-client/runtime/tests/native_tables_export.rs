@@ -2182,13 +2182,13 @@ fn xlsx_import_recalculates_if_with_a_text_cell_reference() {
     }
 }
 
-#[test]
-fn native_xlsx_writes_formulas_with_cached_errors_for_sheet_n16() {
+fn lookup_error_document(rows: Option<(u32, u32)>, missing_key: f64) -> Document {
     let mut document = Document::empty("formula-errors", "Formula errors");
     let number = |value| Expression::Number(Number::new(value).unwrap());
     let numeric = |value| Some(Value::Number(Number::new(value).unwrap()));
     let lookup = |key| {
         Some(Value::Formula(Expression::Lookup {
+            rows,
             key: Box::new(number(key)),
             key_column: ColumnRef::new("errors", "a-key"),
             result_column: ColumnRef::new("errors", "b-result"),
@@ -2213,10 +2213,16 @@ fn native_xlsx_writes_formulas_with_cached_errors_for_sheet_n16() {
                 })),
             ],
             vec![numeric(2.0), numeric(20.0), lookup(2.0)],
-            vec![numeric(3.0), numeric(30.0), lookup(999.0)],
+            vec![numeric(3.0), numeric(30.0), lookup(missing_key)],
         ],
     );
     document.schemas.get_mut("errors").unwrap().headerless = true;
+    document
+}
+
+#[test]
+fn native_xlsx_writes_formulas_with_cached_errors_for_sheet_n16() {
+    let document = lookup_error_document(None, 999.0);
     let mut host = host_for(document);
     let (reply, bytes) = export(&mut host, "resident/0", "errors", "xlsx");
     assert_eq!(reply["status"], "ok", "{reply}");
@@ -2234,6 +2240,21 @@ fn native_xlsx_writes_formulas_with_cached_errors_for_sheet_n16() {
     assert!(
         sheet.contains(
             r#"<c r="C3" s="0" t="e"><f>INDEX(&apos;Errors&apos;!$B$1:$B$3,MATCH(999,&apos;Errors&apos;!$A$1:$A$3,0))</f><v>#N/A</v></c>"#
+        ),
+        "{sheet}"
+    );
+}
+
+#[test]
+fn finite_lookup_miss_keeps_the_xlsx_formula_and_cached_error() {
+    let mut host = host_for(lookup_error_document(Some((1, 2)), 3.0));
+    let (reply, bytes) = export(&mut host, "resident/0", "errors", "xlsx");
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let bytes = bytes.unwrap();
+    let sheet = xml(&bytes, "xl/worksheets/sheet1.xml");
+    assert!(
+        sheet.contains(
+            r#"<c r="C3" s="0" t="e"><f>INDEX(&apos;Errors&apos;!$B$1:$B$2,MATCH(3,&apos;Errors&apos;!$A$1:$A$2,0))</f><v>#N/A</v></c>"#
         ),
         "{sheet}"
     );

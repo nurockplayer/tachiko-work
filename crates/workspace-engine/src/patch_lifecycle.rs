@@ -6717,9 +6717,9 @@ fn expression_names_column(expression: &Expression, schema: &SchemaId, field: &F
         .into_iter()
         .chain(
             expression
-                .range_uses()
+                .positional_columns()
                 .into_iter()
-                .map(|(column, _, _, _)| column),
+                .map(|(column, _, _)| column),
         )
         .any(|column| &column.schema == schema && &column.field == field)
 }

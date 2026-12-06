@@ -107,7 +107,8 @@ fn expression_uses_v4(expression: &Expression) -> bool {
     while let Some(node) = pending.pop() {
         if matches!(
             node,
-            Expression::RangeAggregate { .. }
+            Expression::Lookup { rows: Some(_), .. }
+                | Expression::RangeAggregate { .. }
                 | Expression::TextLiteral(_)
                 | Expression::TextFormat { .. }
                 | Expression::DateConstructor(_)

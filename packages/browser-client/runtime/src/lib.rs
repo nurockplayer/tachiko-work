@@ -12892,7 +12892,7 @@ mod tests {
     use super::{
         AuthorizationAction, ColumnInitializer, ColumnRef, DesignerError, DesignerRequest,
         DesignerResponse, DesignerRuntime, DocumentScopeId, EntityId, EntityKey, Expression,
-        FieldDefinition, FieldId, FieldKey, FieldType, Grant, GrantId, GrantRequirement,
+        FieldDefinition, FieldId, FieldKey, FieldRef, FieldType, Grant, GrantId, GrantRequirement,
         HistoryAction, KeyedGroupedSumDefinitionInput, MAX_WIDTH_FINITE_JSON_NUMBER, MutationClass,
         NewTableColumnInput, OperationFamily, PatchLifecycleError, PrincipalId, ProposalId,
         RowInitializer, ScalarEditInput, SchemaId, SchemaKey, ScopedSemanticSubject,
@@ -15609,14 +15609,13 @@ mod tests {
     #[test]
     fn copied_lookups_visit_a_bare_key_as_non_numeric() {
         let mut expression = Expression::Lookup {
-            key: Box::new(Expression::Reference(tachiko_semantic_core::FieldRef::new(
-                "r1", "name",
-            ))),
+            rows: None,
+            key: Box::new(Expression::Reference(FieldRef::new("r1", "name"))),
             key_column: ColumnRef::new("plan", "name"),
             result_column: ColumnRef::new("plan", "reserve"),
-            if_missing: Some(Box::new(Expression::Reference(
-                tachiko_semantic_core::FieldRef::new("r1", "reserve"),
-            ))),
+            if_missing: Some(Box::new(Expression::Reference(FieldRef::new(
+                "r1", "reserve",
+            )))),
         };
         let mut visited = Vec::new();
         super::map_copy_references(
@@ -15634,6 +15633,5 @@ mod tests {
         );
     }
 }
-
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_bridge;

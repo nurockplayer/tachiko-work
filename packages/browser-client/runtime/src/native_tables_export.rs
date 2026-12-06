@@ -20,6 +20,7 @@ use crate::{
 
 mod formula_fidelity;
 mod projected_rows;
+pub(crate) use formula_fidelity::lookup_recalculates;
 use formula_fidelity::{export_formula, retain_unique_lookup_keys};
 use projected_rows::{ProjectedFormulas, ProjectionFormat, project_rows};
 

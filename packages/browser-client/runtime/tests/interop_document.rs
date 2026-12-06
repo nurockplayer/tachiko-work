@@ -3414,10 +3414,10 @@ fn unsupported_lookup_shapes_keep_cached_values_and_the_workbook() {
     use tachiko_designer_runtime::interop_adapter::{ImportOptions, export_xlsx, import_xlsx_with};
     for formula in [
         "=VLOOKUP(A2,Products!A2:C4,3,TRUE)",
+        "=VLOOKUP(A2,Products!A2:C3,3,TRUE)",
         "=VLOOKUP(A2,Products!A2:C4,3)",
         "=VLOOKUP(A2,Products!A2:C4,0,FALSE)",
         "=VLOOKUP(A2,Products!A2:C4,4,FALSE)",
-        "=VLOOKUP(A2,Products!A2:C3,3,FALSE)",
         "=VLOOKUP(A2,Products!A1:C4,3,FALSE)",
         "=VLOOKUP(A2,Products!A2:D4,3,FALSE)",
         "=MATCH(A2,Products!A2:A4,1)",
@@ -3793,4 +3793,41 @@ fn lookup_binding_refusals_keep_cached_values_for_the_selected_column_types() {
         exported.sheets[0].rows[0][1].value,
         SourceValue::Number { value: 99.0 }
     );
+}
+
+#[test]
+fn finite_exact_lookup_round_trips_live_through_xlsx() {
+    use tachiko_designer_runtime::interop_adapter::{export_xlsx, import_xlsx};
+
+    let vlookup = "VLOOKUP(A2,Products!A2:C3,3,FALSE)";
+    let (source, selection) = lookup_workbook([
+        Some(vlookup),
+        Some("=XLOOKUP(A3,Products!A2:A3,Products!C2:C3,0)"),
+        Some("=INDEX(Products!C2:C3,MATCH(A4,Products!A2:A3,0))"),
+    ]);
+    let source = import_xlsx(&export_xlsx(&source).unwrap()).unwrap();
+    let cached = &source.sheets[0].rows[0][1];
+    assert_eq!(cached.formula.as_deref(), Some(vlookup));
+    assert_eq!(cached.value, SourceValue::Number { value: 99.0 });
+    let (runtime, imported) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
+    let workbook = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    let bytes = export_xlsx(&workbook).unwrap();
+    let xml = lookup_sheet_xml(&bytes);
+    assert!(xml.contains("$C$2:$C$3,MATCH("), "{xml}");
+    assert!(xml.contains("$A$2:$A$3,0))</f><v>10</v>"), "{xml}");
+    let source = import_xlsx(&bytes).unwrap();
+    let (runtime, reopened) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
+    let reopened = runtime
+        .export_workbook("resident/0", &reopened.metadata)
+        .unwrap();
+    for (index, value) in [10.0, 20.0, 10.0].into_iter().enumerate() {
+        let before = &workbook.sheets[0].rows[index][1];
+        let after = &reopened.sheets[0].rows[index][1];
+        assert!(before.formula.is_some());
+        assert_eq!(before.value, SourceValue::Number { value });
+        assert_eq!(after.formula, before.formula);
+        assert_eq!(after.value, SourceValue::Number { value });
+    }
 }

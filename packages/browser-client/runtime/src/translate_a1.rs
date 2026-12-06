@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use tachiko_formula_engine::{bind_expression, parse_expression, project_expression};
 use tachiko_workspace_engine::formula_operations::FormulaUpdateRequest;
 use tachiko_workspace_engine::patch_lifecycle::{ProposalId, SemanticRevision, TrustedInstant};
-use tachiko_workspace_engine::{Document, FieldRef, FieldType, RangeAggregateFunction, Value};
+use tachiko_workspace_engine::{
+    Document, Expression, FieldRef, FieldType, RangeAggregateFunction, Value,
+};
 
 pub use crate::authored_formula::AuthoredFormulaInput;
 use crate::interop_document::{
@@ -132,6 +134,11 @@ pub(super) fn refusal(code: A1RefusalCode) -> DesignerError {
         code,
         span: A1TokenSpan { start: 0, end: 0 },
     }
+}
+
+fn has_positional_lookup(expression: &Expression) -> bool {
+    matches!(expression, Expression::Lookup { rows: Some(_), .. })
+        || expression.children().into_iter().any(has_positional_lookup)
 }
 
 fn grid_address(address: &str) -> Result<(usize, usize), DesignerError> {
@@ -374,20 +381,34 @@ impl A1Geometry for GridGeometry<'_> {
         document: &Document,
         references: &mut FormulaReferences,
     ) -> Result<String, DesignerError> {
-        let column = self.whole_column(argument, current, document)?;
+        let column = if mode.is_lookup() {
+            self.vertical_column(argument, current, document)?
+        } else {
+            self.whole_column(argument, current, document)?
+        };
         let auto_result = mode == A1ColumnMode::LookupResult
             && self.auto_lookup_results
             && column.field_type == FieldType::Auto;
         if mode.needs_number() && column.field_type != FieldType::Number && !auto_result {
             return Err(refusal(A1RefusalCode::UnsupportedRange));
         }
-        // A criterion range holding the header could match the header in Excel,
-        // and the column form reads data rows only.
-        if column.last_row + 1 - column.first_row != column.rows.len() {
-            return Err(refusal(A1RefusalCode::UnsupportedRange));
-        }
         let span = (column.sheet, column.first_row, column.last_row);
         if self.conditional_span.is_some_and(|first| first != span) {
+            return Err(refusal(A1RefusalCode::UnsupportedRange));
+        }
+        if mode.is_lookup() && !column.covers_column() {
+            let (first, last) =
+                stored_a1_span(column.first_row, column.last_row, column.header_row)
+                    .ok_or_else(|| refusal(A1RefusalCode::UnsupportedRange))?;
+            let rendered = format!(
+                "[{}.{}:column:{first}:{last}]",
+                column.schema_key, column.field_key
+            );
+            self.conditional_span = Some(span);
+            return Ok(rendered);
+        }
+        // Conditional column forms read data rows only.
+        if column.last_row + 1 - column.first_row != column.stored_count {
             return Err(refusal(A1RefusalCode::UnsupportedRange));
         }
         for row in column.rows {
@@ -435,6 +456,34 @@ impl A1Geometry for GridGeometry<'_> {
 }
 
 impl DesignerRuntime {
+    fn unchanged_positional_lookup(
+        &self,
+        input: &TranslateA1FormulaInput,
+        document: &Document,
+        target: &FieldRef,
+    ) -> Result<Option<A1Translation>, DesignerError> {
+        let expression = match document.entities[&target.entity].fields.get(&target.field) {
+            Some(Value::Formula(expression)) if has_positional_lookup(expression) => expression,
+            _ => return Ok(None),
+        };
+        // A finite span covering the current data renders the same as a whole column.
+        let Ok(mut rendered) = self.render_a1_formula(&RenderA1FormulaInput {
+            expected_revision: input.expected_revision.clone(),
+            collection_id: input.collection_id.clone(),
+            row_entity_id: input.row_entity_id.clone(),
+            target_field_id: input.target_field_id.clone(),
+            geometry: input.geometry.clone(),
+        }) else {
+            return Ok(None);
+        };
+        if rendered.source != input.text {
+            return Ok(None);
+        }
+        rendered.source = project_expression(document, target, expression)
+            .map_err(|_| refusal(A1RefusalCode::FormulaSyntax))?;
+        Ok(Some(rendered))
+    }
+
     /// Render a stored formula against the caller's revision-pinned grid geometry.
     ///
     /// # Errors
@@ -518,6 +567,9 @@ impl DesignerRuntime {
             &input.text,
         )?;
         let target = FieldRef::new(input.row_entity_id.clone(), input.target_field_id.clone());
+        if let Some(unchanged) = self.unchanged_positional_lookup(input, document, &target)? {
+            return Ok(unchanged);
+        }
         let locate = |error: DesignerError| {
             let failure = error.failure_projection(self.current_revision());
             let nonnumeric_target = matches!(&error,

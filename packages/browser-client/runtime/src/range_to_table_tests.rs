@@ -267,6 +267,7 @@ fn duplicated_expressions_remap_column_aggregates() {
 #[test]
 fn duplicated_lookups_move_own_columns_and_keep_foreign_ones() {
     let lookup = |schema: &str, key: &str, result: &str| Expression::Lookup {
+        rows: None,
         key: Box::new(Expression::SameRowReference(FieldId::from("name"))),
         key_column: ColumnRef::new(schema, key),
         result_column: ColumnRef::new(schema, result),
@@ -287,6 +288,7 @@ fn duplicated_lookups_move_own_columns_and_keep_foreign_ones() {
             .expect("the duplicated lookup maps");
     }
     let copied = |schema: &str, key: &str, result: &str| Expression::Lookup {
+        rows: None,
         key: Box::new(Expression::SameRowReference(FieldId::from("name_copy"))),
         key_column: ColumnRef::new(schema, key),
         result_column: ColumnRef::new(schema, result),
