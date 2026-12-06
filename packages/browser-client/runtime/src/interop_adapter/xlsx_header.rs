@@ -65,17 +65,13 @@ fn invoice_header(rows: &[Vec<SourceCell>]) -> usize {
     let Some((header, records)) = body[separator + 1..].split_first() else {
         return 0;
     };
-    if !text_header(header)
-        || !body[..separator]
-            .iter()
-            .all(|row| metadata(row, header, records))
-    {
+    if !text_header(header) || !body[..separator].iter().all(|row| metadata(row, records)) {
         return 0;
     }
     separator + 2
 }
 
-fn metadata(row: &[SourceCell], header: &[SourceCell], records: &[Vec<SourceCell>]) -> bool {
+fn metadata(row: &[SourceCell], records: &[Vec<SourceCell>]) -> bool {
     let label = &row[0];
     let value = &row[1];
     let SourceValue::Text { value: label_text } = &label.value else {
@@ -95,15 +91,10 @@ fn metadata(row: &[SourceCell], header: &[SourceCell], records: &[Vec<SourceCell
     {
         return true;
     }
-    unmarked_metadata(label, &value.value, header, records)
+    unmarked_metadata(label, &value.value, records)
 }
 
-fn unmarked_metadata(
-    label: &str,
-    value: &SourceValue,
-    header: &[SourceCell],
-    records: &[Vec<SourceCell>],
-) -> bool {
+fn unmarked_metadata(label: &str, value: &SourceValue, records: &[Vec<SourceCell>]) -> bool {
     let same_kind: fn(&SourceValue) -> bool = match label {
         label if label.eq_ignore_ascii_case("Date") => date_value,
         label if label.eq_ignore_ascii_case("Customer") => {
@@ -111,22 +102,13 @@ fn unmarked_metadata(
         }
         _ => return false,
     };
-    let mut values = records
-        .iter()
-        .map(|row| &row[1])
-        .filter(|cell| present(cell));
-    if let Some(first) = values.next() {
-        return same_kind(value)
-            && !same_kind(&first.value)
-            && values.all(|cell| !same_kind(&cell.value));
-    }
-
-    // The invoice headers still distinguish the date when the last amount is cleared.
-    label.eq_ignore_ascii_case("Date")
-        && date_value(value)
-        && matches!(header, [item, amount]
-            if matches!(&item.value, SourceValue::Text { value } if value.trim().eq_ignore_ascii_case("Item"))
-                && matches!(&amount.value, SourceValue::Text { value } if value.trim().eq_ignore_ascii_case("Amount")))
+    // Clearing record cells cannot make a recognized metadata pair ambiguous.
+    same_kind(value)
+        && records
+            .iter()
+            .map(|row| &row[1])
+            .filter(|cell| present(cell))
+            .all(|cell| !same_kind(&cell.value))
 }
 
 fn date_value(value: &SourceValue) -> bool {
