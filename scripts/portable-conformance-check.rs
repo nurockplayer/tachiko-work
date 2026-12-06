@@ -148,6 +148,7 @@ fn formula_document(input: Number, expression: Expression) -> Document {
     Document {
         id: DocumentId::from("document-stable"),
         title: "Portable conformance".to_owned(),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
         schemas: BTreeMap::from([(
             schema_id.clone(),
@@ -219,6 +220,7 @@ fn date_document(value: Date) -> Document {
     Document {
         id: DocumentId::from("date-document"),
         title: "Portable Date conformance".to_owned(),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
         schemas: BTreeMap::from([(
             schema_id.clone(),
@@ -661,6 +663,7 @@ fn complete_oracle_record() -> Record {
     let document = Document {
         id: DocumentId::from("oracle-document-stable"),
         title: "Complete oracle parity".to_owned(),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
         schemas: BTreeMap::from([(
             schema_id.clone(),
@@ -1107,6 +1110,7 @@ fn oracle_document() -> Document {
     Document {
         id: "oracle-document".into(),
         title: "Full formula oracle".to_owned(),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
         schemas: BTreeMap::from([(
             SchemaId::from("schema"),
@@ -1383,6 +1387,7 @@ fn disjoint_cycle_document(reverse_insertion: bool) -> Document {
     Document {
         id: "disjoint-cycles".into(),
         title: "Disjoint cycles".to_owned(),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
         schemas: BTreeMap::from([(
             SchemaId::from("schema"),
@@ -1617,6 +1622,7 @@ fn analysis_document() -> Document {
     Document {
         id: DocumentId::from("portable-analysis-document"),
         title: "Portable analysis conformance".to_owned(),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
         schemas: BTreeMap::from([(
             schema.clone(),

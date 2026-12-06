@@ -275,6 +275,7 @@ fn anchored_text_criteria_keep_reference_semantics() {
     published(
         &mut runtime,
         DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/0".to_owned(),
             target: "rent.matching".into(),
             source: "COUNTIFS([plan.category:column], [settings.$criterion], [plan.category:column], [.$category])".to_owned(),

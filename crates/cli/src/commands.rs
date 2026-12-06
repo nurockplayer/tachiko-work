@@ -24,10 +24,9 @@ use tachiko_workspace_engine::{
     CalculationFailure, ColumnFailure, Document, EditPreview, ExpressionComplexityError,
     FieldAddress, FieldKind, FieldRef, IdGenerator, MergeConflict, ReferenceFailure,
     SemanticChange, SemanticIdKind, StarterTemplate, ValidationReport, WorkspaceError,
-    WorkspaceMergeOutcome, analyze_changes as analyze_semantic_changes,
-    analyze_field as analyze_semantic_field, analyze_validation as analyze_semantic_validation,
-    calculate_fields, compare_documents, create_document, duplicate_entity, explain_field,
-    inspect_document, merge_documents as merge_semantic_documents, overview, remove_entity,
+    analyze_changes as analyze_semantic_changes, analyze_field as analyze_semantic_field,
+    analyze_validation as analyze_semantic_validation, calculate_fields, compare_documents,
+    create_document, duplicate_entity, explain_field, inspect_document, overview, remove_entity,
     rename_entity, runtime_export, set_formula, set_scalar, validate as validate_semantics,
 };
 use tachiko_workspace_engine::{
@@ -50,9 +49,12 @@ use uuid::Uuid;
 mod analysis_failure_kind;
 mod analysis_predicate;
 mod analysis_query_input;
+mod merge;
 mod metric_incomplete;
 #[path = "schema_field_change_output.rs"]
 mod schema_field_change_output;
+
+pub use merge::merge_documents;
 
 struct UuidV7Generator {
     document_override: Option<String>,
@@ -581,30 +583,6 @@ pub fn diff_documents(before: &Path, after: &Path) -> Result<String, CommandErro
     let before = load_read_source(before)?;
     let after = load_read_source(after)?;
     Ok(compare_documents(&before, &after)?.render_text())
-}
-
-pub fn merge_documents(
-    base_path: &Path,
-    ours_path: &Path,
-    theirs_path: &Path,
-    output: &Path,
-) -> Result<String, CommandError> {
-    let base = load(base_path)?;
-    let ours = load(ours_path)?;
-    let theirs = load(theirs_path)?;
-    let preview = match merge_semantic_documents(&base, &ours, &theirs)? {
-        WorkspaceMergeOutcome::Merged(preview) => preview,
-        WorkspaceMergeOutcome::Conflicted(conflicts) => {
-            return Err(CommandError::MergeConflicts {
-                conflicts: render_merge_conflicts(&conflicts),
-            });
-        }
-    };
-    let impact = preview.diff.render_text();
-    let encoded = to_canonical_string(&preview.document)?;
-    write_new(output, encoded.as_bytes())?;
-
-    Ok(format!("{impact}wrote {}\n", output.display()))
 }
 
 pub fn export(input: &Path, output: &Path) -> Result<String, CommandError> {

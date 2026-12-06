@@ -12,6 +12,7 @@
 //! written formula references. Saturating `u64` arithmetic keeps that bound
 //! an over-estimate instead of wrapping below the save limit.
 
+mod authored;
 mod schema;
 mod typed_expression;
 
@@ -197,7 +198,7 @@ fn manifest_bytes(document: &Document) -> u64 {
         indent_bytes(1),
         2, // "}\n"
         collection_order,
-        2, // "}\n"
+        2 + authored::bytes(document), // final "}\n" and optional records
     ])
 }
 

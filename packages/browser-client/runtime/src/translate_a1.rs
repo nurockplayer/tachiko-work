@@ -1,23 +1,27 @@
 //! Read-only A1 authoring boundary over the import translator and formula admission.
+mod authored_grid;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use tachiko_formula_engine::{bind_expression, parse_expression, project_expression};
+use tachiko_workspace_engine::formula_operations::FormulaUpdateRequest;
 use tachiko_workspace_engine::patch_lifecycle::{ProposalId, SemanticRevision, TrustedInstant};
 use tachiko_workspace_engine::{
-    ColumnRef, Document, Expression, FieldRef, FieldType, RangeAggregateFunction, Value,
+    Document, Expression, FieldRef, FieldType, RangeAggregateFunction, Value,
 };
 
+pub use crate::authored_formula::AuthoredFormulaInput;
 use crate::interop_document::{
-    A1ColumnMode, A1Geometry, ExportCell, ExportColumn, FormulaReferences, column_letters,
-    criterion_type, excel_extremum, parse_a1_address, positional_aggregate_source,
-    qualified_a1_range, render_expression, row_is_absolute, stored_a1_span, translate_a1_with,
-    vertical_a1_range,
+    A1ColumnMode, A1Geometry, FormulaReferences, excel_extremum, parse_a1_address,
+    positional_aggregate_source, qualified_a1_range, render_expression, row_is_absolute,
+    stored_a1_span, vertical_a1_range,
 };
 use crate::{
-    DesignerError, DesignerRuntime, FormulaUpdateRequest, constraint_failure, designer_lifecycle,
-    designer_preview,
+    DesignerError, DesignerRuntime, constraint_failure, designer_lifecycle, designer_preview,
 };
+pub(super) use authored_grid::bound_grid_expression;
+use authored_grid::{render_grid, translate_grid_source};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -84,6 +88,7 @@ pub enum A1RefusalCode {
     UnsupportedFunction,
     UnsupportedOperator,
     FormulaSyntax,
+    AuthoredFormulaMismatch,
     FormulaTypeMismatch,
     FormulaCycle,
     InvalidGeometry,
@@ -101,10 +106,18 @@ impl A1RefusalCode {
             Self::UnsupportedFunction => "unsupported_function",
             Self::UnsupportedOperator => "unsupported_operator",
             Self::FormulaSyntax => "formula_syntax",
+            Self::AuthoredFormulaMismatch => "authored_formula_mismatch",
             Self::FormulaTypeMismatch => "formula_type_mismatch",
             Self::FormulaCycle => "formula_cycle",
-            Self::InvalidGeometry => "invalid_geometry",
-            Self::StaleRevision => "stale_revision",
+            Self::InvalidGeometry | Self::StaleRevision => self.geometry_refusal(),
+        }
+    }
+
+    fn geometry_refusal(self) -> &'static str {
+        if self == Self::StaleRevision {
+            "stale_revision"
+        } else {
+            "invalid_geometry"
         }
     }
 }
@@ -116,7 +129,7 @@ pub struct A1Translation {
     pub notes: Vec<A1TranslationNote>,
 }
 
-fn refusal(code: A1RefusalCode) -> DesignerError {
+pub(super) fn refusal(code: A1RefusalCode) -> DesignerError {
     DesignerError::A1Translation {
         code,
         span: A1TokenSpan { start: 0, end: 0 },
@@ -206,18 +219,6 @@ impl GridColumn<'_, '_> {
 }
 
 impl<'a> GridGeometry<'a> {
-    fn translate_text(&mut self, text: &str, document: &Document) -> Result<String, DesignerError> {
-        translate_a1_with(text, self, 0, document)
-            .map(|(source, _)| source)
-            .map_err(|error| {
-                if matches!(error, DesignerError::A1Translation { .. }) {
-                    error
-                } else {
-                    self.locate(error, 0, text.len())
-                }
-            })
-    }
-
     fn add_named_sheets(
         &mut self,
         sheets: &'a BTreeMap<String, A1SheetGeometry>,
@@ -455,32 +456,29 @@ impl A1Geometry for GridGeometry<'_> {
 }
 
 impl DesignerRuntime {
-    fn unchanged_positional_lookup(
+    pub(super) fn unchanged_positional_lookup<'doc>(
         &self,
-        input: &TranslateA1FormulaInput,
-        document: &Document,
+        document: &'doc Document,
         target: &FieldRef,
-    ) -> Result<Option<A1Translation>, DesignerError> {
-        let expression = match document.entities[&target.entity].fields.get(&target.field) {
+        geometry: &A1GeometryInput,
+        text: &str,
+    ) -> Option<&'doc Expression> {
+        let entity = &document.entities[&target.entity];
+        let expression = match entity.fields.get(&target.field) {
             Some(Value::Formula(expression)) if has_positional_lookup(expression) => expression,
-            _ => return Ok(None),
+            _ => return None,
         };
         // A finite span covering the current data renders the same as a whole column.
-        let Ok(mut rendered) = self.render_a1_formula(&RenderA1FormulaInput {
-            expected_revision: input.expected_revision.clone(),
-            collection_id: input.collection_id.clone(),
-            row_entity_id: input.row_entity_id.clone(),
-            target_field_id: input.target_field_id.clone(),
-            geometry: input.geometry.clone(),
-        }) else {
-            return Ok(None);
-        };
-        if rendered.source != input.text {
-            return Ok(None);
-        }
-        rendered.source = project_expression(document, target, expression)
-            .map_err(|_| refusal(A1RefusalCode::FormulaSyntax))?;
-        Ok(Some(rendered))
+        let rendered = self
+            .render_a1_formula(&RenderA1FormulaInput {
+                expected_revision: self.current_revision().to_owned(),
+                collection_id: entity.schema.to_string(),
+                row_entity_id: target.entity.to_string(),
+                target_field_id: target.field.to_string(),
+                geometry: geometry.clone(),
+            })
+            .ok()?;
+        (rendered.source == text).then_some(expression)
     }
 
     /// Render a stored formula against the caller's revision-pinned grid geometry.
@@ -488,7 +486,6 @@ impl DesignerRuntime {
     /// # Errors
     /// Returns a refusal for stale or invalid geometry, a non-formula target,
     /// or a stored reference outside the supplied grid.
-    #[allow(clippy::too_many_lines)] // Keep the revision-pinned reverse mapping together.
     pub fn render_a1_formula(
         &self,
         input: &RenderA1FormulaInput,
@@ -515,63 +512,22 @@ impl DesignerRuntime {
         else {
             return Err(refusal(A1RefusalCode::FormulaSyntax));
         };
-        let mut addresses = BTreeMap::new();
-        let mut columns = BTreeMap::new();
-        let mut names = BTreeSet::new();
-        for (name, grid) in std::iter::once(("", &current)).chain(
-            input
-                .geometry
-                .sheets
-                .iter()
-                .map(|(name, grid)| (name.as_str(), grid)),
-        ) {
-            if !names.insert(name.to_lowercase()) {
-                return Err(refusal(A1RefusalCode::InvalidGeometry));
-            }
-            validate_sheet(grid, document)?;
-            let schema = &document.schemas[grid.collection_id.as_str()];
-            let whole = document
-                .entities
-                .values()
-                .filter(|entity| entity.schema == schema.id)
-                .count()
-                == grid.rows.len();
-            let quoted = name.replace('\'', "''");
-            for (column, field_id) in grid.columns.iter().enumerate() {
-                let field = &schema.fields[field_id.as_str()];
-                let letters = column_letters(column);
-                columns
-                    .entry(ColumnRef::new(grid.collection_id.clone(), field_id.clone()))
-                    .or_insert_with(|| {
-                        ExportColumn::for_grid(
-                            &quoted,
-                            &letters,
-                            (grid.header_row, grid.rows.len() * usize::from(whole)),
-                            Some(field.field_type.clone()),
-                        )
-                    });
-                for (row, entity) in grid.rows.iter().enumerate() {
-                    addresses
-                        .entry(FieldRef::new(entity.clone(), field_id.clone()))
-                        .or_insert_with(|| {
-                            ExportCell::new(
-                                quoted.clone(),
-                                letters.clone(),
-                                grid.header_row + row + 1,
-                                criterion_type(
-                                    Some(&field.field_type),
-                                    document.entities[entity.as_str()]
-                                        .fields
-                                        .get(field_id.as_str()),
-                                ),
-                                !field.required,
-                            )
-                            .with_collection(&grid.collection_id)
-                            .with_legacy_relative_column()
-                        });
-                }
-            }
+        if let Some(source) = document.authored_formula(&target).filter(|text| {
+            bound_grid_expression(
+                document,
+                (&input.collection_id, &target),
+                &input.geometry,
+                text,
+            )
+            .is_ok_and(|bound| &bound == expression)
+        }) {
+            return Ok(A1Translation {
+                revision: self.current_revision().to_owned(),
+                source: source.to_owned(),
+                notes: Vec::new(),
+            });
         }
+        let (addresses, columns) = render_grid(document, &current, &input.geometry.sheets)?;
         let source = render_expression(expression, &target, &addresses, &columns)
             .map_err(|_| refusal(A1RefusalCode::OutOfBounds))?;
         Ok(A1Translation {
@@ -591,40 +547,33 @@ impl DesignerRuntime {
         &self,
         input: &TranslateA1FormulaInput,
     ) -> Result<A1Translation, DesignerError> {
-        use A1RefusalCode::{FormulaSyntax, InvalidGeometry, StaleRevision};
+        use A1RefusalCode::{FormulaSyntax, StaleRevision};
         if self.current_revision() != input.expected_revision {
             return Err(refusal(StaleRevision));
         }
         let snapshot = self.session.export_snapshot();
         let document = snapshot.document();
-        let current = A1SheetGeometry {
-            collection_id: input.collection_id.clone(),
-            header_row: input.geometry.header_row,
-            rows: input.geometry.rows.clone(),
-            columns: input.geometry.columns.clone(),
-        };
-        validate_sheet(&current, document)?;
-        if !current.rows.contains(&input.row_entity_id)
-            || !current.columns.contains(&input.target_field_id)
-        {
-            return Err(refusal(InvalidGeometry));
-        }
-        let mut geometry = GridGeometry {
-            sheets: vec![("", current)],
-            owner: &input.row_entity_id,
-            auto_lookup_results: document.schemas[input.collection_id.as_str()].fields
-                [input.target_field_id.as_str()]
-            .field_type
-                == FieldType::Auto,
-            notes: BTreeSet::new(),
-            tokens: Vec::new(),
-            conditional_span: None,
-        };
-        geometry.add_named_sheets(&input.geometry.sheets, document)?;
-        let source = geometry.translate_text(&input.text, document)?;
+        let (source, geometry) = translate_grid_source(
+            document,
+            (
+                &input.collection_id,
+                &input.row_entity_id,
+                &input.target_field_id,
+            ),
+            &input.geometry,
+            &input.text,
+        )?;
         let target = FieldRef::new(input.row_entity_id.clone(), input.target_field_id.clone());
-        if let Some(unchanged) = self.unchanged_positional_lookup(input, document, &target)? {
-            return Ok(unchanged);
+        if let Some(expression) =
+            self.unchanged_positional_lookup(document, &target, &input.geometry, &input.text)
+        {
+            let source = project_expression(document, &target, expression)
+                .map_err(|_| refusal(FormulaSyntax))?;
+            return Ok(A1Translation {
+                revision: input.expected_revision.clone(),
+                source,
+                notes: Vec::new(),
+            });
         }
         let locate = |error: DesignerError| {
             let failure = error.failure_projection(self.current_revision());

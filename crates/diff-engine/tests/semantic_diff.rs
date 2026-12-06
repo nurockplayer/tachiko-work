@@ -60,6 +60,7 @@ fn balance_document(damage: f64) -> Document {
                 ]),
             },
         )]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -472,6 +473,7 @@ fn shared_input_document(left: f64, right: f64) -> Document {
                 ]),
             },
         )]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -532,6 +534,7 @@ fn column_total_document(rent: f64, ads: f64) -> Document {
                 },
             ),
         ]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

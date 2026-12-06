@@ -1847,6 +1847,7 @@ fn formula_update(
 ) -> PublicationProjection {
     match runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: runtime.current_revision().to_owned(),
             target: field,
             source: source.to_owned(),

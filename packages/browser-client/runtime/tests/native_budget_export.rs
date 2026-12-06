@@ -212,6 +212,7 @@ fn native_budget_csv_exports_typed_formula_results() {
     ] {
         runtime
             .handle(DesignerRequest::FormulaUpdate {
+                authored: None,
                 expected_revision: revision.into(),
                 target: target.into(),
                 source: source.into(),

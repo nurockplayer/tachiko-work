@@ -113,6 +113,7 @@ fn frozen_roproj_v1_rejects_date_instead_of_widening_the_contract() {
             },
         )]),
         entities: BTreeMap::new(),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     };
 
@@ -956,6 +957,7 @@ fn character_document() -> Document {
                 ]),
             },
         )]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -1053,6 +1055,7 @@ fn full_shape_document() -> Document {
             (EntityId::from("entity-a"), entity_a),
             (EntityId::from("entity-b"), entity_b),
         ]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

@@ -46,6 +46,7 @@ fn duplicate_collection_remaps_internal_formula_refs_and_keeps_external_refs() {
     let mut runtime = DesignerRuntime::budget(OCCURRENCE).unwrap();
     runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/0".into(),
             target: "monthly_summary.remaining".into(),
             source: "IF(AND([monthly_summary.planned_total]>0,OR([monthly_summary.planned_total]<100000,[monthly_summary.planned_total]=100000),NOT(ISBLANK([utilities.actual]))),ROUND([monthly_summary.planned_total]*50%,0),0)".into(),
@@ -96,6 +97,7 @@ fn duplicate_collection_remaps_internal_formula_refs_and_keeps_external_refs() {
     let copy_planned = field(&copy, "planned_total").target.clone();
     runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/2".into(),
             target: copy_planned,
             source: "1000".into(),

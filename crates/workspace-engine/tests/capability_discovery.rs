@@ -161,6 +161,7 @@ fn document() -> Document {
                 target_row("target-row-2", "Target B"),
             ),
         ]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

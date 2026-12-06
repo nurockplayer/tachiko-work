@@ -235,4 +235,4 @@ export type {
   TableProjection,
 } from "./runtime/protocol.ts";
 
-export type { A1Geometry, A1SheetGeometry, A1Translation, A1TranslationNote, A1RefusalCode, RenderA1FormulaInput, TranslateA1FormulaInput } from "./runtime/protocol.ts";
+export type { A1Geometry, A1SheetGeometry, A1Translation, AuthoredFormulaInput, A1TranslationNote, A1RefusalCode, RenderA1FormulaInput, TranslateA1FormulaInput } from "./runtime/protocol.ts";

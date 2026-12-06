@@ -187,6 +187,7 @@ fn formula_copy_is_one_reversible_action_and_preserves_source_formula_history() 
     let mut runtime = fixture();
     runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/0".into(),
             target: "r1.c".into(),
             source: "[r1.a] * 2".into(),
