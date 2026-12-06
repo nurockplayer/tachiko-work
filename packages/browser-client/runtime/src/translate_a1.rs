@@ -456,32 +456,29 @@ impl A1Geometry for GridGeometry<'_> {
 }
 
 impl DesignerRuntime {
-    fn unchanged_positional_lookup(
+    pub(super) fn unchanged_positional_lookup<'doc>(
         &self,
-        input: &TranslateA1FormulaInput,
-        document: &Document,
+        document: &'doc Document,
         target: &FieldRef,
-    ) -> Result<Option<A1Translation>, DesignerError> {
-        let expression = match document.entities[&target.entity].fields.get(&target.field) {
+        geometry: &A1GeometryInput,
+        text: &str,
+    ) -> Option<&'doc Expression> {
+        let entity = &document.entities[&target.entity];
+        let expression = match entity.fields.get(&target.field) {
             Some(Value::Formula(expression)) if has_positional_lookup(expression) => expression,
-            _ => return Ok(None),
+            _ => return None,
         };
         // A finite span covering the current data renders the same as a whole column.
-        let Ok(mut rendered) = self.render_a1_formula(&RenderA1FormulaInput {
-            expected_revision: input.expected_revision.clone(),
-            collection_id: input.collection_id.clone(),
-            row_entity_id: input.row_entity_id.clone(),
-            target_field_id: input.target_field_id.clone(),
-            geometry: input.geometry.clone(),
-        }) else {
-            return Ok(None);
-        };
-        if rendered.source != input.text {
-            return Ok(None);
-        }
-        rendered.source = project_expression(document, target, expression)
-            .map_err(|_| refusal(A1RefusalCode::FormulaSyntax))?;
-        Ok(Some(rendered))
+        let rendered = self
+            .render_a1_formula(&RenderA1FormulaInput {
+                expected_revision: self.current_revision().to_owned(),
+                collection_id: entity.schema.to_string(),
+                row_entity_id: target.entity.to_string(),
+                target_field_id: target.field.to_string(),
+                geometry: geometry.clone(),
+            })
+            .ok()?;
+        (rendered.source == text).then_some(expression)
     }
 
     /// Render a stored formula against the caller's revision-pinned grid geometry.
@@ -567,8 +564,16 @@ impl DesignerRuntime {
             &input.text,
         )?;
         let target = FieldRef::new(input.row_entity_id.clone(), input.target_field_id.clone());
-        if let Some(unchanged) = self.unchanged_positional_lookup(input, document, &target)? {
-            return Ok(unchanged);
+        if let Some(expression) =
+            self.unchanged_positional_lookup(document, &target, &input.geometry, &input.text)
+        {
+            let source = project_expression(document, &target, expression)
+                .map_err(|_| refusal(FormulaSyntax))?;
+            return Ok(A1Translation {
+                revision: input.expected_revision.clone(),
+                source,
+                notes: Vec::new(),
+            });
         }
         let locate = |error: DesignerError| {
             let failure = error.failure_projection(self.current_revision());

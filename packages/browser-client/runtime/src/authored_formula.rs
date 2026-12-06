@@ -392,11 +392,14 @@ impl DesignerRuntime {
             &input.geometry,
             text,
         )?;
+        let expected = self
+            .unchanged_positional_lookup(document, &target, &input.geometry, text)
+            .unwrap_or(&expression);
         let normalized = normalize_authored_text(text);
         let source_matches = parse_expression(source)
             .ok()
             .and_then(|parsed| bind_expression(document, &target, &parsed).ok())
-            .is_some_and(|bound| bound == expression);
+            .is_some_and(|bound| &bound == expected);
         if !source_matches {
             return Err(mismatch());
         }
