@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_root="$(cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+repo_root="${1:-$(cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)}"
 consumer_dir="${repo_root}/examples/experimental-designer-client"
 vendor_dir="${consumer_dir}/vendor/tachiko"
 tmp_root="$(cd -- "${TMPDIR:-/tmp}" && pwd -P)" || {
@@ -85,9 +85,14 @@ require_no_matches() {
   fi
 }
 
-bash "${repo_root}/scripts/export-experimental-designer-client.sh" "${vendor_dir}"
-bash "${repo_root}/scripts/export-experimental-designer-client.sh" "${check_dir}/kit"
-diff -qr "${vendor_dir}" "${check_dir}/kit"
+if [[ $# -eq 2 ]]; then
+  mkdir -p "$(dirname "${vendor_dir}")"
+  cp -R -- "$2" "${vendor_dir}"
+else
+  bash "${repo_root}/scripts/export-experimental-designer-client.sh" "${vendor_dir}"
+  bash "${repo_root}/scripts/export-experimental-designer-client.sh" "${check_dir}/kit"
+  diff -qr "${vendor_dir}" "${check_dir}/kit"
+fi
 
 expected_files=$'README.md\nartifact-manifest.json\ndesigner_runtime.wasm\nexperimental-client.d.ts\nexperimental-client.js\nexperimental-client.worker.d.ts\nexperimental-client.worker.js\nhost/project-transfer.d.ts\nhost/project-transfer.js\nnotices/LICENSE-APACHE\nnotices/LICENSE-MIT\nnotices/THIRD_PARTY_LICENSES.md\npackage.json\nruntime/client.d.ts\nruntime/client.js\nruntime/interop-protocol.d.ts\nruntime/interop-protocol.js\nruntime/protocol.d.ts\nruntime/protocol.js\nruntime/wasm-bridge.d.ts\nruntime/wasm-bridge.js\nruntime/worker-client.d.ts\nruntime/worker-client.js\nruntime/worker-runtime.d.ts\nruntime/worker-runtime.js'
 actual_files="$(find "${vendor_dir}" -type f -print | sed "s#${vendor_dir}/##" | LC_ALL=C sort)"
@@ -169,6 +174,10 @@ bash "${acceptance_runner}" "${vendor_dir}" "${source_commit}"
 
 if [[ -n "${TACHIKO_V3_CI_EVIDENCE_ROOT:-}" ]]; then
   bash "${repo_root}/scripts/v3-worker-ci.sh" "${TACHIKO_V3_CI_EVIDENCE_ROOT}"
+fi
+
+if [[ -n "${TACHIKO_CORE_KIT_SMOKE_DIGEST:-}" ]]; then
+  shasum -a 256 < "${vendor_dir}/artifact-manifest.json" | cut -d ' ' -f 1 > "${TACHIKO_CORE_KIT_SMOKE_DIGEST}"
 fi
 
 smoke_completed=1
