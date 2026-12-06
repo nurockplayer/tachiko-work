@@ -125,9 +125,23 @@ fn removed_reference(expression: &Expression, change: &RowChange<'_>) -> bool {
 
 fn affected(expression: &Expression, collection: &str, change: &RowChange<'_>) -> bool {
     removed_reference(expression, change)
-        || matches!(expression, Expression::RangeAggregate { column, first_row, last_row, .. }
-            if column.schema.as_str() == collection
-                && change.bounds(*first_row, *last_row) != (*first_row, *last_row))
+        || match expression {
+            Expression::RangeAggregate {
+                column,
+                first_row,
+                last_row,
+                ..
+            }
+            | Expression::Lookup {
+                key_column: column,
+                rows: Some((first_row, last_row)),
+                ..
+            } => {
+                column.schema.as_str() == collection
+                    && change.bounds(*first_row, *last_row) != (*first_row, *last_row)
+            }
+            _ => false,
+        }
         || expression
             .children()
             .into_iter()
@@ -140,6 +154,11 @@ fn rewrite(expression: &mut Expression, collection: &str, change: &RowChange<'_>
             column,
             first_row,
             last_row,
+            ..
+        }
+        | Expression::Lookup {
+            key_column: column,
+            rows: Some((first_row, last_row)),
             ..
         } if column.schema.as_str() == collection => {
             (*first_row, *last_row) = change.bounds(*first_row, *last_row);

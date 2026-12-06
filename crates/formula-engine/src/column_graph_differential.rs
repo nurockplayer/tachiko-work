@@ -251,6 +251,7 @@ mod reference {
                         key_column,
                         result_column,
                         if_missing,
+                        ..
                     } => {
                         pending.push(key);
                         references.extend(self.first_failed(key_column));
@@ -363,6 +364,7 @@ mod reference {
                     key_column,
                     result_column,
                     if_missing,
+                    ..
                 } => {
                     return match self.lookup(key, key_column)? {
                         Some(row) => self
@@ -968,12 +970,14 @@ fn generated_row(random: &mut SplitMix64, schema: &str, index: usize) -> Entity 
             )),
         },
         4 => Expression::Lookup {
+            rows: None,
             key: Box::new(same_row("c0")),
             key_column: column(schema, "c0"),
             result_column: column(schema, "c0"),
             if_missing: None,
         },
         5 => Expression::Lookup {
+            rows: None,
             key: Box::new(literal(99.0)),
             key_column: column(schema, "c0"),
             result_column: column(schema, "c0"),

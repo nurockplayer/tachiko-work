@@ -94,6 +94,10 @@ pub struct ScenarioFormulaComparison {
 
 /// Exactly one disclosure-safe outcome for one normalized requested target.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Successful comparisons carry the expression inline so computing each target needs no extra allocation."
+)]
 pub enum ScenarioTargetOutcome {
     Formula(ScenarioFormulaComparison),
     UnresolvedTarget,

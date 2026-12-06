@@ -3,11 +3,11 @@ args	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	6
 args	crates/formula-engine/src/lib.rs	render_bound_binary	6
 body	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error	84
 body	crates/formula-engine/src/lib.rs	<RetainedCalculationState>::update	72
-body	crates/formula-engine/src/lib.rs	bind_node	136
+body	crates/formula-engine/src/lib.rs	bind_node	125
 body	crates/formula-engine/src/lib.rs	cyclic_components	88
 body	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	62
 body	crates/formula-engine/src/lib.rs	pregraph_failures	96
-body	crates/formula-engine/src/lib.rs	render_bound	134
+body	crates/formula-engine/src/lib.rs	render_bound	131
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_cycle_witness	22
 branches	crates/formula-engine/src/lib.rs	<CalculationFailures>::compatibility_error	21
 branches	crates/formula-engine/src/lib.rs	<DependencyGraph>::reaching_fields	17
@@ -28,7 +28,7 @@ depth	crates/formula-engine/src/lib.rs	cyclic_components	4
 depth	crates/formula-engine/src/lib.rs	depth_first_finish_order	4
 depth	crates/formula-engine/src/lib.rs	evaluate_remaining_formulas	7
 depth	crates/formula-engine/src/lib.rs	pregraph_failures	5
-file	crates/formula-engine/src/lib.rs		3032
+file	crates/formula-engine/src/lib.rs		3018
 inline-test	crates/formula-engine/src/lib.rs	causal_visits[cfg(test)]	16
 inline-test	crates/formula-engine/src/lib.rs	column_walk_counter[cfg(test)]	17
 pub	crates/formula-engine/src/lib.rs		70

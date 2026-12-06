@@ -2609,6 +2609,9 @@ impl A1Geometry for ImportA1Geometry<'_> {
         document: &Document,
         references: &mut FormulaReferences,
     ) -> Result<String, DesignerError> {
+        if mode.is_lookup() {
+            return a1_lookup::import_lookup_range(self, (argument, current), document, references);
+        }
         let (sheet, column, first_row, last_row) = whole_column_argument(
             argument,
             current,
@@ -5086,36 +5089,8 @@ fn export_in(
         Expression::ColumnAggregate { function, column } => {
             export_column_aggregate(*function, column, columns, output.compact_binary)
         }
-        Expression::Lookup {
-            key,
-            key_column,
-            result_column,
-            if_missing,
-        } => {
-            let (keys, key_type) = export_column_range(key_column, columns)?;
-            let (results, _) = export_column_range(result_column, columns)?;
-            let mut key_text = export_in(key, owner, addresses, columns, output)?;
-            let optional = direct_reference(key, owner)
-                .filter(|reference| !output.present.contains(reference))
-                .and_then(|reference| addresses.get(&reference))
-                .is_some_and(|cell| cell.optional);
-            if optional {
-                key_text = format!("IF(ISBLANK({key_text}),1/0,{key_text})");
-            }
-            if key_type == Some(FieldType::Text) {
-                key_text = format!(
-                    "SUBSTITUTE(SUBSTITUTE(SUBSTITUTE({key_text},\"~\",\"~~\"),\"*\",\"~*\"),\"?\",\"~?\")"
-                );
-            }
-            let lookup = format!("INDEX({results},MATCH({key_text},{keys},0))");
-            if let Some(fallback) = if_missing {
-                Ok(format!(
-                    "IFNA({lookup},{})",
-                    export_in(fallback, owner, addresses, columns, output)?
-                ))
-            } else {
-                Ok(lookup)
-            }
+        Expression::Lookup { .. } => {
+            a1_lookup::export_lookup(expression, owner, addresses, columns, output)
         }
         Expression::ColumnConditional {
             aggregate,

@@ -457,18 +457,7 @@ fn bind_node(
             aggregate,
             criteria,
         } => bind_conditional(document, index, owner, aggregate, criteria)?,
-        UnboundExpression::Lookup {
-            key,
-            key_column,
-            result_column,
-            if_missing,
-        } => bind_lookup(
-            document,
-            index,
-            owner,
-            key,
-            (key_column, result_column, if_missing.as_deref()),
-        )?,
+        UnboundExpression::Lookup { .. } => bind_lookup(document, index, owner, expression)?,
         UnboundExpression::Add { left, right } => Expression::Add {
             left: Box::new(bind_node(document, index, owner, left)?),
             right: Box::new(bind_node(document, index, owner, right)?),
@@ -801,20 +790,17 @@ fn render_bound(
             key_column,
             result_column,
             if_missing,
+            rows,
         } => {
-            let keys = &columns[key_column];
-            let results = &columns[result_column];
+            let keys = parser::format_lookup_column(&columns[key_column], *rows);
+            let results = parser::format_lookup_column(&columns[result_column], *rows);
             let fallback = if_missing
                 .as_deref()
                 .map(|value| format!(", {}", render_bound(value, owner, addresses, columns)))
                 .unwrap_or_default();
             format!(
-                "LOOKUP({}, [{}.{}:column], [{}.{}:column]{fallback})",
-                render_bound(key, owner, addresses, columns),
-                keys.schema,
-                keys.field,
-                results.schema,
-                results.field
+                "LOOKUP({}, {keys}, {results}{fallback})",
+                render_bound(key, owner, addresses, columns)
             )
         }
         Expression::Add { left, right } => {

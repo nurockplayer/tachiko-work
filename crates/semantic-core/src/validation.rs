@@ -1523,6 +1523,7 @@ mod issue_175_research {
                     key_column,
                     result_column,
                     if_missing,
+                    ..
                 } => {
                     super::validate_lookup(
                         document,
@@ -1532,9 +1533,7 @@ mod issue_175_research {
                         diagnostics,
                     );
                     pending.push((key, !is_bare_reference(key)));
-                    if let Some(value) = if_missing {
-                        pending.push((value, true));
-                    }
+                    pending.extend(if_missing.as_deref().map(|value| (value, true)));
                 }
                 Expression::ColumnConditional {
                     aggregate,
