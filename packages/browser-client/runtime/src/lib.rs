@@ -7712,14 +7712,12 @@ impl DesignerRuntime {
             }
             SessionProfile::Ordinary | SessionProfile::TextCapacity => None,
         };
-        let capacity_usage = match &working_edit {
-            Some(totals) => {
-                let usage = &totals.capacity;
-                usage.check(capacity::document_limits(self.profile, candidate, usage))?;
-                usage.clone()
-            }
-            None => capacity::check_document_for(candidate, self.profile)?,
-        };
+        let capacity_usage = working_admission::check_capacity(
+            self.profile,
+            candidate,
+            working_edit.as_ref().map(|totals| &totals.capacity),
+            input_presentation.as_ref().unwrap_or(&self.presentation),
+        )?;
         // A working-size edit must be saveable before it publishes.
         let working_saved_bytes = match self.profile {
             SessionProfile::WorkingSize => {
