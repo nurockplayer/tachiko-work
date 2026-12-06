@@ -1067,7 +1067,7 @@ fn working_size_plain_tracker_grows_to_twenty_thousand_and_exports() {
             &[crate::RowInitializer {
                 field: "task".into(),
                 input: crate::ScalarEditInput::Text {
-                    input: "Last task".into(),
+                    value: "Last task".into(),
                 },
             }],
         )
