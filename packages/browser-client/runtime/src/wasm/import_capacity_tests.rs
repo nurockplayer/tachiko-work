@@ -16,7 +16,7 @@ use crate::{
     NativeBudgetExportView, NativeTrackerExportPresentation, NativeTrackerExportRow,
     import_workbook,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tachiko_workspace_engine::{
     Entity, EntityId, EntityKey, FieldId, Number, SchemaId, Value as StoredValue,
 };
@@ -1045,6 +1045,71 @@ fn working_size_native_tracker_and_tables_export_at_capacity() {
 }
 
 #[test]
+fn working_size_plain_tracker_grows_to_twenty_thousand_and_exports() {
+    let count = crate::capacity::MAX_PLAIN_WORKING_ROWS;
+    let mut document = tracker_document_with_rows(count - 1);
+    document
+        .entities
+        .get_mut(&EntityId::from("row-00000"))
+        .unwrap()
+        .fields
+        .insert(
+            FieldId::from("estimate"),
+            StoredValue::Number(Number::new(1.0).unwrap()),
+        );
+    let mut runtime =
+        crate::DesignerRuntime::from_document_working_size(document, OCCURRENCE).unwrap();
+    let edit = runtime
+        .insert_row(
+            (None, 1),
+            "resident/0",
+            "tracker",
+            &[crate::RowInitializer {
+                field: "task".into(),
+                input: crate::ScalarEditInput::Text {
+                    input: "Last task".into(),
+                },
+            }],
+        )
+        .unwrap();
+    let project = runtime.export_project_v3(&edit.resulting_revision).unwrap();
+    let presentation = NativeTrackerExportPresentation {
+        version: 1,
+        rows: runtime
+            .session
+            .document()
+            .entities
+            .keys()
+            .map(|id| NativeTrackerExportRow {
+                entity_id: id.to_string(),
+                styles: vec![crate::interop_adapter::CellStyle::default(); 3],
+            })
+            .collect(),
+    };
+    let mut host = DesignerHost::new();
+    let opened: Value = serde_json::from_slice(
+        &host.open_project_working_size(&project.bytes, OCCURRENCE.as_bytes()),
+    )
+    .unwrap();
+    assert_eq!(opened["status"], "ok", "{opened}");
+    for request in [
+        json!({"type": "export_native_tracker", "expected_revision": "resident/0", "format": "xlsx", "presentation": presentation}),
+        json!({"type": "export_native_tables", "expected_revision": "resident/0", "format": "xlsx", "collection": "tracker"}),
+    ] {
+        let reply = host.spreadsheet(&serde_json::to_vec(&request).unwrap(), &[]);
+        let result: Value = serde_json::from_slice(&reply.reply).unwrap();
+        assert_eq!(result["status"], "ok", "{result}");
+        let workbook = crate::interop_adapter::import_xlsx_source(
+            &reply.bytes.unwrap(),
+            &ImportOptions::default(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(workbook.sheets[0].rows.len(), count);
+    }
+}
+
+#[test]
 fn working_size_budget_exports_more_than_128_rows() {
     for added in [127, crate::capacity::WORKING_LIMITS.total_entities - 3] {
         let mut document = crate::DesignerRuntime::budget_document(OCCURRENCE).unwrap();
@@ -1366,6 +1431,33 @@ fn working_size_xlsx_summary_row_does_not_count_as_data() {
         &ImportOptions::default(),
         "summary_row_excluded",
     );
+}
+
+#[test]
+fn working_size_xlsx_with_summary_footer_refuses_growth_past_ten_thousand() {
+    let count = crate::capacity::WORKING_LIMITS.table_rows;
+    let source = working_xlsx_with_layout(count, 1, true);
+    let workbook =
+        crate::interop_adapter::import_xlsx_source(&source, &ImportOptions::default(), true)
+            .unwrap();
+    assert!(workbook.sheets[0].layout.summary_row.is_some());
+    let selection = ImportSelection {
+        column_types: vec![vec![ImportFieldType::Number; 2]],
+        extra_columns: vec![Vec::new()],
+    };
+    let (mut runtime, imported) =
+        crate::import_workbook_working_size(&workbook, &selection, OCCURRENCE).unwrap();
+    let collection = &imported.metadata.sheets[0].schema_id;
+    let error = runtime
+        .insert_row((None, 1), "resident/0", collection, &[])
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        DesignerError::CapacityExceeded(CapacityExceeded {
+            limit: CapacityLimit::TableRows, maximum, attempted, collection: Some(id),
+        }) if maximum == count && attempted == count + 1 && id == *collection
+    ));
+    assert_eq!(runtime.session.revision().as_str(), "resident/0");
 }
 
 #[test]
