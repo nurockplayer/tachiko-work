@@ -314,44 +314,66 @@ fn invoice_metadata_is_disclosed_on_prepare_and_preserved_on_save() {
 }
 
 #[test]
-fn invoice_reopens_after_clearing_its_last_amount() {
-    use invoice_metadata::{number, text, xlsx};
+fn invoice_reopens_after_clearing_data_columns() {
+    for (columns, lead, original) in invoice_metadata::invoices() {
+        let source = import_xlsx(&original).unwrap();
+        let width = columns.len();
+        let cases = (0..width)
+            .map(|column| column..column + 1)
+            .chain((width > 2).then_some(1..width));
+        for cleared in cases {
+            let (mut host, opened, _) = open(&original, &source.sheets, false);
+            let ids = &opened["metadata"]["sheets"][0];
+            let mut expected_rows = invoice_metadata::records(width);
+            let mut edits = Vec::new();
+            for (row, cells) in expected_rows.iter_mut().enumerate() {
+                for column in cleared.clone() {
+                    cells[column] = Default::default();
+                    edits.push(json!({
+                        "target": {"entity":ids["rows"][row]["entity_id"], "field":ids["columns"][column]["field_id"]},
+                        "input": {"kind":"clear"}
+                    }));
+                }
+            }
+            ok(&host.request(
+                &serde_json::to_vec(&json!({
+                    "type":"edit_cells", "expected_revision":"resident/0", "edits":edits
+                }))
+                .unwrap(),
+            ));
+            let expected = ok(&host.observe_occurrence());
+            let saved = send(
+                &mut host,
+                &json!({"type":"export_xlsx_overwrite", "expected":expected}),
+                &[],
+            );
+            ok(&saved.reply);
 
-    let original = xlsx(
-        2,
-        vec![
-            vec![text("Invoice title")],
-            vec![text("Date"), text("2026-12-04")],
-            vec![],
-            vec![text("Item"), text("Amount")],
-            vec![text("Paper"), number(12.0)],
-        ],
-    );
-    let source = import_xlsx(&original).unwrap();
-    let (mut host, opened, _) = open(&original, &source.sheets, false);
-    let ids = &opened["metadata"]["sheets"][0];
-    ok(&host.request(&serde_json::to_vec(&json!({
-        "type":"edit_cells", "expected_revision":"resident/0",
-        "edits":[{"target":{"entity":ids["rows"][0]["entity_id"], "field":ids["columns"][1]["field_id"]},
-            "input":{"kind":"clear"}}]
-    })).unwrap()));
-    let expected = ok(&host.observe_occurrence());
-    let saved = send(
-        &mut host,
-        &json!({"type":"export_xlsx_overwrite", "expected":expected}),
-        &[],
-    );
-    ok(&saved.reply);
-
-    let reopened = import_xlsx(&saved.bytes.unwrap()).unwrap();
-    assert!(
-        reopened.ledger.iter().all(|finding| !finding.blocking),
-        "{:?}",
-        reopened.ledger
-    );
-    let sheet = &reopened.sheets[0];
-    assert_eq!(sheet.layout.rows_above_header, 3);
-    assert_eq!(sheet.rows, [vec![text("Paper"), Default::default()]]);
+            let reopened = import_xlsx(&saved.bytes.unwrap()).unwrap();
+            let case = &columns[cleared];
+            assert!(
+                reopened.ledger.iter().all(|finding| !finding.blocking),
+                "cleared {case:?}: {:?}",
+                reopened.ledger
+            );
+            let sheet = &reopened.sheets[0];
+            assert_eq!(
+                sheet.layout.rows_above_header,
+                u32::try_from(lead).unwrap(),
+                "{case:?}"
+            );
+            assert_eq!(
+                sheet
+                    .columns
+                    .iter()
+                    .map(|column| column.name.as_str())
+                    .collect::<Vec<_>>(),
+                columns,
+                "{case:?}"
+            );
+            assert_eq!(sheet.rows, expected_rows, "{case:?}");
+        }
+    }
 }
 
 #[test]
