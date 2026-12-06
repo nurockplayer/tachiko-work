@@ -710,9 +710,8 @@ fn assert_working_refusal(source: &[u8], format: &str, limit: &str) {
     tachiko_designer_project_close();
 }
 
-#[test]
-fn working_size_xlsx_last_excel_row_refuses_before_allocation() {
-    let source = source_xlsx(1, 1, 1, false, true);
+fn source_xlsx_with_last_excel_row(formulas: bool) -> Vec<u8> {
+    let source = source_xlsx(1, 1, 1, false, formulas);
     let mut input = ZipArchive::new(Cursor::new(source)).unwrap();
     let mut output = ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..input.len() {
@@ -732,19 +731,27 @@ fn working_size_xlsx_last_excel_row_refuses_before_allocation() {
             .unwrap();
         output.write_all(&bytes).unwrap();
     }
-    let bytes = output.finish().unwrap().into_inner();
-    let error = crate::interop_adapter::import_xlsx_source(&bytes, &ImportOptions::default(), true)
-        .unwrap_err();
-    assert_eq!(
-        error,
-        InteropError::Capacity(CapacityExceeded {
-            limit: CapacityLimit::TableRows,
-            maximum: crate::capacity::WORKING_LIMITS.table_rows,
-            attempted: 1_048_575,
-            collection: Some("Sales1".into()),
-        })
-    );
-    assert_working_refusal(&bytes, "xlsx", "table_rows");
+    output.finish().unwrap().into_inner()
+}
+
+#[test]
+fn working_size_xlsx_last_excel_row_refuses_before_allocation() {
+    for (formulas, maximum) in [(false, 20_000), (true, 10_000)] {
+        let bytes = source_xlsx_with_last_excel_row(formulas);
+        let error =
+            crate::interop_adapter::import_xlsx_source(&bytes, &ImportOptions::default(), true)
+                .unwrap_err();
+        assert_eq!(
+            error,
+            InteropError::Capacity(CapacityExceeded {
+                limit: CapacityLimit::TableRows,
+                maximum,
+                attempted: 1_048_575,
+                collection: Some("Sales1".into()),
+            })
+        );
+        assert_working_refusal(&bytes, "xlsx", "table_rows");
+    }
 }
 
 #[test]

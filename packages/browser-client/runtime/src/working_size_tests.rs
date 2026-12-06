@@ -386,23 +386,26 @@ fn failed_working_size_open_keeps_the_previous_occurrence() {
     let before = runtime.session.export_snapshot().into_document();
     let mut resident = Some(runtime);
 
-    let too_large = formula_grid_for_open(10_001);
-    let bundle = project_bundle(&too_large);
-    let raw = raw_document(&too_large);
-    let portable = portable_ro(&too_large);
-
-    for error in [
-        open_project_working_size(&mut resident, &bundle, OCCURRENCE).unwrap_err(),
-        open_local_document_working_size(&mut resident, &raw, OCCURRENCE).unwrap_err(),
-        open_portable_ro_working_size(&mut resident, &portable, OCCURRENCE).unwrap_err(),
+    for (too_large, maximum) in [
+        (text_grid(20_001, 1), 20_000),
+        (formula_grid_for_open(10_001), 10_000),
     ] {
-        assert_capacity_refusal(&error, CapacityLimit::TableRows, 10_000, 10_001);
-    }
+        let bundle = project_bundle(&too_large);
+        let raw = raw_document(&too_large);
+        let portable = portable_ro(&too_large);
+        for error in [
+            open_project_working_size(&mut resident, &bundle, OCCURRENCE).unwrap_err(),
+            open_local_document_working_size(&mut resident, &raw, OCCURRENCE).unwrap_err(),
+            open_portable_ro_working_size(&mut resident, &portable, OCCURRENCE).unwrap_err(),
+        ] {
+            assert_capacity_refusal(&error, CapacityLimit::TableRows, maximum, maximum + 1);
+        }
 
-    let resident = resident.unwrap();
-    assert_eq!(resident.current_revision(), "resident/0");
-    assert_eq!(resident.session.export_snapshot().document(), &before);
-    assert_eq!(resident.profile, SessionProfile::WorkingSize);
+        let resident = resident.as_ref().unwrap();
+        assert_eq!(resident.current_revision(), "resident/0");
+        assert_eq!(resident.session.export_snapshot().document(), &before);
+        assert_eq!(resident.profile, SessionProfile::WorkingSize);
+    }
 }
 
 #[test]
@@ -754,30 +757,48 @@ fn ordinary_and_text_capacity_limits_are_unchanged() {
 
 #[test]
 fn working_size_native_row_removal_follows_the_working_row_limit() {
-    let mut runtime =
-        DesignerRuntime::from_document_working_size(headerless_text_grid(300), OCCURRENCE).unwrap();
     let removed = (0..200).map(|row| format!("r{row:05}")).collect::<Vec<_>>();
-    let current = revision(&runtime);
-    runtime
-        .remove_table_rows(&current, "grid", &removed)
-        .unwrap();
-    assert_eq!(
-        runtime.session.export_snapshot().document().entities.len(),
-        100
-    );
+    for (document, maximum) in [
+        (text_grid(300, 1), 20_000),
+        (headerless_text_grid(300), 10_000),
+    ] {
+        let mut runtime =
+            DesignerRuntime::from_document_working_size(document, OCCURRENCE).unwrap();
+        let current = revision(&runtime);
+        runtime
+            .remove_table_rows(&current, "grid", &removed)
+            .unwrap();
+        assert_eq!(
+            runtime.session.export_snapshot().document().entities.len(),
+            100
+        );
 
-    let current = revision(&runtime);
-    runtime.history_edit(&current, false).unwrap();
-    assert_eq!(
-        runtime.session.export_snapshot().document().entities.len(),
-        300
-    );
+        let current = revision(&runtime);
+        runtime.history_edit(&current, false).unwrap();
+        assert_eq!(
+            runtime.session.export_snapshot().document().entities.len(),
+            300
+        );
 
-    // A selection above the working row limit is refused before any lookup.
-    let current = revision(&runtime);
-    let rows = (0..=10_000)
+        assert_oversized_row_removal_is_refused(&mut runtime, maximum);
+    }
+
+    // Today's ordinary profile still refuses a 129-row selection.
+    let mut ordinary = DesignerRuntime::from_document_profile(
+        text_grid(128, 1),
+        OCCURRENCE,
+        SessionProfile::Ordinary,
+    )
+    .unwrap();
+    assert_oversized_row_removal_is_refused(&mut ordinary, 128);
+}
+
+fn assert_oversized_row_removal_is_refused(runtime: &mut DesignerRuntime, maximum: usize) {
+    // A selection above the row limit is refused before any lookup.
+    let rows = (0..=maximum)
         .map(|row| format!("x{row}"))
         .collect::<Vec<_>>();
+    let current = revision(runtime);
     let error = runtime
         .remove_table_rows(&current, "grid", &rows)
         .unwrap_err();
@@ -790,28 +811,6 @@ fn working_size_native_row_removal_follows_the_working_row_limit() {
         "{error:?}"
     );
     assert_eq!(runtime.current_revision(), current);
-
-    // Today's ordinary profile still refuses a 129-row selection.
-    let mut ordinary = DesignerRuntime::from_document_profile(
-        text_grid(128, 1),
-        OCCURRENCE,
-        SessionProfile::Ordinary,
-    )
-    .unwrap();
-    let rows = (0..=128).map(|row| format!("x{row}")).collect::<Vec<_>>();
-    let current = revision(&ordinary);
-    let error = ordinary
-        .remove_table_rows(&current, "grid", &rows)
-        .unwrap_err();
-    assert!(
-        matches!(
-            error,
-            DesignerError::InvalidTableOperation { ref message }
-                if message == "the row selection is empty or too large"
-        ),
-        "{error:?}"
-    );
-    assert_eq!(ordinary.current_revision(), current);
 }
 
 #[test]
