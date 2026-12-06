@@ -1,22 +1,49 @@
 use super::{
-    MAX_DETECTED_ROWS_ABOVE_HEADER, SourceCell, SourceValue, Xml, coordinate, present,
-    title_or_blank,
+    CellStyle, MAX_DETECTED_ROWS_ABOVE_HEADER, Result, SourceCell, SourceValue, Xml, coordinate,
+    present, title_or_blank, xlsx_layout_row, xlsx_row_index,
 };
 
 pub(super) fn rows_above_header(
     rows: &[Vec<SourceCell>],
     width: usize,
     merges: Option<&Xml>,
-) -> usize {
+    later_conflict: impl Fn(fn(&SourceValue) -> bool) -> Result<bool>,
+) -> Result<usize> {
     if width < 2 {
-        return 0;
+        return Ok(0);
     }
     let preview = &rows[..rows.len().min(MAX_DETECTED_ROWS_ABOVE_HEADER + 1)];
     let lead = title_block_header(preview, merges);
     if lead > 0 {
-        return lead;
+        return Ok(lead);
     }
-    invoice_header(preview)
+    invoice_header(rows, &later_conflict)
+}
+
+pub(super) fn refusal_rows_above_header(
+    preview: &[Vec<SourceCell>],
+    (data, merges): (&Xml, Option<&Xml>),
+    (styles, shared, date1904): (&[CellStyle], &[Result<String>], bool),
+) -> Result<usize> {
+    rows_above_header(
+        preview,
+        preview.first().map_or(0, Vec::len),
+        merges,
+        |same_kind| {
+            for row in data.kids("row") {
+                if xlsx_row_index(row)? > preview.len() {
+                    let cells = xlsx_layout_row(row, styles, shared, date1904)?;
+                    if cells
+                        .get(1)
+                        .is_some_and(|cell| present(cell) && same_kind(&cell.value))
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+            Ok(false)
+        },
+    )
 }
 
 fn title_block_header(rows: &[Vec<SourceCell>], merges: Option<&Xml>) -> usize {
@@ -52,63 +79,82 @@ fn text_header(row: &[SourceCell]) -> bool {
     })
 }
 
-fn invoice_header(rows: &[Vec<SourceCell>]) -> usize {
+fn invoice_header(
+    rows: &[Vec<SourceCell>],
+    later_conflict: &impl Fn(fn(&SourceValue) -> bool) -> Result<bool>,
+) -> Result<usize> {
     let Some((title, body)) = rows.split_first() else {
-        return 0;
+        return Ok(0);
     };
     if !title_or_blank(title) || !present(&title[0]) {
-        return 0;
+        return Ok(0);
     }
-    let Some(separator @ 1..=2) = body.iter().position(|row| !row.iter().any(present)) else {
-        return 0;
+    let Some(separator @ 1..=2) = body.iter().take(3).position(|row| !row.iter().any(present))
+    else {
+        return Ok(0);
     };
     let Some((header, records)) = body[separator + 1..].split_first() else {
-        return 0;
+        return Ok(0);
     };
-    if !text_header(header) || !body[..separator].iter().all(|row| metadata(row, records)) {
-        return 0;
+    if !text_header(header) {
+        return Ok(0);
     }
-    separator + 2
+    for row in &body[..separator] {
+        if !metadata(row, records, later_conflict)? {
+            return Ok(0);
+        }
+    }
+    Ok(separator + 2)
 }
 
-fn metadata(row: &[SourceCell], records: &[Vec<SourceCell>]) -> bool {
+fn metadata(
+    row: &[SourceCell],
+    records: &[Vec<SourceCell>],
+    later_conflict: &impl Fn(fn(&SourceValue) -> bool) -> Result<bool>,
+) -> Result<bool> {
     let label = &row[0];
     let value = &row[1];
     let SourceValue::Text { value: label_text } = &label.value else {
-        return false;
+        return Ok(false);
     };
     if label.formula.is_some()
         || value.formula.is_some()
         || !present(value)
         || row[2..].iter().any(present)
     {
-        return false;
+        return Ok(false);
     }
     let label = label_text.trim();
     if label
         .strip_suffix(':')
         .is_some_and(|label| !label.trim().is_empty())
     {
-        return true;
+        return Ok(true);
     }
-    unmarked_metadata(label, &value.value, records)
+    unmarked_metadata(label, &value.value, records, later_conflict)
 }
 
-fn unmarked_metadata(label: &str, value: &SourceValue, records: &[Vec<SourceCell>]) -> bool {
+fn unmarked_metadata(
+    label: &str,
+    value: &SourceValue,
+    records: &[Vec<SourceCell>],
+    later_conflict: &impl Fn(fn(&SourceValue) -> bool) -> Result<bool>,
+) -> Result<bool> {
     let same_kind: fn(&SourceValue) -> bool = match label {
         label if label.eq_ignore_ascii_case("Date") => date_value,
         label if label.eq_ignore_ascii_case("Customer") => {
             |value| matches!(value, SourceValue::Text { .. })
         }
-        _ => return false,
+        _ => return Ok(false),
     };
     // Clearing record cells cannot make a recognized metadata pair ambiguous.
-    same_kind(value)
+    Ok(same_kind(value)
         && records
             .iter()
             .map(|row| &row[1])
             .filter(|cell| present(cell))
             .all(|cell| !same_kind(&cell.value))
+        && !later_conflict(same_kind)?)
 }
 
 fn date_value(value: &SourceValue) -> bool {

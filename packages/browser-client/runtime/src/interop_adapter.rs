@@ -8,7 +8,7 @@ use grid_visibility::{
     column_grid, data_row_visibility, hidden_attribute, inventory_grid_attributes,
     inventory_hidden, visibility_finding, write_grid_columns,
 };
-use xlsx_header::rows_above_header;
+use xlsx_header::{refusal_rows_above_header, rows_above_header};
 
 use crate::interop_document::quoted_sheet_name;
 use quick_xml::{
@@ -3818,7 +3818,7 @@ pub(crate) fn import_xlsx_profile(
                 }
                 row - 1
             }
-            None => rows_above_header(&rows, width, xml.child("mergeCells")),
+            None => rows_above_header(&rows, width, xml.child("mergeCells"), |_| Ok(false))?,
         };
         if width == 0 {
             return fail("Worksheet has no cells");
@@ -4098,9 +4098,9 @@ fn xlsx_attempted_data_rows(
         row.resize(width, SourceCell::default());
     }
     let above = header.map_or_else(
-        || rows_above_header(&preview, width, merges),
-        |row| usize::try_from(row).unwrap_or(usize::MAX).saturating_sub(1),
-    );
+        || refusal_rows_above_header(&preview, (data, merges), (styles, shared, date1904)),
+        |row| Ok(usize::try_from(row).unwrap_or(usize::MAX).saturating_sub(1)),
+    )?;
     let attempted = last.saturating_sub(above + 1);
     if keep_summary || attempted < 2 {
         return Ok(attempted);
