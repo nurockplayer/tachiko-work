@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use tachiko_formula_engine::{bind_expression, parse_expression, project_expression};
 use tachiko_workspace_engine::patch_lifecycle::{ProposalId, SemanticRevision, TrustedInstant};
 use tachiko_workspace_engine::{
-    ColumnRef, Document, FieldRef, FieldType, RangeAggregateFunction, Value,
+    ColumnRef, Document, Expression, FieldRef, FieldType, RangeAggregateFunction, Value,
 };
 
 use crate::interop_document::{
@@ -123,6 +123,11 @@ fn refusal(code: A1RefusalCode) -> DesignerError {
     }
 }
 
+fn has_positional_lookup(expression: &Expression) -> bool {
+    matches!(expression, Expression::Lookup { rows: Some(_), .. })
+        || expression.children().into_iter().any(has_positional_lookup)
+}
+
 fn grid_address(address: &str) -> Result<(usize, usize), DesignerError> {
     parse_a1_address(address).map_err(|_| {
         let address = address.strip_prefix('$').unwrap_or(address);
@@ -201,6 +206,18 @@ impl GridColumn<'_, '_> {
 }
 
 impl<'a> GridGeometry<'a> {
+    fn translate_text(&mut self, text: &str, document: &Document) -> Result<String, DesignerError> {
+        translate_a1_with(text, self, 0, document)
+            .map(|(source, _)| source)
+            .map_err(|error| {
+                if matches!(error, DesignerError::A1Translation { .. }) {
+                    error
+                } else {
+                    self.locate(error, 0, text.len())
+                }
+            })
+    }
+
     fn add_named_sheets(
         &mut self,
         sheets: &'a BTreeMap<String, A1SheetGeometry>,
@@ -438,6 +455,34 @@ impl A1Geometry for GridGeometry<'_> {
 }
 
 impl DesignerRuntime {
+    fn unchanged_positional_lookup(
+        &self,
+        input: &TranslateA1FormulaInput,
+        document: &Document,
+        target: &FieldRef,
+    ) -> Result<Option<A1Translation>, DesignerError> {
+        let expression = match document.entities[&target.entity].fields.get(&target.field) {
+            Some(Value::Formula(expression)) if has_positional_lookup(expression) => expression,
+            _ => return Ok(None),
+        };
+        // A finite span covering the current data renders the same as a whole column.
+        let Ok(mut rendered) = self.render_a1_formula(&RenderA1FormulaInput {
+            expected_revision: input.expected_revision.clone(),
+            collection_id: input.collection_id.clone(),
+            row_entity_id: input.row_entity_id.clone(),
+            target_field_id: input.target_field_id.clone(),
+            geometry: input.geometry.clone(),
+        }) else {
+            return Ok(None);
+        };
+        if rendered.source != input.text {
+            return Ok(None);
+        }
+        rendered.source = project_expression(document, target, expression)
+            .map_err(|_| refusal(A1RefusalCode::FormulaSyntax))?;
+        Ok(Some(rendered))
+    }
+
     /// Render a stored formula against the caller's revision-pinned grid geometry.
     ///
     /// # Errors
@@ -576,15 +621,11 @@ impl DesignerRuntime {
             conditional_span: None,
         };
         geometry.add_named_sheets(&input.geometry.sheets, document)?;
-        let (source, _) =
-            translate_a1_with(&input.text, &mut geometry, 0, document).map_err(|error| {
-                if matches!(error, DesignerError::A1Translation { .. }) {
-                    error
-                } else {
-                    geometry.locate(error, 0, input.text.len())
-                }
-            })?;
+        let source = geometry.translate_text(&input.text, document)?;
         let target = FieldRef::new(input.row_entity_id.clone(), input.target_field_id.clone());
+        if let Some(unchanged) = self.unchanged_positional_lookup(input, document, &target)? {
+            return Ok(unchanged);
+        }
         let locate = |error: DesignerError| {
             let failure = error.failure_projection(self.current_revision());
             let nonnumeric_target = matches!(&error,
