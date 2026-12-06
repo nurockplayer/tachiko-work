@@ -72,7 +72,7 @@ depth	crates/workspace-engine/src/patch_lifecycle.rs	<PatchLifecycle>::plan_cand
 file	crates/workspace-engine/src/patch_lifecycle.rs		6703
 inline-test	crates/workspace-engine/src/patch_lifecycle.rs	calculated_date_formula_impacts_reach_patch_evidence	21
 inline-test	crates/workspace-engine/src/patch_lifecycle.rs	disclosure_slot_walk_count[cfg(test)]	22
-inline-test	crates/workspace-engine/src/patch_lifecycle.rs	tests[cfg(test)]	1415
+inline-test	crates/workspace-engine/src/patch_lifecycle.rs	tests[cfg(test)]	1409
 pub	crates/workspace-engine/src/patch_lifecycle.rs		181
 reason	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_change_disclosures allow(clippy::too_many_lines)	1
 reason	crates/workspace-engine/src/patch_lifecycle.rs	<DisclosureDerivation<'a>>::insert_command_disclosures allow(clippy::too_many_lines)	1

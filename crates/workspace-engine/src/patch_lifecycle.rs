@@ -8222,14 +8222,8 @@ mod tests {
             9,
         );
         assert_weight_grows(
-            &SemanticCommand::FormulaRestore(FormulaRestoreCommand {
-                target: FieldRef::new("e", "f"),
-                expression: short_reference.clone(),
-            }),
-            &SemanticCommand::FormulaRestore(FormulaRestoreCommand {
-                target: FieldRef::new("e", "f"),
-                expression: long_reference,
-            }),
+            &SemanticCommand::formula_restore(FieldRef::new("e", "f"), short_reference.clone()),
+            &SemanticCommand::formula_restore(FieldRef::new("e", "f"), long_reference),
             9,
         );
         assert_weight_grows(
