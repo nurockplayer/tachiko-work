@@ -2,13 +2,13 @@
 use std::fs;
 
 use tachiko_designer_runtime::interop_adapter::{
-    CellStyle, FidelityCategory, ImportOptions, SourceCell, SourceColumn, SourceLayout,
-    SourceSheet, SourceValue, SourceWorkbook, SummaryAggregate, SummaryCell, SummaryRow,
-    export_xlsx, import_csv, import_xlsx_with,
+    CellStyle, FidelityCategory, ImportOptions, InteropError, SourceCell, SourceColumn,
+    SourceLayout, SourceSheet, SourceValue, SourceWorkbook, SummaryAggregate, SummaryCell,
+    SummaryRow, export_xlsx, import_csv, import_xlsx_with,
 };
 use tachiko_designer_runtime::{
-    CalculationProjection, DesignerError, DesignerRequest, DesignerResponse, ImportFieldType,
-    ImportSelection, import_workbook,
+    CalculationProjection, CapacityExceeded, CapacityLimit, DesignerError, DesignerRequest,
+    DesignerResponse, ImportFieldType, ImportSelection, import_workbook,
 };
 
 #[path = "support/invoice_metadata.rs"]
@@ -230,6 +230,68 @@ fn an_unmarked_pair_matching_later_data_remains_ambiguous() {
     assert!(workbook.ledger.iter().any(|finding| {
         finding.code == "invalid_header" && finding.location == "Invoice!B1" && finding.blocking
     }));
+}
+
+fn customer_invoice_with_footer() -> Vec<u8> {
+    let mut rows = vec![
+        vec![text("Invoice title")],
+        vec![text("Customer"), text("Acme")],
+        vec![],
+        vec![text("Item"), text("Qty"), text("Amount")],
+    ];
+    rows.extend((1..=7).map(|value| vec![text("Paper"), number(1.0), number(f64::from(value))]));
+    rows.push(vec![
+        SourceCell::default(),
+        text("Total"),
+        formula("SUM(C5:C11)"),
+    ]);
+    invoice_metadata::xlsx(3, rows)
+}
+
+#[test]
+fn customer_invoice_keeps_its_header_and_column_b_total() {
+    let workbook =
+        import_xlsx_with(&customer_invoice_with_footer(), &ImportOptions::default()).unwrap();
+    let sheet = &workbook.sheets[0];
+    assert_eq!(sheet.layout.rows_above_header, 3);
+    assert_eq!(sheet.rows.len(), 7);
+    assert_eq!(
+        sheet.layout.summary_row,
+        Some(SummaryRow {
+            row: 12,
+            cells: vec![SummaryCell {
+                column: 2,
+                aggregate: SummaryAggregate::Total,
+                formula: "SUM(C5:C11)".into(),
+            }],
+        })
+    );
+    assert!(workbook.ledger.iter().all(|finding| !finding.blocking));
+}
+
+#[test]
+fn customer_invoice_row_capacity_precedes_a_late_cached_formula_error() {
+    let bytes = mutate(
+        &customer_invoice_with_footer(),
+        "xl/worksheets/sheet1.xml",
+        |xml| {
+            let (before, footer) = xml.split_once("<row r=\"12\">").unwrap();
+            let (_, after) = footer.split_once("</row>").unwrap();
+            format!(
+                "{before}<row r=\"8420\"><c r=\"B8420\" t=\"e\"><f>1/0</f><v>#DIV/0!</v></c></row>{after}"
+            )
+        },
+    );
+    let error = import_xlsx_with(&bytes, &ImportOptions::default()).unwrap_err();
+    assert_eq!(
+        error,
+        InteropError::Capacity(CapacityExceeded {
+            limit: CapacityLimit::TableRows,
+            maximum: 8_406,
+            attempted: 8_416,
+            collection: Some("Invoice".into()),
+        })
+    );
 }
 
 #[test]
