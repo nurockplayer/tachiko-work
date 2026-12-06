@@ -264,9 +264,13 @@ pub(super) fn export_formula_cell(
         Err(DesignerError::ImportedSpreadsheetExport { finding })
             if finding.code == FOOTER_RANGE_VALUE_ONLY);
     let (value, error) = match result.value()[0].calculated_value.as_ref() {
-        Some(FormulaCalculationOutcome::CellFailure(failure))
+        Some(outcome @ FormulaCalculationOutcome::CellFailure(failure))
             if !values_only
-                && (failure.code == CellFailureCode::Reference || footer_value_only) =>
+                && (failure.code == CellFailureCode::Reference
+                    || footer_value_only
+                    || super::a1_lookup::cached_miss_recalculates(
+                        runtime, target, expression, outcome,
+                    )?) =>
         {
             (SourceValue::Empty, Some(failure.code))
         }
@@ -513,9 +517,8 @@ fn render_positional_range(
     let column = columns
         .get(column)
         .ok_or_else(|| tracker_error("positional range is outside the export mapping"))?;
-    let (prefix, letters, header) = &column.a1;
-    let first = *header + *first_row as usize;
-    let mut last = *header + *last_row as usize;
+    let (prefix, letters, _) = &column.a1;
+    let (first, mut last) = column.worksheet_rows((*first_row, *last_row));
     if !editable && last > tachiko_workspace_engine::MAX_STORED_ROW as usize {
         return Err(tracker_error("positional range exceeds the XLSX row limit"));
     }
@@ -576,6 +579,34 @@ pub(crate) struct ExportColumn {
 }
 
 impl ExportColumn {
+    fn worksheet_rows(&self, (first, last): (u32, u32)) -> (usize, usize) {
+        let header = self.a1.2;
+        (header + first as usize, header + last as usize)
+    }
+
+    pub(super) fn positional_lookup_range(
+        &self,
+        rows: (u32, u32),
+        editable: bool,
+    ) -> Result<(String, Option<FieldType>), DesignerError> {
+        let (prefix, letters, _) = &self.a1;
+        let (first, last) = self.worksheet_rows(rows);
+        if !editable
+            && (last > tachiko_workspace_engine::MAX_STORED_ROW as usize
+                || self
+                    .footer_row
+                    .is_some_and(|row| (first..=last).contains(&row)))
+        {
+            return Err(tracker_error(
+                "lookup range is outside the exported worksheet data",
+            ));
+        }
+        Ok((
+            format!("{prefix}${letters}${first}:${letters}${last}"),
+            self.field_type.clone(),
+        ))
+    }
+
     pub(crate) fn for_grid(
         quoted_sheet: &str,
         letters: &str,

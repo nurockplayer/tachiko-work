@@ -68,6 +68,7 @@ fn a_thousand_lookup_formulas_share_one_index_each_pass() {
                 fields: BTreeMap::from([(
                     "result".into(),
                     Value::Formula(Expression::Lookup {
+                        rows: None,
                         key: Box::new(Expression::Number(number)),
                         key_column: ColumnRef::new("table", "key"),
                         result_column: ColumnRef::new("table", "value"),

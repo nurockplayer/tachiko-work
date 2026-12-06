@@ -60,6 +60,7 @@ fn number_iferror_catches_countif_auto_criterion_cell_error() {
 
 fn lookup(key: Box<Expression>, result: &str, fallback: Option<Box<Expression>>) -> Expression {
     Expression::Lookup {
+        rows: None,
         key,
         key_column: ColumnRef::new("auto", "a-key"),
         result_column: ColumnRef::new("auto", result),

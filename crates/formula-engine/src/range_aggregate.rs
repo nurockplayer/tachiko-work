@@ -45,14 +45,19 @@ pub(super) fn valid_sources(document: &Document, expression: &Expression) -> boo
 
 pub(super) fn source_schemas(expression: &Expression) -> Option<BTreeSet<SchemaId>> {
     let schemas = expression
-        .range_uses()
+        .positional_columns()
         .into_iter()
-        .map(|(column, _, _, _)| column.schema.clone())
+        .map(|(column, _, _)| column.schema.clone())
         .collect::<BTreeSet<_>>();
     (!schemas.is_empty()).then_some(schemas)
 }
 
-fn rows<'a>(document: &'a Document, column: &ColumnRef, first: u32, last: u32) -> Vec<&'a Entity> {
+pub(super) fn rows<'a>(
+    document: &'a Document,
+    column: &ColumnRef,
+    first: u32,
+    last: u32,
+) -> Vec<&'a Entity> {
     if !valid_row_span(first, last) {
         return Vec::new();
     }
@@ -158,7 +163,7 @@ pub fn extract_cell_dependencies(
     expression: &Expression,
 ) -> BTreeSet<FieldRef> {
     let mut references = super::direct_references(owner, expression);
-    for (column, first, last, _) in expression.range_uses() {
+    for (column, first, last) in expression.positional_columns() {
         references.extend(cells(document, column, first, last));
     }
     references

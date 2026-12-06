@@ -260,3 +260,84 @@ pub(super) fn validate_semantic_operands(node: &Expression) -> Result<(), Format
     }
     Ok(())
 }
+
+pub(super) fn optional_lookup_rows<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<(u32, u32)>, D::Error> {
+    <(u32, u32) as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
+impl super::LookupArgumentsV3 {
+    pub(super) fn from_semantic(expression: &Expression) -> Self {
+        let Expression::Lookup {
+            key,
+            key_column,
+            result_column,
+            if_missing,
+            rows,
+        } = expression
+        else {
+            unreachable!("lookup encoding requires a LOOKUP expression")
+        };
+        Self {
+            key: Box::new(ExpressionV3::from_semantic(key)),
+            key_column: super::wire_column(key_column),
+            result_column: super::wire_column(result_column),
+            rows: *rows,
+            if_missing: if_missing
+                .as_deref()
+                .map(|value| Box::new(ExpressionV3::from_semantic(value))),
+        }
+    }
+
+    pub(super) fn push_children<'a>(
+        &'a self,
+        depth: usize,
+        stack: &mut Vec<(&'a ExpressionV3, usize)>,
+    ) -> Result<(), FormatError> {
+        for column in [&self.key_column, &self.result_column] {
+            super::require_formula_column_ids(column)?;
+        }
+        if self
+            .rows
+            .is_some_and(|(first, last)| !tachiko_semantic_core::valid_row_span(first, last))
+        {
+            return invalid_representation("lookup has invalid stored row bounds".to_owned());
+        }
+        stack.push((&self.key, depth + 1));
+        if let Some(value) = &self.if_missing {
+            stack.push((value, depth + 1));
+        }
+        Ok(())
+    }
+
+    pub(super) fn write(&self, output: &mut String) -> Result<(), FormatError> {
+        compact_member_string(output, "op", "lookup", true)?;
+        compact_member_prefix(output, "args")?;
+        output.push('{');
+        compact_member_prefix(output, "key")?;
+        write_expression(output, &self.key)?;
+        for (name, column) in [
+            ("key_column", &self.key_column),
+            ("result_column", &self.result_column),
+        ] {
+            output.push(',');
+            compact_member_prefix(output, name)?;
+            output.push('{');
+            compact_member_string(output, "schema", &column.schema, true)?;
+            compact_member_string(output, "field", &column.field, false)?;
+            output.push('}');
+        }
+        if let Some((first, last)) = self.rows {
+            output.push(',');
+            super::compact_member_literal(output, "rows", &format!("[{first},{last}]"), false)?;
+        }
+        if let Some(value) = &self.if_missing {
+            output.push(',');
+            compact_member_prefix(output, "if_missing")?;
+            write_expression(output, value)?;
+        }
+        output.push('}');
+        Ok(())
+    }
+}

@@ -3429,12 +3429,14 @@ fn formula_grid() -> Document {
         Expression::SameRowReference(FieldId::from("c0")),
         Expression::ColumnTotal(column()),
         Expression::Lookup {
+            rows: None,
             key: Box::new(number()),
             key_column: column(),
             result_column: column(),
             if_missing: None,
         },
         Expression::Lookup {
+            rows: None,
             key: Box::new(number()),
             key_column: column(),
             result_column: column(),

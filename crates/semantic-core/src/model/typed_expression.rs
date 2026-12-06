@@ -134,8 +134,13 @@ impl Expression {
             Self::RangeAggregate { function, .. } => Some(range_aggregate_type(*function)),
             Self::Number(_) | Self::ColumnTotal(_) | Self::ColumnAggregate { .. } => Some(Number),
             Self::Lookup {
-                key, if_missing, ..
-            } => (numeric(key) && if_missing.as_deref().is_none_or(&numeric)).then_some(Number),
+                key,
+                if_missing,
+                rows,
+                ..
+            } => {
+                lookup_returns_number(key, if_missing.as_deref(), *rows, numeric).then_some(Number)
+            }
             Self::ColumnConditional { criteria, .. } => criteria
                 .iter()
                 .all(|criterion| criterion.value.as_deref().is_none_or(&numeric))
@@ -201,4 +206,15 @@ fn offset_type(
         (Any, _) | (_, Any) => Some(Any),
         _ => None,
     }
+}
+
+fn lookup_returns_number(
+    key: &super::Expression,
+    fallback: Option<&super::Expression>,
+    rows: Option<(u32, u32)>,
+    numeric: impl Fn(&super::Expression) -> bool,
+) -> bool {
+    rows.is_none_or(|(first, last)| crate::valid_row_span(first, last))
+        && numeric(key)
+        && fallback.is_none_or(numeric)
 }

@@ -52,6 +52,9 @@ All notable changes to Tachiko Work are documented in this file.
 - Pack, unpack, and compare typed-formula `.roproj/v4` projects through the
   CLI. Spreadsheet import reports a formula type mismatch when the selected
   column type cannot hold a formula's cached result (#1177).
+- Keep finite exact-match VLOOKUP, XLOOKUP and INDEX/MATCH ranges positional
+  across row edits and Undo. Their bounds survive .roproj/v4 and supported
+  lookups reopen live from XLSX (Work #1133, Sheet #693).
 - Keep exact-match lookup formulas in XLSX when Excel can reproduce the
   cached result, including Sheet N16's missing-key `#N/A`.
 

@@ -10,6 +10,7 @@ mod conditional_arguments;
 mod extended_call;
 mod reference;
 mod special_calls;
+pub(crate) use special_calls::format_lookup_column;
 
 use reference::{Suffix, invalid_identifier_position};
 
@@ -72,6 +73,7 @@ pub enum UnboundExpression {
         key_column: ColumnAddress,
         result_column: ColumnAddress,
         if_missing: Option<Box<Self>>,
+        rows: Option<(u32, u32)>,
     },
     Add {
         left: Box<Self>,
@@ -243,12 +245,7 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
             aggregate,
             criteria,
         } => format_conditional(aggregate, criteria),
-        UnboundExpression::Lookup {
-            key,
-            key_column,
-            result_column,
-            if_missing,
-        } => format_lookup(key, key_column, result_column, if_missing.as_deref()),
+        UnboundExpression::Lookup { .. } => special_calls::format_lookup(expression),
         UnboundExpression::Add { left, right } => format_binary(left, "+", right),
         UnboundExpression::Subtract { left, right } => format_binary(left, "-", right),
         UnboundExpression::Multiply { left, right } => format_binary(left, "*", right),
@@ -287,23 +284,6 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
 fn format_reference(reference: &FieldAddress, anchored: bool) -> String {
     let anchor = if anchored { "$" } else { "" };
     format!("[{}.{anchor}{}]", reference.entity, reference.field)
-}
-
-fn format_lookup(
-    key: &UnboundExpression,
-    key_column: &ColumnAddress,
-    result_column: &ColumnAddress,
-    if_missing: Option<&UnboundExpression>,
-) -> String {
-    let fallback = if_missing
-        .map(|value| format!(", {}", format_unbound_expression(value)))
-        .unwrap_or_default();
-    format!(
-        "LOOKUP({}, {}, {}{fallback})",
-        format_unbound_expression(key),
-        format_column(key_column),
-        format_column(result_column)
-    )
 }
 
 fn format_if(
@@ -945,54 +925,6 @@ impl<'input> Parser<'input> {
             operator,
             value,
         })
-    }
-
-    fn parse_column_argument(&mut self) -> Result<ColumnAddress, FormulaParseError> {
-        self.skip_whitespace();
-        let start = self.position;
-        if self.peek() != Some(b'[') {
-            return Err(self.error("expected a [schema.field:column] column argument"));
-        }
-        self.position += 1;
-        let inner_start = self.position;
-        let Some(relative_close) = self.bytes[inner_start..]
-            .iter()
-            .position(|byte| *byte == b']')
-        else {
-            self.position = self.bytes.len();
-            return Err(self.error("expected ']' after a column argument"));
-        };
-        let close = inner_start + relative_close;
-        let inner = &self.input[inner_start..close];
-        let Some((inner, suffix)) = inner.rsplit_once(':') else {
-            self.position = close;
-            return Err(self.error("column arguments require a ':column' suffix"));
-        };
-        if !suffix.eq_ignore_ascii_case("column") {
-            self.position = close;
-            return Err(self.error("column arguments require a ':column' suffix"));
-        }
-        let Some(dot) = inner.find('.') else {
-            self.position = close;
-            return Err(self.error("column argument must contain exactly one '.'"));
-        };
-        if let Some(second_dot) = inner[dot + 1..].find('.') {
-            self.position = inner_start + dot + 1 + second_dot;
-            return Err(self.error("column argument must contain exactly one '.'"));
-        }
-        let entity = &inner[..dot];
-        let field = &inner[dot + 1..];
-        if !is_valid_identifier(entity) {
-            self.position = invalid_identifier_position(entity, inner_start);
-            return Err(self.error("invalid column entity key"));
-        }
-        if !is_valid_identifier(field) {
-            self.position = invalid_identifier_position(field, inner_start + dot + 1);
-            return Err(self.error("invalid column field key"));
-        }
-        self.position = close + 1;
-        self.record_node(start)?;
-        Ok(ColumnAddress::new(entity, field))
     }
 
     fn parse_criterion(
