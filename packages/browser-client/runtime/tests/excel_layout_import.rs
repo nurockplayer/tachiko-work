@@ -213,6 +213,26 @@ fn an_unmarked_pair_matching_the_data_type_remains_ambiguous() {
 }
 
 #[test]
+fn an_unmarked_pair_matching_later_data_remains_ambiguous() {
+    let pair = vec![text("Customer"), text("Acme")];
+    let mut rows = vec![
+        vec![text("Contact intake")],
+        pair.clone(),
+        vec![],
+        vec![text("Name"), text("Company")],
+    ];
+    rows.extend((1..=7).map(|index| vec![text(&format!("Pending contact {index}"))]));
+    rows.push(vec![text("Alice"), text("Other Co")]);
+    let bytes = invoice_metadata::xlsx(2, rows);
+    let workbook = import_xlsx_with(&bytes, &ImportOptions::default()).unwrap();
+    assert_eq!(workbook.sheets[0].layout.rows_above_header, 0);
+    assert_eq!(workbook.sheets[0].rows[0], pair);
+    assert!(workbook.ledger.iter().any(|finding| {
+        finding.code == "invalid_header" && finding.location == "Invoice!B1" && finding.blocking
+    }));
+}
+
+#[test]
 fn household_totals_are_summary_rows_not_blockers() {
     let workbook = import_xlsx_with(&household(), &ImportOptions::default()).unwrap();
     assert_eq!(workbook.sheets.len(), 3);

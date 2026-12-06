@@ -379,6 +379,47 @@ fn invoice_reopens_after_clearing_data_columns() {
 }
 
 #[test]
+fn invoice_reopens_after_clearing_its_last_amount() {
+    use invoice_metadata::{number, text, xlsx};
+
+    let original = xlsx(
+        2,
+        vec![
+            vec![text("Invoice title")],
+            vec![text("Date"), text("2026-12-04")],
+            vec![],
+            vec![text("Item"), text("Amount")],
+            vec![text("Paper"), number(12.0)],
+        ],
+    );
+    let source = import_xlsx(&original).unwrap();
+    let (mut host, opened, _) = open(&original, &source.sheets, false);
+    let ids = &opened["metadata"]["sheets"][0];
+    ok(&host.request(&serde_json::to_vec(&json!({
+        "type":"edit_cells", "expected_revision":"resident/0",
+        "edits":[{"target":{"entity":ids["rows"][0]["entity_id"], "field":ids["columns"][1]["field_id"]},
+            "input":{"kind":"clear"}}]
+    })).unwrap()));
+    let expected = ok(&host.observe_occurrence());
+    let saved = send(
+        &mut host,
+        &json!({"type":"export_xlsx_overwrite", "expected":expected}),
+        &[],
+    );
+    ok(&saved.reply);
+
+    let reopened = import_xlsx(&saved.bytes.unwrap()).unwrap();
+    assert!(
+        reopened.ledger.iter().all(|finding| !finding.blocking),
+        "{:?}",
+        reopened.ledger
+    );
+    let sheet = &reopened.sheets[0];
+    assert_eq!(sheet.layout.rows_above_header, 3);
+    assert_eq!(sheet.rows, [vec![text("Paper"), SourceCell::default()]]);
+}
+
+#[test]
 fn xlsx_overwrite_keeps_note_and_chart_parts_byte_intact() {
     for (original, _) in NOTES_AND_CHART {
         let (column, text, saved) = edit_and_save(original);
