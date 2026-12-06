@@ -262,8 +262,6 @@ impl DocumentV2 {
     pub(crate) fn into_semantic(self) -> Result<Document, CodecError> {
         self.validate()?;
         Ok(Document {
-            id: DocumentId::from(self.id),
-            title: self.title,
             schemas: self
                 .schemas
                 .into_iter()
@@ -274,7 +272,7 @@ impl DocumentV2 {
                 .into_iter()
                 .map(|(id, entity)| Ok((EntityId::from(id), entity.into_semantic()?)))
                 .collect::<Result<_, CodecError>>()?,
-            keyed_grouped_sum_definitions: BTreeMap::new(),
+            ..Document::empty(DocumentId::from(self.id), self.title)
         })
     }
 }

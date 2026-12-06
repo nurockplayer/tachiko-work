@@ -58,6 +58,7 @@ fn balance_document(damage: f64, attack_interval: f64) -> Document {
                 ]),
             },
         )]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

@@ -74,6 +74,7 @@ pub fn document() -> Document {
                 4.0,
             ),
         ]),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

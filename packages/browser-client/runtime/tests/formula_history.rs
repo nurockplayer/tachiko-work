@@ -309,6 +309,7 @@ fn calculated_number(runtime: &mut DesignerRuntime, revision: u32, target: &str)
 fn formula(runtime: &mut DesignerRuntime, revision: u32, source: &str) {
     runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: format!("resident/{revision}"),
             target: "r1.n".into(),
             source: source.to_owned(),
@@ -323,6 +324,7 @@ fn rejected_formula_type_mismatch_leaves_history_unchanged() {
     let before = runtime.export_project("resident/0").unwrap().bytes;
     let error = runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/0".to_owned(),
             target: "r1.label".into(),
             source: "1".to_owned(),
@@ -349,6 +351,7 @@ fn formula_inverse_refreshes_dependent_calculations_and_invalidation() {
     let mut runtime = fixture();
     let DesignerResponse::Published(applied) = runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/0".to_owned(),
             target: "r1.n".into(),
             source: "[r1.source] + 1".to_owned(),
@@ -527,6 +530,7 @@ fn rejected_formula_update_preserves_the_existing_formula_history_directions() {
     let before = runtime.export_project("resident/3").unwrap().bytes;
     let error = runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/3".to_owned(),
             target: "r1.n".into(),
             source: "[missing.n] + 1".to_owned(),
@@ -583,6 +587,7 @@ fn stale_and_no_change_formula_attempts_preserve_existing_history_directions() {
 
     let stale = runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/2".to_owned(),
             target: "r1.n".into(),
             source: "5".to_owned(),
@@ -595,6 +600,7 @@ fn stale_and_no_change_formula_attempts_preserve_existing_history_directions() {
 
     let no_change = runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/3".to_owned(),
             target: "r1.n".into(),
             source: "3".to_owned(),

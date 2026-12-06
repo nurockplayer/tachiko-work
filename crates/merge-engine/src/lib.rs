@@ -500,6 +500,7 @@ fn merge_supported(base: &Document, ours: &Document, theirs: &Document) -> Merge
             title,
             schemas,
             entities,
+            authored_formulas: BTreeMap::new(),
             keyed_grouped_sum_definitions: base.keyed_grouped_sum_definitions.clone(),
         },
         unmaterialized_fields,

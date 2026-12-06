@@ -636,6 +636,7 @@ fn imported_workbook_xlsx_preserves_column_anchors() {
         };
         let DesignerResponse::Published(published) = runtime
             .handle(DesignerRequest::FormulaUpdate {
+                authored: None,
                 expected_revision: "resident/0".into(),
                 target: target.clone(),
                 source: source_formula.into(),
@@ -1683,6 +1684,7 @@ fn conditional_formula_runtime_exports_excel_functions_and_comparisons() {
     let formula_source = "IF(AND([sheet_1_row_1.column_1]>7,OR([sheet_1_row_1.column_1]<20,[sheet_1_row_1.column_1]=10),NOT(ISBLANK([sheet_1_row_1.column_1]))),ROUND([sheet_1_row_1.column_1]*50%,0),0)".to_owned();
     runtime
         .handle(DesignerRequest::FormulaUpdate {
+            authored: None,
             expected_revision: "resident/0".into(),
             target: tachiko_designer_runtime::FieldTarget {
                 entity: result.entity_id.clone(),
@@ -2216,6 +2218,7 @@ fn export_judges_a_text_cell_criterion_by_its_content() {
         let (mut runtime, imported) = import_workbook(&workbook, &selection, OCCURRENCE).unwrap();
         let DesignerResponse::Published(published) = runtime
             .handle(DesignerRequest::FormulaUpdate {
+                authored: None,
                 expected_revision: "resident/0".into(),
                 target: FieldTarget {
                     entity: imported.metadata.sheets[0].rows[0].entity_id.clone(),
@@ -2450,6 +2453,7 @@ fn export_refuses_a_number_criterion_over_a_date_column() {
         let (mut runtime, imported) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
         let DesignerResponse::Published(published) = runtime
             .handle(DesignerRequest::FormulaUpdate {
+                authored: None,
                 expected_revision: "resident/0".into(),
                 target: FieldTarget {
                     entity: imported.metadata.sheets[0].rows[0].entity_id.clone(),
@@ -2548,6 +2552,7 @@ fn import_binds_the_same_document_as_per_formula_updates() {
     for (column, source) in sources {
         let DesignerResponse::Published(published) = reference
             .handle(DesignerRequest::FormulaUpdate {
+                authored: None,
                 expected_revision: revision,
                 target: FieldTarget {
                     entity: row.entity_id.clone(),
@@ -3104,6 +3109,7 @@ fn optional_date_formulas_round_trip_with_blank_and_filled_rows() {
     for row in &imported.metadata.sheets[0].rows {
         let DesignerResponse::Published(published) = runtime
             .handle(DesignerRequest::FormulaUpdate {
+                authored: None,
                 expected_revision: revision,
                 target: FieldTarget {
                     entity: row.entity_id.clone(),
@@ -3632,6 +3638,7 @@ fn blank_optional_lookup_keys_fail_outside_ifna_and_round_trip_inside_iferror() 
     source.sheets[0].rows[0][0].value = SourceValue::Empty;
     let (mut runtime, imported) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
     let revision = if let DesignerResponse::Published(published) = runtime.handle(DesignerRequest::FormulaUpdate {
+        authored: None,
         expected_revision: "resident/0".into(),
         target: FieldTarget {
             entity: imported.metadata.sheets[0].rows[0].entity_id.clone(),
@@ -3727,6 +3734,7 @@ fn lookup_export_omits_the_blank_guard_for_a_key_already_proved_present() {
     let (source, selection) = lookup_workbook([None, None, None]);
     let (mut runtime, imported) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
     let DesignerResponse::Published(published) = runtime.handle(DesignerRequest::FormulaUpdate {
+        authored: None,
         expected_revision: "resident/0".into(),
         target: FieldTarget {
             entity: imported.metadata.sheets[0].rows[0].entity_id.clone(),

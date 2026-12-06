@@ -15,7 +15,7 @@ branches	crates/storage/src/roproj/v3.rs	write_expression	42
 branches	crates/storage/src/roproj/v3.rs	write_schema	14
 depth	crates/storage/src/roproj/v3.rs	validate_semantic_expression_limits	4
 depth	crates/storage/src/roproj/v3.rs	write_constraint	4
-file	crates/storage/src/roproj/v3.rs		2787
+file	crates/storage/src/roproj/v3.rs		2777
 reason	crates/storage/src/roproj/v3.rs	<ExpressionV3>::from_semantic allow(clippy::too_many_lines)	1
 reason	crates/storage/src/roproj/v3.rs	<ExpressionV3>::validate_ids_and_limits allow(clippy::too_many_lines)	1
 reason	crates/storage/src/roproj/v3.rs	deserialize_round_digits allow(clippy::cast_possible_truncation,clippy::cast_sign_loss)	1

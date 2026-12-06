@@ -1,4 +1,6 @@
+mod document;
 mod expression_children;
+pub use document::Document;
 mod range_aggregate;
 pub use range_aggregate::{
     MAX_STORED_ROW, RangeAggregateFunction, compare_row_order, valid_row_span,
@@ -16,7 +18,7 @@ use std::{
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
-use crate::{KeyedGroupedSumDefinition, KeyedGroupedSumDefinitionId, NumberFormat};
+use crate::NumberFormat;
 
 macro_rules! text_newtype {
     ($name:ident) => {
@@ -382,47 +384,6 @@ fn decimal_component(bytes: &[u8]) -> u16 {
     bytes
         .iter()
         .fold(0_u16, |value, byte| value * 10 + u16::from(byte - b'0'))
-}
-
-#[derive(Debug, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Document {
-    pub id: DocumentId,
-    pub title: String,
-    pub schemas: BTreeMap<SchemaId, Schema>,
-    pub entities: BTreeMap<EntityId, Entity>,
-    #[serde(default)]
-    pub keyed_grouped_sum_definitions:
-        BTreeMap<KeyedGroupedSumDefinitionId, KeyedGroupedSumDefinition>,
-}
-
-impl Document {
-    #[must_use]
-    pub fn empty(id: impl Into<DocumentId>, title: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            title: title.into(),
-            schemas: BTreeMap::new(),
-            entities: BTreeMap::new(),
-            keyed_grouped_sum_definitions: BTreeMap::new(),
-        }
-    }
-}
-
-// The manual implementation only adds an instrumentation hook. Semantics are
-// identical to the derived `Clone`; the hook is an empty inline call unless the
-// `capacity-instrumentation` feature is enabled.
-impl Clone for Document {
-    fn clone(&self) -> Self {
-        crate::instrumentation::record_document_clone();
-        Self {
-            id: self.id.clone(),
-            title: self.title.clone(),
-            schemas: self.schemas.clone(),
-            entities: self.entities.clone(),
-            keyed_grouped_sum_definitions: self.keyed_grouped_sum_definitions.clone(),
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

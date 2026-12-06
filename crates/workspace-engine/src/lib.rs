@@ -67,6 +67,8 @@ pub mod analysis_operations;
 pub mod capability_discovery;
 pub mod formula_operations;
 mod formula_projection;
+mod formula_value;
+use formula_value::remove_field_value;
 pub mod keyed_grouped_sum_operations;
 pub mod patch_lifecycle;
 pub mod resident_session;
@@ -2318,6 +2320,7 @@ fn install_checked_field_value(
         })?
         .fields
         .insert(field.field.clone(), value.clone());
+    candidate.set_authored_formula(field, None);
     Ok(())
 }
 
@@ -2359,18 +2362,6 @@ fn check_unset_field_candidate(
     }
     planning.preflight(document)?;
     Ok(true)
-}
-
-fn remove_field_value(candidate: &mut Document, field: &FieldRef) -> Result<(), WorkspaceError> {
-    candidate
-        .entities
-        .get_mut(&field.entity)
-        .ok_or_else(|| WorkspaceError::MissingEntityId {
-            entity: field.entity.clone(),
-        })?
-        .fields
-        .remove(&field.field);
-    Ok(())
 }
 
 /// Classify one existing semantic value without exposing its payload.
@@ -2565,6 +2556,7 @@ fn insert_restored_value(
         })?
         .fields
         .insert(field.field.clone(), value);
+    candidate.set_authored_formula(field, None);
     Ok(())
 }
 
@@ -3740,6 +3732,7 @@ fn game_balance_document(
         title,
         schemas,
         entities,
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     })
 }

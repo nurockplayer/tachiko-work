@@ -507,6 +507,7 @@ pub fn synthetic_document(entity_count: usize) -> Result<Document, SpikeError> {
     let document = Document {
         id: DocumentId::from("synthetic-document-id"),
         title: format!("Issue 26 synthetic {entity_count}"),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
         schemas,
         entities,

@@ -886,6 +886,7 @@ fn capacity_formula_count_sweep() {
             let ((), sample) = observe(|| {
                 let response = runtime
                     .handle(DesignerRequest::FormulaUpdate {
+                        authored: None,
                         expected_revision: revision.clone(),
                         target: target.clone(),
                         source: source.clone(),
@@ -1685,6 +1686,7 @@ fn wb_fill_9999() {
     };
     let mut resident = Some(runtime);
     let update = DesignerRequest::FormulaUpdate {
+        authored: None,
         expected_revision: resident
             .as_ref()
             .expect("the runtime is resident")

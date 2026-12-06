@@ -1,4 +1,4 @@
-import type { A1Translation, RenderA1FormulaInput, TranslateA1FormulaInput } from "./protocol.ts";
+import type { A1Translation, AuthoredFormulaInput, RenderA1FormulaInput, TranslateA1FormulaInput } from "./protocol.ts";
 import type { CleanupOperation, CleanupPreview, ImportedProjection, ImportedWindowProjection, ImportOptions, ImportSelection, InteropMetadata, NativeBudgetExportPresentation, NativeTrackerExportPresentation, SourceWorkbook, SpreadsheetExport, SpreadsheetFormat } from "./interop-protocol.ts";
 import type {
   FormulaCopy,
@@ -237,6 +237,7 @@ export interface DesignerClient {
     expectedRevision: string,
     target: FieldTarget,
     source: string,
+    authored?: AuthoredFormulaInput,
   ): Promise<PublicationProjection>;
   createKeyedGroupedSum?(expectedRevision: string, definition: KeyedGroupedSumDefinitionInput): Promise<KeyedGroupedSumPublishedProjection>;
   queryKeyedGroupedSum?(definitionId: string): Promise<KeyedGroupedSumProjection>;

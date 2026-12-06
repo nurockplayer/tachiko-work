@@ -81,6 +81,7 @@ fn document() -> Document {
             .map(|schema| (schema.id.clone(), schema))
             .collect(),
         entities: rows.into_iter().map(|row| (row.id.clone(), row)).collect(),
+        authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

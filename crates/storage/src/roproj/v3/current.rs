@@ -1,8 +1,9 @@
 use super::{
     CanonicalRoProjectV3, CanonicalRoProjectV3AdmissionError, Document, Expression, FormatError,
-    PresentationStore, ROPROJ_V3_FORMAT_VERSION, ROPROJ_V4_FORMAT_VERSION, Value,
-    decode_presentation, decode_with_limit, encode_presented, invalid_representation,
-    presentation_error, validate_presentation,
+    PresentationStore, ROPROJ_V3_FORMAT_VERSION, ROPROJ_V3_MAX_JSON_NESTING, ROPROJ_V3_PATHS,
+    ROPROJ_V4_FORMAT_VERSION, Value, VersionToken, decode_presentation, decode_with_limit,
+    deserialize_roproj, encode_presented, inspect_roproj, invalid_representation,
+    map_frontend_error, presentation_error, utf8, validate_presentation,
 };
 use crate::number_format::{document_uses_time, is_time};
 
@@ -76,7 +77,10 @@ fn presentation_uses_time(store: &PresentationStore) -> bool {
 /// Lowest project format that can preserve the document without presentation.
 #[must_use]
 pub fn document_version(document: &Document) -> u32 {
-    if document_uses_time(document) || uses_v4_expressions(document) {
+    if !document.authored_formulas.is_empty()
+        || document_uses_time(document)
+        || uses_v4_expressions(document)
+    {
         ROPROJ_V4_FORMAT_VERSION
     } else {
         ROPROJ_V3_FORMAT_VERSION
@@ -119,6 +123,7 @@ pub(super) fn check_document_version(document: &Document, version: u32) -> Resul
     if version >= ROPROJ_V4_FORMAT_VERSION {
         return Ok(());
     }
+    crate::reject_authored_formulas(document)?;
     if document_uses_time(document) {
         return Err(FormatError::UnsupportedTimeFormat);
     }
@@ -143,5 +148,35 @@ impl CanonicalRoProjectV3 {
                 message: format!("invalid keyed grouped-sum definition: {error}"),
             }
         })
+    }
+}
+
+pub(crate) fn manifest_version(bytes: &[u8]) -> Result<u32, FormatError> {
+    let path = ROPROJ_V3_PATHS[0];
+    let source = utf8(path, bytes)?;
+    let inspection = inspect_roproj(source, ROPROJ_V3_MAX_JSON_NESTING)
+        .map_err(|error| map_frontend_error(path, error))?;
+    let value: serde_json::Value = deserialize_roproj(path, source)?;
+    let object = value
+        .as_object()
+        .ok_or(FormatError::RoProjectFormatMalformed)?;
+    match object.get("format") {
+        None => return Err(FormatError::RoProjectFormatMissing),
+        Some(serde_json::Value::String(format)) if format == "tachiko.roproj" => {}
+        Some(_) => return Err(FormatError::RoProjectFormatMalformed),
+    }
+    match inspection.version {
+        None => Err(FormatError::RoProjectVersionMissing),
+        Some(VersionToken::Unsigned(version)) => {
+            let version = version
+                .parse::<u32>()
+                .map_err(|_| FormatError::RoProjectVersionMalformed)?;
+            if version == 0 {
+                Err(FormatError::RoProjectVersionMalformed)
+            } else {
+                Ok(version)
+            }
+        }
+        Some(VersionToken::Other) => Err(FormatError::RoProjectVersionMalformed),
     }
 }

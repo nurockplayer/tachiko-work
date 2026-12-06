@@ -338,12 +338,7 @@ struct UnorderedRoProjectV1 {
 /// Returns [`FormatError::InvalidDocument`] when semantic validation fails or
 /// [`FormatError::Json`] when canonical JSON string encoding fails.
 pub fn encode(document: &Document) -> Result<CanonicalRoProjectV1, FormatError> {
-    super::super::reject_row_ranks(document)?;
-    super::super::reject_display_names(document)?;
-    super::super::reject_field_constraints(document)?;
-    super::super::reject_number_formats(document)?;
-    super::super::reject_date_formats(document)?;
-    super::super::reject_field_orders(document)?;
+    super::super::reject_legacy_project_facets(document)?;
     if !document.keyed_grouped_sum_definitions.is_empty() {
         return invalid_representation(
             "saved keyed grouped-sum definitions require .roproj/v2".to_owned(),
@@ -429,11 +424,12 @@ fn decode_unvalidated(tree: &CanonicalRoProjectV1) -> Result<Document, FormatErr
     let schemas = schemas_into_semantic(schemas)?;
     let entities = decode_entities(tree)?;
     let document = Document {
-        id: DocumentId::from(manifest.document.id),
-        title: manifest.document.title,
         schemas,
         entities,
-        keyed_grouped_sum_definitions: BTreeMap::new(),
+        ..Document::empty(
+            DocumentId::from(manifest.document.id),
+            manifest.document.title,
+        )
     };
     Ok(document)
 }
@@ -618,11 +614,12 @@ impl UnorderedRoProjectV1 {
             })
             .collect::<Result<_, FormatError>>()?;
         Ok(Document {
-            id: DocumentId::from(self.manifest.document.id),
-            title: self.manifest.document.title,
             schemas,
             entities,
-            keyed_grouped_sum_definitions: BTreeMap::new(),
+            ..Document::empty(
+                DocumentId::from(self.manifest.document.id),
+                self.manifest.document.title,
+            )
         })
     }
 }
