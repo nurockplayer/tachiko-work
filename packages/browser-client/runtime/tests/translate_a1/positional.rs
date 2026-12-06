@@ -218,12 +218,27 @@ fn insert(runtime: &mut Option<DesignerRuntime>, before: Option<&str>, number: &
 
 #[test]
 fn recommitting_a_whole_column_lookup_keeps_appended_rows_visible() {
+    assert_lookup_recommit(
+        "LOOKUP(999,[items.qty:column],[items.price:column],42)",
+        47.0,
+    );
+}
+
+#[test]
+fn recommitting_a_full_height_positional_lookup_excludes_appended_rows() {
+    assert_lookup_recommit(
+        "LOOKUP(999,[items.qty:column:1:3],[items.price:column:1:3],42)",
+        42.0,
+    );
+}
+
+fn assert_lookup_recommit(source: &str, expected: f64) {
     let mut runtime = Some(runtime(fixture_document()));
     checked(
         &mut runtime,
         json!({
             "type": "formula_update", "target": {"entity": "r2", "field": "total"},
-            "source": "LOOKUP(999,[items.qty:column],[items.price:column],42)",
+            "source": source,
         }),
     );
     let stored = rows(&mut runtime, &json!({}));
@@ -254,7 +269,7 @@ fn recommitting_a_whole_column_lookup_keeps_appended_rows_visible() {
     );
     assert_eq!(
         field_value(&mut runtime, "r2")["value"].as_f64(),
-        Some(47.0)
+        Some(expected)
     );
     assert_eq!(recommit["error"]["code"], "no_change", "{recommit}");
 }
