@@ -40,6 +40,7 @@ impl Grid {
 
     fn input(&self, text: &str) -> TranslateA1FormulaInput {
         let table = self.runtime.query_table(&self.collection).unwrap();
+        let schema = &self.runtime.session.document().schemas[table.collection.id.as_str()];
         TranslateA1FormulaInput {
             expected_revision: self.runtime.current_revision().into(),
             collection_id: table.collection.id,
@@ -47,7 +48,7 @@ impl Grid {
             target_field_id: table.columns.last().unwrap().id.clone(),
             text: text.into(),
             geometry: A1GeometryInput {
-                header_row: 0,
+                header_row: usize::from(!schema.headerless),
                 rows: table.rows.into_iter().map(|row| row.id).collect(),
                 columns: table.columns.into_iter().map(|column| column.id).collect(),
                 sheets: BTreeMap::new(),
@@ -102,6 +103,80 @@ impl Grid {
         .unwrap();
         self.runtime.handle(request).unwrap();
     }
+}
+
+#[test]
+fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
+    use crate::interop_adapter::{
+        CellStyle, SourceCell, SourceColumn, SourceLayout, SourceSheet, SourceValue,
+        SourceWorkbook, export_xlsx, import_xlsx,
+    };
+    use crate::{ImportFieldType, ImportSelection, import_workbook};
+    use tachiko_workspace_engine::{Expression, FieldRef, Value};
+
+    let number = |value, formula: Option<&str>| SourceCell {
+        value: SourceValue::Number { value },
+        style: CellStyle::default(),
+        formula: formula.map(str::to_owned),
+    };
+    let workbook = SourceWorkbook {
+        sheets: vec![SourceSheet {
+            name: "Grid".into(),
+            has_header: true,
+            columns: ["Key", "Price", "Result"]
+                .map(|name| SourceColumn {
+                    name: name.into(),
+                    width: None,
+                    number_format: None,
+                })
+                .to_vec(),
+            rows: vec![
+                vec![number(1.0, None), number(10.0, None), number(0.0, None)],
+                vec![number(2.0, None), number(20.0, None), number(0.0, None)],
+                vec![
+                    number(3.0, None),
+                    number(30.0, None),
+                    number(20.0, Some("=VLOOKUP(2,A2:B4,2,FALSE)")),
+                ],
+            ],
+            layout: SourceLayout::default(),
+        }],
+        ledger: vec![],
+    };
+    let source = import_xlsx(&export_xlsx(&workbook).unwrap()).unwrap();
+    let selection = ImportSelection {
+        column_types: vec![vec![ImportFieldType::Number; 3]],
+        extra_columns: vec![vec![]],
+    };
+    let (runtime, imported) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
+    let mut grid = Grid {
+        runtime,
+        collection: imported.opened.table.collection.key,
+    };
+    let input = grid.input("");
+    let target = FieldRef::new(input.row_entity_id, input.target_field_id);
+    let document = grid.runtime.session.document();
+    let stored = document.entities[&target.entity].fields[&target.field].clone();
+    assert!(matches!(
+        stored,
+        Value::Formula(Expression::Lookup {
+            rows: Some((1, 3)),
+            ..
+        })
+    ));
+    let displayed = grid.editable();
+
+    grid.update(&displayed, &displayed).unwrap();
+
+    let document = grid.runtime.session.document();
+    assert_eq!(
+        document.entities[&target.entity].fields[&target.field],
+        stored
+    );
+    assert_eq!(
+        document.authored_formula(&target),
+        displayed.strip_prefix('=')
+    );
 }
 
 #[test]
