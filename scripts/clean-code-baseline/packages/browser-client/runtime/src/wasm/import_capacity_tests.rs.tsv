@@ -1,3 +1,0 @@
-rule	path	item	ceiling
-reason	packages/browser-client/runtime/src/wasm/import_capacity_tests.rs	source_xlsx allow(clippy::format_push_string)	1
-reason	packages/browser-client/runtime/src/wasm/import_capacity_tests.rs	working_xlsx allow(clippy::format_push_string)	1
