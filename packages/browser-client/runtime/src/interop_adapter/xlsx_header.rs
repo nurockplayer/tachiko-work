@@ -1,7 +1,7 @@
 use super::{
-    CellStyle, MAX_DETECTED_ROWS_ABOVE_HEADER, MAX_NATIVE_TABLES_COLUMNS, Result, SourceCell,
-    SourceValue, Xml, column_aggregate, coordinate, fail, numeric_column, present, summary_cells,
-    title_or_blank, xlsx_layout_row,
+    CellStyle, InteropError, MAX_DETECTED_ROWS_ABOVE_HEADER, MAX_NATIVE_TABLES_COLUMNS, Result,
+    SourceCell, SourceValue, Xml, cell_value, column_aggregate, coordinate, fail, numeric_column,
+    present, summary_cells, title_or_blank,
 };
 
 pub(super) fn rows_above_header(
@@ -114,7 +114,7 @@ fn xlsx_row_index(row: &Xml) -> Result<usize> {
     Ok(index)
 }
 
-fn xlsx_layout_row(
+pub(super) fn xlsx_layout_row(
     row: &Xml,
     styles: &[CellStyle],
     shared: &[Result<String>],

@@ -8,7 +8,7 @@ use grid_visibility::{
     column_grid, data_row_visibility, hidden_attribute, inventory_grid_attributes,
     inventory_hidden, visibility_finding, write_grid_columns,
 };
-use xlsx_header::{rows_above_header, xlsx_attempted_data_rows};
+use xlsx_header::{rows_above_header, xlsx_attempted_data_rows, xlsx_layout_row};
 
 use crate::interop_document::quoted_sheet_name;
 use quick_xml::{
