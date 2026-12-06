@@ -75,6 +75,7 @@ impl<'a> CopyReferences<'a> {
                 key_column,
                 result_column,
                 if_missing,
+                ..
             } => self.lookup(key, [key_column, result_column], if_missing.as_deref_mut()),
             _ => {
                 for child in expression.children_mut() {

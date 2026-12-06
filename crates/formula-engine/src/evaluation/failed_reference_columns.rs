@@ -37,19 +37,28 @@ impl<V: ValueStore> Evaluation<'_, V> {
         operands: LookupOperands<'a>,
         pending: &mut Vec<&'a Expression>,
         references: &mut BTreeSet<FieldRef>,
+        is_failed: impl Fn(&FieldRef) -> bool,
     ) {
         let LookupOperands {
             key,
             key_column,
             result_column,
             if_missing,
+            rows,
         } = operands;
         pending.push(key);
         for column in [key_column, result_column] {
-            references.extend(self.columns.entry(column).first_failed.iter().cloned());
+            if let Some((first, last)) = rows {
+                references.extend(
+                    crate::range_aggregate::cells(self.document, column, first, last)
+                        .find(&is_failed),
+                );
+            } else {
+                references.extend(self.columns.entry(column).first_failed.iter().cloned());
+            }
         }
         if let Some(value) = if_missing {
-            if matches!(self.lookup_row(key, key_column), Ok(None)) {
+            if matches!(self.lookup_row(key, key_column, rows), Ok(None)) {
                 pending.push(value);
             }
         }

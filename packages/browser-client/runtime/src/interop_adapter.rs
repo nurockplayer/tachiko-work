@@ -4982,146 +4982,9 @@ fn admitted_aggregate(
     numeric_column(rows, column)
 }
 
-pub(super) fn positional_range_argument(
-    argument: &str,
-    current: usize,
-    sheets: &[SourceSheet],
-) -> Option<(usize, u32, u32)> {
-    use super::interop_document::{qualified_a1_range, stored_a1_span, vertical_a1_range};
-    let (name, range) = qualified_a1_range(argument);
-    let source = &sheets[current];
-    let (column, first, last) = vertical_a1_range(range)?;
-    if name.is_some_and(|name| !source.name.eq_ignore_ascii_case(&name))
-        || column >= source.columns.len()
-        || last >= tachiko_workspace_engine::MAX_STORED_ROW as usize
-    {
-        return None;
-    }
-    if source
-        .layout
-        .summary_row
-        .as_ref()
-        .is_some_and(|row| last + 1 >= row.row as usize)
-    {
-        return None;
-    }
-    let header = source.layout.rows_above_header as usize + usize::from(source.has_header);
-    let (first, last) = stored_a1_span(first, last, header)?;
-    Some((column, first, last))
-}
-
-fn lookup_value_type(value: &SourceValue) -> Option<tachiko_workspace_engine::FieldType> {
-    use tachiko_workspace_engine::FieldType;
-    match value {
-        SourceValue::Empty => None,
-        SourceValue::Text { value } if value.is_empty() => None,
-        SourceValue::Text { .. } => Some(FieldType::Text),
-        SourceValue::Number { .. } => Some(FieldType::Number),
-        SourceValue::Date { .. } => Some(FieldType::Date),
-        SourceValue::Boolean { .. } => Some(FieldType::Boolean),
-    }
-}
-
-/// Admit literal matching only where the source values have the same meaning.
-fn lookup_admission(
-    name: &str,
-    argument: &str,
-    current: usize,
-    sheets: &[SourceSheet],
-    numeric_columns: &[Vec<bool>],
-) -> FormulaAdmission {
-    const REASON: &str = "lookup requires exact-match arguments, whole data columns of one table, numeric results, a filled key of the key column's type, and no unescaped VLOOKUP/MATCH wildcards";
-    let admitted = || -> Option<()> {
-        let call = lookup_call(name, argument)?;
-        let (sheet, keys, first, last) =
-            whole_column_argument(&call.keys, current, sheets, numeric_columns, false)?;
-        let (result_sheet, _, result_first, result_last) =
-            whole_column_argument(&call.results, current, sheets, numeric_columns, true)?;
-        if (sheet, first, last) != (result_sheet, result_first, result_last)
-            || last + 1 - first != sheets[sheet].rows.len()
-        {
-            return None;
-        }
-        if let Some(end) = &call.range_end {
-            let (end_sheet, _, end_first, end_last) =
-                whole_column_argument(end, current, sheets, numeric_columns, false)?;
-            if (end_sheet, end_first, end_last) != (sheet, first, last) {
-                return None;
-            }
-        }
-        let (key, guarded, escaped) = lookup_key(call.key);
-        let wildcard = |value: &SourceValue| matches!(value, SourceValue::Text { value } if value.contains(['*', '?', '~']));
-        let column_type = sheets[sheet]
-            .rows
-            .iter()
-            .filter_map(|row| row.get(keys))
-            .find_map(|cell| lookup_value_type(&cell.value));
-        if escaped && column_type != Some(tachiko_workspace_engine::FieldType::Text) {
-            return None;
-        }
-        let key_type = if let Some((key_sheet, column, row)) = criterion_cell(key, current, sheets)
-        {
-            let source = &sheets[key_sheet];
-            let above = usize::try_from(source.layout.rows_above_header).ok()?;
-            let row = row.checked_sub(above + 1 + usize::from(source.has_header))?;
-            let value = &source.rows.get(row)?.get(column)?.value;
-            if call.wildcards && !escaped && wildcard(value) {
-                return None;
-            }
-            let kind = lookup_value_type(value);
-            if kind.is_none() && !guarded {
-                return None;
-            }
-            kind.or_else(|| {
-                source
-                    .rows
-                    .iter()
-                    .filter_map(|row| row.get(column))
-                    .find_map(|cell| lookup_value_type(&cell.value))
-            })
-            .or_else(|| guarded.then(|| column_type.clone()).flatten())
-        } else {
-            // A non-reference key must be a Number expression. Translation
-            // and binding validate its syntax and operands at the typed boundary.
-            if criterion_literal(key)
-                || key.is_empty()
-                || !matches!(
-                    formula_admission(key, current, sheets, numeric_columns),
-                    FormulaAdmission::Admitted
-                )
-            {
-                return None;
-            }
-            Some(tachiko_workspace_engine::FieldType::Number)
-        };
-        if key_type != column_type {
-            return None;
-        }
-        for row in &sheets[sheet].rows {
-            if let Some(cell) = row.get(keys) {
-                if lookup_value_type(&cell.value).is_some_and(|kind| Some(kind) != column_type)
-                    || call.wildcards && !escaped && wildcard(&cell.value)
-                {
-                    return None;
-                }
-            }
-        }
-        if let Some(fallback) = call.if_missing {
-            if !matches!(
-                formula_admission(fallback, current, sheets, numeric_columns),
-                FormulaAdmission::Admitted
-            ) {
-                return None;
-            }
-        }
-        Some(())
-    };
-    if admitted().is_some() {
-        FormulaAdmission::Admitted
-    } else {
-        FormulaAdmission::Refused(Some(REASON))
-    }
-}
+mod lookup_ranges;
+use lookup_ranges::lookup_admission;
+pub(super) use lookup_ranges::{data_range_argument, positional_range_argument};
 
 /// Admit date calls only when their source operands have Excel-compatible values.
 fn date_admission(
@@ -5388,7 +5251,7 @@ fn refuse_foreign_aggregates(sheets: &mut [SourceSheet], ledger: &mut Vec<Fideli
     }
 }
 
-const ADMITTED_FORMULAS: &str = "Tachiko calculates numeric arithmetic, comparisons, binary MIN/MAX, IF, AND, OR, NOT, ROUND, ISBLANK, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUM, AVERAGE, COUNT, MIN or MAX over a supported partial vertical range, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX/MATCH over whole columns with numeric results (IFNA supplies a missing-key fallback)";
+const ADMITTED_FORMULAS: &str = "Tachiko calculates numeric arithmetic, comparisons, binary MIN/MAX, IF, AND, OR, NOT, ROUND, ISBLANK, YEAR, MONTH, DAY, WEEKDAY, DAYS, SUM, AVERAGE or COUNT over one whole column, SUM, AVERAGE, COUNT, MIN or MAX over a supported partial vertical range, SUMIF, SUMIFS, AVERAGEIF, AVERAGEIFS, COUNTIF or COUNTIFS over whole columns with written number or blank criteria or a cell reference, and exact VLOOKUP, XLOOKUP or INDEX/MATCH over aligned data ranges with numeric results (IFNA supplies a missing-key fallback)";
 
 /// A formula Tachiko does not calculate keeps Excel's last calculated value as
 /// a plain value, with the original formula named in the finding. Without a

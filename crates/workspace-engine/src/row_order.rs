@@ -65,7 +65,7 @@ fn has_positional_reader(document: &Document, schema: &SchemaId) -> bool {
         .flat_map(|entity| entity.fields.values())
         .any(|value| {
             matches!(value, tachiko_semantic_core::Value::Formula(expression)
-            if expression.range_uses().iter().any(|(column, _, _, _)| column.schema == *schema))
+            if expression.positional_columns().iter().any(|(column, _, _)| column.schema == *schema))
         })
 }
 

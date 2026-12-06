@@ -54,6 +54,36 @@ pub fn compare_row_order(left: &Entity, right: &Entity) -> Ordering {
 }
 
 impl Expression {
+    /// Columns read over a finite span in stored row order.
+    #[must_use]
+    pub fn positional_columns(&self) -> Vec<(&ColumnRef, u32, u32)> {
+        let mut ranges = Vec::new();
+        let mut pending = vec![self];
+        while let Some(node) = pending.pop() {
+            match node {
+                Self::RangeAggregate {
+                    column,
+                    first_row,
+                    last_row,
+                    ..
+                } => {
+                    ranges.push((column, *first_row, *last_row));
+                }
+                Self::Lookup {
+                    key_column,
+                    result_column,
+                    rows: Some((first, last)),
+                    ..
+                } => {
+                    ranges.extend([(key_column, *first, *last), (result_column, *first, *last)]);
+                }
+                _ => {}
+            }
+            pending.extend(node.children().into_iter().rev());
+        }
+        ranges
+    }
+
     /// The positional bounds that must be resolved against the current stored order.
     #[must_use]
     pub fn range_uses(&self) -> Vec<(&ColumnRef, u32, u32, RangeAggregateFunction)> {
