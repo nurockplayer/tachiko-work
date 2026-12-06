@@ -2042,6 +2042,56 @@ fn merge_writes_a_merged_document_and_prints_semantic_impact() {
 }
 
 #[test]
+fn merge_refuses_to_drop_authored_formulas_from_portable_inputs() {
+    use tachiko_storage::{encode_roproj_current, publish_portable_package};
+    use tachiko_workspace_engine::PresentationStore;
+
+    let temp = TempDir::new();
+    let base_path = temp.path().join("base.ro");
+    let ours_path = temp.path().join("ours.ro");
+    let theirs_path = temp.path().join("theirs.ro");
+    let merged_path = temp.path().join("merged.ro");
+    let mut base = balance_document(100.0);
+    let field = FieldRef::new("sword", "dps");
+    base.entities.get_mut(&field.entity).unwrap().fields.insert(
+        field.field.clone(),
+        Value::Formula(Expression::Multiply {
+            left: Box::new(Expression::Number(Number::new(2.0).unwrap())),
+            right: Box::new(Expression::Number(Number::new(3.0).unwrap())),
+        }),
+    );
+    base.set_authored_formula(&field, Some("2  *  3".to_owned()));
+    let mut ours = base.clone();
+    ours.entities
+        .get_mut(&field.entity)
+        .unwrap()
+        .fields
+        .insert(FieldId::from("damage"), number(120.0));
+    let theirs = with_attack_interval(base.clone(), 1.0);
+    for (path, document) in [
+        (&base_path, base),
+        (&ours_path, ours),
+        (&theirs_path, theirs),
+    ] {
+        let tree = encode_roproj_current(&document, &PresentationStore::default()).unwrap();
+        publish_portable_package(path, &tree).unwrap();
+    }
+
+    let output = run(&[
+        "merge",
+        base_path.to_str().unwrap(),
+        ours_path.to_str().unwrap(),
+        theirs_path.to_str().unwrap(),
+        "--output",
+        merged_path.to_str().unwrap(),
+    ]);
+
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("authored formula text"));
+    assert!(!merged_path.exists());
+}
+
+#[test]
 fn merge_title_only_change_prints_the_semantic_impact() {
     let temp = TempDir::new();
     let base_path = temp.path().join("base.ro");

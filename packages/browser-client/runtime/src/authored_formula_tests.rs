@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::{
     A1GeometryInput, DesignerRequest, DesignerResponse, DesignerRuntime, FieldTarget,
-    NewTableColumnInput, PresentationStore, RenderA1FormulaInput, RowPosition,
+    NewTableColumnInput, PresentationStore, RenderA1FormulaInput, RowPosition, ScalarEditInput,
     TranslateA1FormulaInput, open_project,
 };
 use serde_json::json;
@@ -170,6 +170,43 @@ fn authored_formula_drops_on_row_insert() {
         .unwrap();
     assert_ne!(grid.editable(), "=A2*2");
     assert!(tachiko_storage::encode_roproj_v3(grid.runtime.session.document()).is_ok());
+}
+
+#[test]
+fn authored_formula_clear_undo_and_redo() {
+    let mut grid = Grid::new(4);
+    grid.update("=A2*2", "=A2  *  2").unwrap();
+    let revision = grid.runtime.current_revision().to_owned();
+    grid.runtime
+        .write_cell_at(&revision, &grid.collection, 4, 5, &ScalarEditInput::Clear)
+        .unwrap();
+    let cleared = grid.runtime.session.document().clone();
+    assert!(cleared.authored_formulas.is_empty());
+    grid.history("undo");
+    assert_eq!(grid.editable(), "=A2  *  2");
+    grid.history("redo");
+    assert_eq!(grid.runtime.session.document(), &cleared);
+}
+
+#[test]
+fn authored_formula_row_insert_undo_and_redo() {
+    let mut grid = Grid::new(4);
+    grid.update("=A2*2", "=A2  *  2").unwrap();
+    let input = grid.input("");
+    let before = RowPosition::Before(input.geometry.rows[0].as_str().into());
+    grid.runtime
+        .insert_row(
+            (Some(&before), 1),
+            &input.expected_revision,
+            &grid.collection,
+            &[],
+        )
+        .unwrap();
+    assert!(grid.runtime.session.document().authored_formulas.is_empty());
+    grid.history("undo");
+    assert_eq!(grid.editable(), "=A2  *  2");
+    grid.history("redo");
+    assert!(grid.runtime.session.document().authored_formulas.is_empty());
 }
 
 #[test]
