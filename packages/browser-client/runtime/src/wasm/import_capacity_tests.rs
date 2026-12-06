@@ -1060,16 +1060,12 @@ fn working_size_plain_tracker_grows_to_twenty_thousand_and_exports() {
     let mut runtime =
         crate::DesignerRuntime::from_document_working_size(document, OCCURRENCE).unwrap();
     let edit = runtime
-        .insert_row(
-            (None, 1),
+        .paste_cells(
             "resident/0",
             "tracker",
-            &[crate::RowInitializer {
-                field: "task".into(),
-                input: crate::ScalarEditInput::Text {
-                    value: "Last task".into(),
-                },
-            }],
+            None,
+            "task",
+            &[vec!["Last task".into(), "1".into(), "false".into()]],
         )
         .unwrap();
     let project = runtime.export_project_v3(&edit.resulting_revision).unwrap();
