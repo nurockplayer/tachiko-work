@@ -1501,9 +1501,12 @@ fn working_size_sparse_csv_ten_thousand_rows() {
         source.push('\n');
     }
     assert_working_success(source.as_bytes(), "csv");
-    source.push_str("10001");
-    source.push_str(&",".repeat(29));
-    source.push('\n');
+    // Plain CSV lists share the 20,000-row working-size limit with export.
+    for row in 10_001..=20_001 {
+        source.push_str(&row.to_string());
+        source.push_str(&",".repeat(29));
+        source.push('\n');
+    }
     assert_working_refusal(source.as_bytes(), "csv", "table_rows");
 }
 
