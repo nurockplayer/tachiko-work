@@ -9,7 +9,7 @@ use grid_visibility::{
     column_grid, data_row_visibility, hidden_attribute, inventory_grid_attributes,
     inventory_hidden, visibility_finding, write_grid_columns,
 };
-use xlsx_header::rows_above_header;
+use xlsx_header::{rows_above_header, xlsx_attempted_data_rows, xlsx_layout_row};
 
 use crate::interop_document::quoted_sheet_name;
 use quick_xml::{
@@ -3635,9 +3635,7 @@ pub(crate) fn import_xlsx_profile(
                 let attempted = xlsx_attempted_data_rows(
                     (data, xml.child("mergeCells")),
                     options.header_rows.get(sheet_index).copied().flatten(),
-                    &styles,
-                    &shared,
-                    date1904,
+                    (&styles, &shared, date1904),
                     options.keep_summary_rows,
                 )?;
                 // The complete source was counted, so this is an exact refusal.
@@ -4030,120 +4028,6 @@ fn max_physical_rows(limit: usize, options: &ImportOptions, sheet_index: usize) 
     limit
         .saturating_add(above)
         .saturating_add(usize::from(!options.keep_summary_rows))
-}
-
-// Used only on the early refusal path. Inspect the complete source extent and
-// exclusions with at most eleven preview rows and one row of cells in memory.
-fn xlsx_attempted_data_rows(
-    (data, merges): (&Xml, Option<&Xml>),
-    header: Option<u32>,
-    styles: &[CellStyle],
-    shared: &[Result<String>],
-    date1904: bool,
-    keep_summary: bool,
-) -> Result<usize> {
-    let mut last = 0;
-    let mut width = 0;
-    let mut preview: Vec<Vec<SourceCell>> = Vec::new();
-    for row in data.kids("row") {
-        let index = xlsx_row_index(row)?;
-        last = last.max(index);
-        for cell in row.kids("c") {
-            let (_, column) = coordinate(cell.attr("r").unwrap_or_default())?;
-            width = width.max(column + 1);
-        }
-        if header.is_none() && index <= MAX_DETECTED_ROWS_ABOVE_HEADER + 1 {
-            preview.resize_with(preview.len().max(index), Vec::new);
-            preview[index - 1] = xlsx_layout_row(row, styles, shared, date1904)?;
-        }
-    }
-    // No capacity profile admits wider rows; avoid allocating an invalid width.
-    if width > MAX_NATIVE_TABLES_COLUMNS {
-        return fail("Worksheet exceeds the bounded column count");
-    }
-    for row in &mut preview {
-        row.resize(width, SourceCell::default());
-    }
-    let above = header.map_or_else(
-        || rows_above_header(&preview, width, merges),
-        |row| usize::try_from(row).unwrap_or(usize::MAX).saturating_sub(1),
-    );
-    let attempted = last.saturating_sub(above + 1);
-    if keep_summary || attempted < 2 {
-        return Ok(attempted);
-    }
-    let mut numeric = vec![true; width];
-    let mut has_data = false;
-    let mut tail = Vec::new();
-    for row in data.kids("row") {
-        let index = xlsx_row_index(row)?;
-        if index <= above + 1 {
-            continue;
-        }
-        let cells = xlsx_layout_row(row, styles, shared, date1904)?;
-        if index == last {
-            tail = cells;
-        } else {
-            has_data |= cells.iter().any(present);
-            for (column, is_numeric) in numeric.iter_mut().enumerate().take(cells.len()) {
-                *is_numeric &= numeric_column(std::slice::from_ref(&cells), column);
-            }
-        }
-    }
-    let summary = has_data
-        && summary_cells(&tail, above + 1, last - 1, last, |column| numeric[column]).is_some();
-    Ok(attempted - usize::from(summary))
-}
-
-fn xlsx_row_index(row: &Xml) -> Result<usize> {
-    let index = row
-        .attr("r")
-        .unwrap_or_default()
-        .parse::<usize>()
-        .map_err(|_| InteropError::Invalid("Invalid row index".into()))?;
-    if index == 0 || index > 1_048_576 {
-        return fail("Invalid row index");
-    }
-    Ok(index)
-}
-
-fn xlsx_layout_row(
-    row: &Xml,
-    styles: &[CellStyle],
-    shared: &[Result<String>],
-    date1904: bool,
-) -> Result<Vec<SourceCell>> {
-    let mut cells = Vec::new();
-    for cell in row.kids("c") {
-        let (_, column) = coordinate(cell.attr("r").unwrap_or_default())?;
-        if column >= MAX_NATIVE_TABLES_COLUMNS {
-            return fail("Worksheet exceeds the bounded column count");
-        }
-        let index = cell
-            .attr("s")
-            .unwrap_or("0")
-            .parse::<usize>()
-            .map_err(|_| InteropError::Invalid("Invalid cell style".into()))?;
-        let style = styles
-            .get(index)
-            .ok_or_else(|| InteropError::Invalid("Cell style index out of bounds".into()))?;
-        let formula = cell.child("f").map(|formula| formula.text.to_string());
-        let mut value = cell_value(cell, shared, style, date1904)?;
-        if formula.as_deref().is_some_and(|source| {
-            source.eq_ignore_ascii_case("TRUE()") || source.eq_ignore_ascii_case("FALSE()")
-        }) {
-            value = SourceValue::Boolean {
-                value: formula.as_deref() == Some("TRUE()"),
-            };
-        }
-        cells.resize(cells.len().max(column + 1), SourceCell::default());
-        cells[column] = SourceCell {
-            value,
-            formula,
-            style: style.clone(),
-        };
-    }
-    Ok(cells)
 }
 
 // Explicit header selection excludes form cells from typed admission.
