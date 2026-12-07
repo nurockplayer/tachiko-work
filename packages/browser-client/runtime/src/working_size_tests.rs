@@ -37,6 +37,23 @@ const MAX_WORKING_STORED_TEXT_BYTES: usize = 32 * 1024 * 1024;
 const STORED_TEXT_ITEM_MAX: usize = 64 * 1024;
 
 #[test]
+fn working_size_csv_round_trips_twenty_thousand_rows() {
+    use super::interop_adapter::{
+        ImportOptions, OutputProfile, export_csv_for_profile, import_csv, import_csv_profile,
+    };
+
+    let options = ImportOptions::default();
+    let mut workbook = import_csv(b"Name\nItem\n", &options).unwrap();
+    let sheet = &mut workbook.sheets[0];
+    let row = sheet.rows[0].clone();
+    sheet.rows.resize(20_000, row);
+
+    let csv = export_csv_for_profile(sheet, OutputProfile::WorkingSize).unwrap();
+    let imported = import_csv_profile(&csv, &options, true).unwrap();
+    assert_eq!(imported.sheets[0].rows.len(), sheet.rows.len());
+}
+
+#[test]
 fn open_reuses_calculation_without_changing_the_three_calculation_path() {
     for (cycle, error) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut document = redraw_grid();
