@@ -1872,7 +1872,7 @@ pub(crate) fn import_csv_profile(
         check_import_limit(
             crate::CapacityLimit::TableRows,
             if working {
-                crate::capacity::WORKING_LIMITS.table_rows
+                crate::capacity::working_row_limit(options.header)
             } else {
                 MAX_TEXT_CAPACITY_ROWS
             },
@@ -1892,7 +1892,7 @@ pub(crate) fn import_csv_profile(
     crate::capacity::check_limit(
         crate::CapacityLimit::TableRows,
         if working {
-            crate::capacity::WORKING_LIMITS.table_rows
+            crate::capacity::working_row_limit(options.header)
         } else {
             MAX_TEXT_CAPACITY_ROWS
         },
