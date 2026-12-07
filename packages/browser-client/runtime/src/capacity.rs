@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use tachiko_workspace_engine::{
-    ConditionalAggregate, Document, EntityId, Expression, FieldId, SchemaId, Value,
+    ConditionalAggregate, Document, EntityId, Expression, FieldId, FieldType, SchemaId, Value,
 };
 use thiserror::Error;
 
@@ -44,6 +44,44 @@ pub(crate) const WORKING_LIMITS: CapacityLimits = CapacityLimits {
     dependency_edges: 1_000_000,
     ..DEFAULT_LIMITS
 };
+
+pub(crate) const MAX_PLAIN_WORKING_ROWS: usize = 20_000;
+
+pub(crate) const fn working_row_limit(plain: bool) -> usize {
+    if plain {
+        MAX_PLAIN_WORKING_ROWS
+    } else {
+        WORKING_LIMITS.table_rows
+    }
+}
+
+pub(super) fn document_limits(
+    profile: SessionProfile,
+    document: &Document,
+    usage: &CapacityUsage,
+) -> CapacityLimits {
+    let limits = limits_for_profile(profile);
+    if profile != SessionProfile::WorkingSize {
+        return limits;
+    }
+    let plain = usage.formulas == 0
+        && document.schemas.len() == 1
+        && document.schemas.values().all(|schema| {
+            !schema.headerless
+                && schema.fields.values().all(|field| {
+                    matches!(
+                        field.field_type,
+                        FieldType::Text | FieldType::Number | FieldType::Date | FieldType::Boolean
+                    )
+                })
+        });
+    let rows = working_row_limit(plain);
+    CapacityLimits {
+        table_rows: rows,
+        total_entities: rows,
+        ..limits
+    }
+}
 
 /// What a session was admitted under. Chosen when the occurrence is created and
 /// kept through every edit.
@@ -405,7 +443,7 @@ pub(crate) fn check_document_for(
     profile: SessionProfile,
 ) -> Result<CapacityUsage, DesignerError> {
     let usage = CapacityUsage::measure_for(document, profile);
-    usage.check(limits_for_profile(profile))?;
+    usage.check(document_limits(profile, document, &usage))?;
     Ok(usage)
 }
 

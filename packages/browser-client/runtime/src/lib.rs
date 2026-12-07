@@ -4287,7 +4287,7 @@ impl DesignerRuntime {
                 Ok(DesignerResponse::Capacity(CapacityProjection {
                     revision: self.current_revision().to_owned(),
                     usage: self.capacity_usage.clone(),
-                    limits: capacity::limits_for_profile(self.profile),
+                    limits: self.capacity_limits(),
                 }))
             }
             DesignerRequest::QueryTable { collection } => Ok(DesignerResponse::Table(
@@ -7477,15 +7477,12 @@ impl DesignerRuntime {
             }
             SessionProfile::Ordinary | SessionProfile::TextCapacity => None,
         };
-        let capacity_usage = match &working_edit {
-            Some(totals) => {
-                totals
-                    .capacity
-                    .check(capacity::limits_for_profile(self.profile))?;
-                totals.capacity.clone()
-            }
-            None => capacity::check_document_for(candidate, self.profile)?,
-        };
+        let capacity_usage = working_admission::check_capacity(
+            self.profile,
+            candidate,
+            working_edit.as_ref().map(|totals| &totals.capacity),
+            input_presentation.as_ref().unwrap_or(&self.presentation),
+        )?;
         // A working-size edit must be saveable before it publishes.
         let working_saved_bytes = match self.profile {
             SessionProfile::WorkingSize => {
@@ -7832,7 +7829,7 @@ impl DesignerRuntime {
     }
 
     fn max_table_rows(&self) -> usize {
-        capacity::limits_for_profile(self.profile).table_rows
+        self.capacity_limits().table_rows
     }
 
     /// Most targets one fill or cell edit carries: a working-size session's whole table.
@@ -7847,9 +7844,7 @@ impl DesignerRuntime {
     /// current serial.
     fn row_identity_reserve(&self) -> usize {
         match self.profile {
-            SessionProfile::WorkingSize => {
-                capacity::WORKING_LIMITS.total_entities + capacity::WORKING_LIMITS.table_rows
-            }
+            SessionProfile::WorkingSize => capacity::MAX_PLAIN_WORKING_ROWS * 2,
             SessionProfile::Ordinary | SessionProfile::TextCapacity => {
                 MAX_TOTAL_ENTITIES + MAX_TABLE_ROWS
             }
@@ -11682,9 +11677,7 @@ fn ensure_static_profile(
         });
     }
     for collection in collection_specs.values() {
-        if collection.columns.len() > MAX_TABLE_FIELDS
-            || collection.entities.len() > capacity::limits_for_profile(profile).table_rows
-        {
+        if collection.columns.len() > MAX_TABLE_FIELDS {
             return Err(DesignerError::UnsupportedProject {
                 message: DesignerError::CollectionTooLarge {
                     collection: collection.summary.key.clone(),

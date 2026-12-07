@@ -16,7 +16,7 @@ use crate::{
     NativeBudgetExportView, NativeTrackerExportPresentation, NativeTrackerExportRow,
     import_workbook,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tachiko_workspace_engine::{
     Entity, EntityId, EntityKey, FieldId, Number, SchemaId, Value as StoredValue,
 };
@@ -710,9 +710,8 @@ fn assert_working_refusal(source: &[u8], format: &str, limit: &str) {
     tachiko_designer_project_close();
 }
 
-#[test]
-fn working_size_xlsx_last_excel_row_refuses_before_allocation() {
-    let source = source_xlsx(1, 1, 1, false, false);
+fn source_xlsx_with_last_excel_row(formulas: bool) -> Vec<u8> {
+    let source = source_xlsx(1, 1, 1, false, formulas);
     let mut input = ZipArchive::new(Cursor::new(source)).unwrap();
     let mut output = ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..input.len() {
@@ -732,24 +731,32 @@ fn working_size_xlsx_last_excel_row_refuses_before_allocation() {
             .unwrap();
         output.write_all(&bytes).unwrap();
     }
-    let bytes = output.finish().unwrap().into_inner();
-    let error = crate::interop_adapter::import_xlsx_source(&bytes, &ImportOptions::default(), true)
-        .unwrap_err();
-    assert_eq!(
-        error,
-        InteropError::Capacity(CapacityExceeded {
-            limit: CapacityLimit::TableRows,
-            maximum: crate::capacity::WORKING_LIMITS.table_rows,
-            attempted: 1_048_575,
-            collection: Some("Sales1".into()),
-        })
-    );
-    assert_working_refusal(&bytes, "xlsx", "table_rows");
+    output.finish().unwrap().into_inner()
+}
+
+#[test]
+fn working_size_xlsx_last_excel_row_refuses_before_allocation() {
+    for (formulas, maximum) in [(false, 20_000), (true, 10_000)] {
+        let bytes = source_xlsx_with_last_excel_row(formulas);
+        let error =
+            crate::interop_adapter::import_xlsx_source(&bytes, &ImportOptions::default(), true)
+                .unwrap_err();
+        assert_eq!(
+            error,
+            InteropError::Capacity(CapacityExceeded {
+                limit: CapacityLimit::TableRows,
+                maximum,
+                attempted: 1_048_575,
+                collection: Some("Sales1".into()),
+            })
+        );
+        assert_working_refusal(&bytes, "xlsx", "table_rows");
+    }
 }
 
 #[test]
 fn working_size_output_bounds_are_typed() {
-    let mut book = import_xlsx(&source_xlsx(1, 1, 1, false, false)).unwrap();
+    let mut book = import_xlsx(&source_xlsx(1, 1, 1, false, true)).unwrap();
     let row = book.sheets[0].rows[0].clone();
     book.sheets[0].rows = vec![row; crate::capacity::WORKING_LIMITS.table_rows + 1];
     let error = validate_output_for_profile(&book, OutputProfile::WorkingSize).unwrap_err();
@@ -764,6 +771,7 @@ fn working_size_output_bounds_are_typed() {
     );
 
     book.sheets[0].rows.truncate(1);
+    book.sheets[0].rows[0][0].formula = None;
     book.sheets[0].rows[0][0].value = SourceValue::Text {
         value: "x".repeat(crate::interop_adapter::MAX_NATIVE_TABLES_OUTPUT_BYTES),
     };
@@ -899,6 +907,17 @@ fn tracker_document_with_rows(count: usize) -> crate::Document {
         );
     }
     document
+        .entities
+        .get_mut(&EntityId::from("row-00000"))
+        .unwrap()
+        .fields
+        .insert(
+            FieldId::from("estimate"),
+            StoredValue::Formula(tachiko_workspace_engine::Expression::Number(
+                Number::new(1.0).unwrap(),
+            )),
+        );
+    document
 }
 
 fn assert_tracker_overflow(
@@ -943,18 +962,7 @@ fn assert_tracker_overflow(
 }
 
 fn assert_tracker_exports(count: usize) {
-    let mut document = tracker_document_with_rows(count);
-    document
-        .entities
-        .get_mut(&EntityId::from("row-00000"))
-        .unwrap()
-        .fields
-        .insert(
-            FieldId::from("estimate"),
-            StoredValue::Formula(tachiko_workspace_engine::Expression::Number(
-                Number::new(1.0).unwrap(),
-            )),
-        );
+    let document = tracker_document_with_rows(count);
     let presentation = NativeTrackerExportPresentation {
         version: 1,
         rows: document
@@ -1034,6 +1042,67 @@ fn working_size_native_tracker_and_tables_export_at_capacity() {
             ..
         })
     ));
+}
+
+#[test]
+fn working_size_plain_tracker_grows_to_twenty_thousand_and_exports() {
+    let count = crate::capacity::MAX_PLAIN_WORKING_ROWS;
+    let mut document = tracker_document_with_rows(count - 1);
+    document
+        .entities
+        .get_mut(&EntityId::from("row-00000"))
+        .unwrap()
+        .fields
+        .insert(
+            FieldId::from("estimate"),
+            StoredValue::Number(Number::new(1.0).unwrap()),
+        );
+    let mut runtime =
+        crate::DesignerRuntime::from_document_working_size(document, OCCURRENCE).unwrap();
+    let edit = runtime
+        .paste_cells(
+            "resident/0",
+            "tracker",
+            None,
+            "task",
+            &[vec!["Last task".into(), "1".into(), "false".into()]],
+        )
+        .unwrap();
+    let project = runtime.export_project_v3(&edit.resulting_revision).unwrap();
+    let presentation = NativeTrackerExportPresentation {
+        version: 1,
+        rows: runtime
+            .session
+            .document()
+            .entities
+            .keys()
+            .map(|id| NativeTrackerExportRow {
+                entity_id: id.to_string(),
+                styles: vec![crate::interop_adapter::CellStyle::default(); 3],
+            })
+            .collect(),
+    };
+    let mut host = DesignerHost::new();
+    let opened: Value = serde_json::from_slice(
+        &host.open_project_working_size(&project.bytes, OCCURRENCE.as_bytes()),
+    )
+    .unwrap();
+    assert_eq!(opened["status"], "ok", "{opened}");
+    for request in [
+        json!({"type": "export_native_tracker", "expected_revision": "resident/0", "format": "xlsx", "presentation": presentation}),
+        json!({"type": "export_native_tables", "expected_revision": "resident/0", "format": "xlsx", "collection": "tracker"}),
+    ] {
+        let reply = host.spreadsheet(&serde_json::to_vec(&request).unwrap(), &[]);
+        let result: Value = serde_json::from_slice(&reply.reply).unwrap();
+        assert_eq!(result["status"], "ok", "{result}");
+        let workbook = crate::interop_adapter::import_xlsx_source(
+            &reply.bytes.unwrap(),
+            &ImportOptions::default(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(workbook.sheets[0].rows.len(), count);
+    }
 }
 
 #[test]
@@ -1361,9 +1430,36 @@ fn working_size_xlsx_summary_row_does_not_count_as_data() {
 }
 
 #[test]
+fn working_size_xlsx_with_summary_footer_refuses_growth_past_ten_thousand() {
+    let count = crate::capacity::WORKING_LIMITS.table_rows;
+    let source = working_xlsx_with_layout(count, 1, true);
+    let workbook =
+        crate::interop_adapter::import_xlsx_source(&source, &ImportOptions::default(), true)
+            .unwrap();
+    assert!(workbook.sheets[0].layout.summary_row.is_some());
+    let selection = ImportSelection {
+        column_types: vec![vec![ImportFieldType::Number; 2]],
+        extra_columns: vec![Vec::new()],
+    };
+    let (mut runtime, imported) =
+        crate::import_workbook_working_size(&workbook, &selection, OCCURRENCE).unwrap();
+    let collection = &imported.metadata.sheets[0].schema_id;
+    let error = runtime
+        .insert_row((None, 1), "resident/0", collection, &[])
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        DesignerError::CapacityExceeded(CapacityExceeded {
+            limit: CapacityLimit::TableRows, maximum, attempted, collection: Some(id),
+        }) if maximum == count && attempted == count + 1 && id == *collection
+    ));
+    assert_eq!(runtime.session.revision().as_str(), "resident/0");
+}
+
+#[test]
 fn working_size_xlsx_header_offset_refuses_exact_data_row_count() {
     let error = crate::interop_adapter::import_xlsx_source(
-        &working_xlsx_with_layout(10_001, 3, false),
+        &working_xlsx_with_layout(20_001, 3, false),
         &ImportOptions::default(),
         true,
     )
@@ -1372,8 +1468,8 @@ fn working_size_xlsx_header_offset_refuses_exact_data_row_count() {
         error,
         InteropError::Capacity(CapacityExceeded {
             limit: CapacityLimit::TableRows,
-            maximum: 10_000,
-            attempted: 10_001,
+            maximum: 20_000,
+            attempted: 20_001,
             collection: Some("Sales1".into()),
         })
     );
@@ -1405,9 +1501,12 @@ fn working_size_sparse_csv_ten_thousand_rows() {
         source.push('\n');
     }
     assert_working_success(source.as_bytes(), "csv");
-    source.push_str("10001");
-    source.push_str(&",".repeat(29));
-    source.push('\n');
+    // Plain CSV lists share the 20,000-row working-size limit with export.
+    for row in 10_001..=20_001 {
+        source.push_str(&row.to_string());
+        source.push_str(&",".repeat(29));
+        source.push('\n');
+    }
     assert_working_refusal(source.as_bytes(), "csv", "table_rows");
 }
 

@@ -532,7 +532,7 @@ impl DesignerRuntime {
                 .values()
                 .filter(|spec| !csv || spec.summary.id == selected.summary.id)
                 .collect::<Vec<_>>();
-            let limits = crate::capacity::WORKING_LIMITS;
+            let limits = self.capacity_limits();
             crate::capacity::check_limit(
                 crate::CapacityLimit::Collections,
                 limits.collections,

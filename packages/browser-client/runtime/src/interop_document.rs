@@ -3480,7 +3480,7 @@ fn reconcile_import_rows(
         )?;
         super::capacity::check_limit(
             super::CapacityLimit::TableRows,
-            super::capacity::WORKING_LIMITS.table_rows,
+            super::capacity::MAX_PLAIN_WORKING_ROWS,
             sheet.rows.len(),
             Some(&sheet.name),
         )?;
@@ -3495,7 +3495,7 @@ fn reconcile_import_rows(
             > match profile {
                 SessionProfile::TextCapacity => super::interop_adapter::MAX_TEXT_CAPACITY_ROWS,
                 SessionProfile::Ordinary => MAX_DATA_ROWS,
-                SessionProfile::WorkingSize => super::capacity::WORKING_LIMITS.table_rows,
+                SessionProfile::WorkingSize => super::capacity::MAX_PLAIN_WORKING_ROWS,
             }
     {
         return Err(refuse(
@@ -3674,7 +3674,7 @@ fn validate_exact_import_metadata(
                 > match profile {
                     SessionProfile::TextCapacity => super::interop_adapter::MAX_TEXT_CAPACITY_ROWS,
                     SessionProfile::Ordinary => MAX_DATA_ROWS,
-                    SessionProfile::WorkingSize => super::capacity::WORKING_LIMITS.table_rows,
+                    SessionProfile::WorkingSize => super::capacity::MAX_PLAIN_WORKING_ROWS,
                 }
         {
             return Err(tracker_error(
@@ -3760,7 +3760,7 @@ fn validate_metadata_envelope(
             )?;
             super::capacity::check_limit(
                 super::CapacityLimit::TableRows,
-                super::capacity::WORKING_LIMITS.table_rows,
+                super::capacity::MAX_PLAIN_WORKING_ROWS,
                 sheet.rows.len(),
                 Some(&sheet.name),
             )?;
@@ -3998,7 +3998,7 @@ impl DesignerRuntime {
         self.check_revision(expected_revision)?;
         let snapshot = self.session.export_snapshot();
         self.preflight_working_native_export(snapshot.document())?;
-        let metadata = native_tracker_metadata(snapshot.document(), presentation, self.profile)?;
+        let metadata = native_tracker_metadata(self, snapshot.document(), presentation)?;
         self.export_workbook_from_metadata(
             expected_revision,
             snapshot.document(),
@@ -4115,7 +4115,7 @@ impl DesignerRuntime {
         if self.profile != SessionProfile::WorkingSize {
             return Ok(());
         }
-        let limits = super::capacity::WORKING_LIMITS;
+        let limits = self.capacity_limits();
         super::capacity::check_limit(
             super::CapacityLimit::Collections,
             limits.collections,
@@ -4758,16 +4758,16 @@ fn tracker_column_order(schema: &Schema) -> Vec<&str> {
 }
 
 fn native_tracker_metadata(
+    runtime: &DesignerRuntime,
     document: &Document,
     presentation: &NativeTrackerExportPresentation,
-    profile: SessionProfile,
 ) -> Result<InteropMetadata, DesignerError> {
-    let max_rows = if profile == SessionProfile::WorkingSize {
-        super::capacity::WORKING_LIMITS.table_rows
+    let max_rows = if runtime.profile == SessionProfile::WorkingSize {
+        runtime.max_table_rows()
     } else {
         MAX_TABLE_ROWS
     };
-    if profile == SessionProfile::WorkingSize {
+    if runtime.profile == SessionProfile::WorkingSize {
         super::capacity::check_limit(
             super::CapacityLimit::TableRows,
             max_rows,
