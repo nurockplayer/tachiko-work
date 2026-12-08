@@ -106,11 +106,11 @@ git push origin "refs/tags/$tag"
 The tag push is the authorization boundary. Do not push it as an experiment or
 as a way to test the workflow.
 
-## 4. Review the draft and all eight assets
+## 4. Review the draft and all ten assets
 
 The tag starts the `Draft release` workflow. Wait for its validation job and
 all four native build jobs to pass. The workflow must create an unpublished
-draft release for the exact tag with these eight assets:
+draft release for the exact tag with these ten assets:
 
 ```text
 tachiko-VERSION-x86_64-unknown-linux-gnu.tar.gz
@@ -121,16 +121,29 @@ tachiko-VERSION-x86_64-apple-darwin.tar.gz
 tachiko-VERSION-x86_64-apple-darwin.tar.gz.sha256
 tachiko-VERSION-x86_64-pc-windows-msvc.tar.gz
 tachiko-VERSION-x86_64-pc-windows-msvc.tar.gz.sha256
+tachiko-core-kit-VERSION.tar.gz
+tachiko-core-kit-VERSION.tar.gz.sha256
 ```
+
+The validation job uses the same pinned toolchain as the CI release gate.
+It runs the shared snapshot builder against the tag's peeled commit and
+compares two independent exports and their normalized archives byte for byte.
 
 Before publication, confirm:
 
 - the draft tag and title match the workspace version and reviewed commit;
-- exactly four archives and four adjacent checksums exist, with no extra asset;
+- exactly five archives and five adjacent checksums exist, with no extra asset;
 - every checksum validates against its archive;
+- the versioned core-kit checksum has one LF-terminated line with the lowercase
+  SHA-256 digest, two spaces, and the tarball basename;
+- after checking the core-kit checksum, run
+  `python3 .github/scripts/core-kit-archive.py verify ARCHIVE PEELED_SHA`
+  with the downloaded archive and tag's peeled commit. The verifier checks
+  the 25-file `core-kit/` layout, manifest source commit, and file hashes.
+  Obtain the manifest digest from the verified archive for consumer qualification;
 - generated notes accurately reflect `CHANGELOG.md`, including migrations or
   known limitations;
-- each archive contains only the executable, README, changelog, both Tachiko
+- each native archive contains only the executable, README, changelog, both Tachiko
   license texts, and `THIRD_PARTY_LICENSES.md`;
 - the checked-in dependency notice matches a fresh locked all-target Cargo
   inventory and retains every vendored license, copying, notice, unlicense, or
@@ -171,7 +184,7 @@ target results with the draft review.
 
 ## 6. Publish manually and verify externally
 
-After all eight assets, notes, and four clean-machine results are approved, use
+After all ten assets, notes, and four clean-machine results are approved, use
 GitHub's release interface to publish the existing draft. Do not recreate the
 release, replace assets, move the tag, or run `cargo publish`.
 
@@ -181,7 +194,7 @@ authority boundaries: source visibility does not authorize a tag or release.
 After publication, verify the release from a logged-out browser or other
 unauthenticated client as well as from a normal authenticated GitHub session.
 
-Verify the release page, tag, release notes, all eight downloadable assets, and
+Verify the release page, tag, release notes, all ten downloadable assets, and
 checksums. Repeat one README installation on a clean native machine and confirm
 the exact `tachiko VERSION` output plus the minimal user journey. Check that the
 changelog's version link resolves to this release.

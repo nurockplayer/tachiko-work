@@ -36,22 +36,68 @@ jobs:
           fi
           printf 'version=%s\n' "${workspace_version}" >>"${GITHUB_OUTPUT}"
 
+      - name: Pin Rust for the exporter
+        run: bash .github/scripts/pin-core-kit-rust.sh
+
+      - name: Install pnpm
+        uses: pnpm/setup@a0881977cd8ea73b1ed212236c99ca10dcc80cf4 # v3.1.1
+        with:
+          node-version-file: false
+          version: 12.11.2
+          install: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.15.0
+
+      - name: Install browser client qualification dependencies
+        run: pnpm --dir packages/browser-client install --frozen-lockfile
+
+      - name: Install ripgrep for source-boundary checks
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ripgrep
+
+      - name: Install Chromium
+        run: pnpm --dir packages/browser-client exec playwright install --with-deps chromium
+
       - name: Install minimum supported Rust 1.85.0
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
         with:
           toolchain: 1.85.0
-
-      - name: Install stable Rust
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
 
       - name: Run the full release check
         run: bash scripts/release-check.sh
+
+      - name: Build and verify the core-kit twice
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          sha="$(git rev-parse 'HEAD^{commit}')"
+          source_dir="${RUNNER_TEMP}/core-kit-source"
+          output="${RUNNER_TEMP}/core-kit-release"
+          git worktree add --detach "$source_dir" "$sha"
+          mkdir "$output"
+          bash .github/scripts/build-core-kit-snapshot.sh "$source_dir" "$output"
+          cd "$output"
+          archive="tachiko-core-kit-${VERSION}.tar.gz"
+          mv "tachiko-core-kit-${sha}.tar.gz" "$archive"
+          sha256sum "$archive" > "$archive.sha256"
+
+      - name: Upload versioned core-kit
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: tachiko-core-kit
+          path: |
+            ${{ runner.temp }}/core-kit-release/tachiko-core-kit-${{ steps.version.outputs.version }}.tar.gz
+            ${{ runner.temp }}/core-kit-release/tachiko-core-kit-${{ steps.version.outputs.version }}.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   build:
     name: Build ${{ matrix.target }}
@@ -116,7 +162,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download all native release archives
+      - name: Download all release archives
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           pattern: tachiko-*
@@ -133,28 +179,19 @@ jobs:
             x86_64-pc-windows-msvc
           )
           version="${{ needs.validate.outputs.version }}"
+          cd release-assets
           for target in "${expected_targets[@]}"; do
-            archive="release-assets/tachiko-${version}-${target}.tar.gz"
+            archive="tachiko-${version}-${target}.tar.gz"
             test -f "${archive}"
-            test -f "${archive}.sha256"
+            sha256sum --check "${archive}.sha256"
           done
-          file_count="$(find release-assets -mindepth 1 -maxdepth 1 -type f | wc -l | tr -d '[:space:]')"
-          if [[ "${file_count}" -ne 8 ]]; then
-            echo "Expected exactly eight release assets, found ${file_count}" >&2
+          archive="tachiko-core-kit-${version}.tar.gz"
+          sha256sum "${archive}" | cmp - "${archive}.sha256"
+          file_count="$(find . -mindepth 1 -maxdepth 1 -type f | wc -l | tr -d '[:space:]')"
+          if [[ "${file_count}" -ne 10 ]]; then
+            echo "Expected exactly ten release assets, found ${file_count}" >&2
             exit 1
           fi
-          archive_count="$(find release-assets -mindepth 1 -maxdepth 1 -type f -name '*.tar.gz' | wc -l | tr -d '[:space:]')"
-          checksum_count="$(find release-assets -mindepth 1 -maxdepth 1 -type f -name '*.tar.gz.sha256' | wc -l | tr -d '[:space:]')"
-          if [[ "${archive_count}" -ne 4 || "${checksum_count}" -ne 4 ]]; then
-            echo "Expected four archives and four checksums, found ${archive_count} and ${checksum_count}" >&2
-            exit 1
-          fi
-          (
-            cd release-assets
-            for checksum in *.tar.gz.sha256; do
-              sha256sum --check "${checksum}"
-            done
-          )
 
       - name: Reject an existing release for this tag
         env:
