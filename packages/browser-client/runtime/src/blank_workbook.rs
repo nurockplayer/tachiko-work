@@ -94,41 +94,23 @@ impl DesignerRuntime {
         let mut plan = PasteCellPlan::default();
         let mut row_ids = RowIds::new(&self.row_namespace, self.row_serial, "native_table_row");
         let mut allocated = BTreeSet::new();
-        let mut new_rows = (spec.entities.len()..last_row)
+        let row_count = spec.entities.len();
+        let mut new_rows = (row_count..last_row)
             .map(|_| native_table_row(document, &spec, &mut row_ids, &mut allocated))
             .collect::<Result<Vec<_>, _>>()?;
-        for (r, cells) in rows.iter().enumerate() {
-            let position = row - 1 + r;
-            let (entity_id, mut new_row) = if let Some(id) = spec.entities.get(position) {
-                (id.clone(), None)
-            } else {
-                let entity = &mut new_rows[position - spec.entities.len()];
-                (entity.id.clone(), Some(entity))
-            };
-            for (c, cell) in cells.iter().enumerate() {
-                plan.cell(
-                    PasteCellContext {
-                        document,
-                        schema,
-                        definition: fields[column - 1 + c],
-                        entity_id: &entity_id,
-                        presentation: &self.presentation,
-                    },
-                    cell,
-                    new_row.as_deref_mut(),
-                )?;
-            }
-        }
-        let commands = plan.into_commands(
-            PasteCommandContext {
-                document,
-                schema,
-                schema_id: &schema_id,
-            },
-            &added,
-            new_rows,
-            spec.entities.len(),
-        )?;
+        let command_context = PasteCommandContext {
+            document,
+            schema,
+            schema_id: &schema_id,
+        };
+        let context = PasteRowsContext {
+            command_context,
+            existing_rows: &spec.entities,
+            fields: &fields,
+            presentation: &self.presentation,
+        };
+        plan.cells(context, CellPosition { row, column }, rows, &mut new_rows)?;
+        let commands = plan.into_commands(command_context, &added, new_rows, row_count)?;
         let publication = self.record_input_edit(
             expected,
             commands.forward,
@@ -242,6 +224,14 @@ fn paste_fields<'a>(
 }
 
 #[derive(Clone, Copy)]
+struct PasteRowsContext<'a> {
+    command_context: PasteCommandContext<'a>,
+    existing_rows: &'a [crate::EntityId],
+    fields: &'a [&'a FieldDefinition],
+    presentation: &'a crate::PresentationStore,
+}
+
+#[derive(Clone, Copy)]
 struct PasteCellContext<'a> {
     document: &'a crate::Document,
     schema: &'a crate::Schema,
@@ -273,6 +263,38 @@ struct PasteCellPlan {
 }
 
 impl PasteCellPlan {
+    fn cells(
+        &mut self,
+        context: PasteRowsContext<'_>,
+        position: CellPosition,
+        rows: &[Vec<PasteCellInput>],
+        new_rows: &mut [crate::Entity],
+    ) -> Result<(), DesignerError> {
+        for (r, cells) in rows.iter().enumerate() {
+            let row = position.row - 1 + r;
+            let (entity_id, mut new_row) = if let Some(id) = context.existing_rows.get(row) {
+                (id.clone(), None)
+            } else {
+                let entity = &mut new_rows[row - context.existing_rows.len()];
+                (entity.id.clone(), Some(entity))
+            };
+            for (c, cell) in cells.iter().enumerate() {
+                self.cell(
+                    PasteCellContext {
+                        document: context.command_context.document,
+                        schema: context.command_context.schema,
+                        definition: context.fields[position.column - 1 + c],
+                        entity_id: &entity_id,
+                        presentation: context.presentation,
+                    },
+                    cell,
+                    new_row.as_deref_mut(),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     fn cell(
         &mut self,
         context: PasteCellContext<'_>,
