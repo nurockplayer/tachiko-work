@@ -1,4 +1,4 @@
-"""Write normalized snapshot tar streams and verify downloaded snapshot bytes."""
+"""Write normalized core-kit tar streams and verify downloaded snapshot or versioned kit bytes."""
 
 import hashlib
 import os
@@ -61,7 +61,11 @@ def verify(archive, sha):
     prefix = f"{archive_digest}  {archive.name}\n".encode("ascii")
     manifest_line = re.fullmatch(rb"([0-9a-f]{64})  core-kit/artifact-manifest\.json\n",
                                  sidecar.removeprefix(prefix))
-    require(sidecar.startswith(prefix) and manifest_line, "invalid snapshot checksum sidecar")
+    # Versioned release kits carry the contracted one-line archive checksum;
+    # per-SHA snapshots must also carry the manifest line.
+    versioned = re.fullmatch(r"tachiko-core-kit-\d+\.\d+\.\d+\.tar\.gz", archive.name)
+    require(sidecar == prefix if versioned else sidecar.startswith(prefix) and manifest_line,
+            "invalid core-kit checksum sidecar")
 
     with tempfile.TemporaryDirectory() as scratch, tarfile.open(archive, mode="r:gz") as tar:
         members = tar.getmembers()
@@ -73,7 +77,8 @@ def verify(archive, sha):
             require(item.type == expected, f"unexpected archive member type: {item.name}")
         tar.extractall(path=scratch, members=members, filter="data")
         manifest_digest = hashlib.sha256((Path(scratch) / MANIFEST).read_bytes()).hexdigest()
-        require(manifest_digest.encode("ascii") == manifest_line[1], "manifest digest mismatch")
+        require(versioned or manifest_digest.encode("ascii") == manifest_line[1],
+                "manifest digest mismatch")
         verifier = Path(__file__).resolve().parents[2] / "tests/consumer-kit/seed/tests/kit.mjs"
         subprocess.run(["node", verifier], check=True, env={
             **os.environ, "WORK_CLIENT_KIT": str(Path(scratch) / "core-kit"),
