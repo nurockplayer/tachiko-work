@@ -1210,13 +1210,12 @@ mod issue_175_research {
                     continue;
                 };
                 validate_value(
-                    ResearchFieldContext {
+                    FormulaValidationContext {
                         document,
-                        field: &field_ref,
-                        definition,
+                        owner: &field_ref,
                         path: &field_path,
                     },
-                    value,
+                    ResearchFieldValue { definition, value },
                     include_formula_references,
                     diagnostics,
                     cancelled,
@@ -1383,21 +1382,18 @@ mod issue_175_research {
     }
 
     #[derive(Clone, Copy)]
-    struct ResearchFieldContext<'a> {
-        document: &'a Document,
-        field: &'a FieldRef,
+    struct ResearchFieldValue<'a> {
         definition: &'a crate::FieldDefinition,
-        path: &'a str,
+        value: &'a Value,
     }
 
     fn validate_value(
-        ResearchFieldContext {
+        context @ FormulaValidationContext {
             document,
-            field,
-            definition,
+            owner: field,
             path,
-        }: ResearchFieldContext<'_>,
-        value: &Value,
+        }: FormulaValidationContext<'_>,
+        ResearchFieldValue { definition, value }: ResearchFieldValue<'_>,
         include_formula_references: bool,
         diagnostics: &mut Vec<Diagnostic>,
         cancelled: &mut impl FnMut() -> bool,
@@ -1416,7 +1412,7 @@ mod issue_175_research {
                 if super::stored_value::allows_formula(expected, expression) =>
             {
                 if include_formula_references {
-                    validate_expression(document, field, expression, path, diagnostics, cancelled)?;
+                    validate_expression(context, expression, diagnostics, cancelled)?;
                 }
             }
             (FieldType::Reference { schema }, Value::Reference(entity_id)) => {
@@ -1483,18 +1479,15 @@ mod issue_175_research {
     }
 
     fn validate_expression(
-        document: &Document,
-        owner: &FieldRef,
-        expression: &Expression,
-        path: &str,
-        diagnostics: &mut Vec<Diagnostic>,
-        cancelled: &mut impl FnMut() -> bool,
-    ) -> ValidationControl {
-        let context = FormulaValidationContext {
+        context @ FormulaValidationContext {
             document,
             owner,
             path,
-        };
+        }: FormulaValidationContext<'_>,
+        expression: &Expression,
+        diagnostics: &mut Vec<Diagnostic>,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> ValidationControl {
         let mut pending = vec![(expression, true)];
         let mut nodes = 0usize;
         while let Some((node, numeric)) = pending.pop() {
