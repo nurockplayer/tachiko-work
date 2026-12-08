@@ -10,6 +10,8 @@ All notable changes to Tachiko Work are documented in this file.
   so the client can try working size.
 - Distribute the experimental browser core-kit as immutable, checksummed
   snapshots for qualified main commit SHAs.
+- Include the experimental browser core-kit and its SHA-256 checksum in
+  versioned release drafts alongside the native archives.
 - Open and export XLSX timesheets with clock and elapsed formats, numeric time
   serials, and live arithmetic formulas (#1228).
 

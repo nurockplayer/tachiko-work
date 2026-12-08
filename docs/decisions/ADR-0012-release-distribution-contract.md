@@ -68,13 +68,20 @@ Tachiko Work adopts a tag-gated distribution contract:
   platform-specific and proc-macro packages, and preserves every discovered
   vendored license/notice text. CI extracts and executes the native archive
   before accepting it.
+- Each versioned draft also includes `tachiko-core-kit-X.Y.Z.tar.gz` and its
+  adjacent `.sha256`. The tag workflow uses the snapshot builder and pinned
+  exporter toolchain to build the tag's peeled commit twice, compare the
+  exported trees and normalized tarballs byte for byte, and verify the
+  25-file `core-kit/` layout and manifest. The versioned checksum is a
+  single LF-terminated line containing the lowercase SHA-256 digest, two
+  spaces, and the tarball basename. The kit retains its experimental scope.
 - The tag workflow uses only an already-existing tag and creates a **draft**
   GitHub release. It never publishes the draft automatically and never invokes
   `cargo publish`.
 - Ordinary pushes and pull requests cannot write repository contents or create
   releases.
 
-The first external release is `0.1.0`. Future version changes must update the
+The first versioned release is `1.0.0`. Future version changes must update the
 changelog and pass the same contract. Signing, attestations, package-manager
 distribution, and crates.io publication can extend this boundary without
 changing the semantic product architecture.
