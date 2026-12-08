@@ -5,7 +5,9 @@ use crate::{
     FieldId, FieldRef, FieldType, Number, Schema, SchemaId, Value,
 };
 
-use super::{Document, validate_document_cancellable, validate_expression};
+use super::{
+    Document, FormulaValidationContext, validate_document_cancellable, validate_expression,
+};
 
 #[test]
 fn completed_research_validation_matches_the_accepted_validator() {
@@ -182,10 +184,12 @@ fn formula_traversal_polls_cancellation_at_the_bounded_node_interval() {
     let mut polls = 0_usize;
 
     let result = validate_expression(
-        &document,
-        &owner,
+        FormulaValidationContext {
+            document: &document,
+            owner: &owner,
+            path: "entities.entity.fields.field",
+        },
         &expression,
-        "entities.entity.fields.field",
         &mut diagnostics,
         &mut || {
             polls += 1;
