@@ -276,7 +276,10 @@ fn result(document: &Document) -> Option<Number> {
     calculation.value(&owner("summary", "result"))
 }
 
-#[allow(clippy::unnecessary_wraps)] // compared with `Calculation::value`
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "Expected values mirror the Option<Number> returned by result"
+)]
 fn value(expected: f64) -> Option<Number> {
     Some(Number::new(expected).unwrap())
 }
@@ -492,20 +495,7 @@ fn an_empty_match_sums_zero_and_averages_to_empty() {
     );
 }
 
-#[test]
-#[allow(clippy::too_many_lines)]
-fn a_criterion_can_read_another_cell() {
-    // A Number cell.
-    let number_criterion = conditional(
-        ConditionalAggregate::Count,
-        vec![cell_criterion("quota", "criterion")],
-    );
-    assert_eq!(
-        result(&with_result(document(), number_criterion)),
-        value(2.0)
-    );
-
-    // A Text cell holding a plain word.
+fn assert_plain_text_criterion() {
     let mut fixture = document();
     fixture
         .entities
@@ -531,7 +521,9 @@ fn a_criterion_can_read_another_cell() {
         ),
     );
     assert_eq!(result(&fixture), value(2.0));
+}
 
+fn assert_parsed_text_criteria() {
     // A Text cell holding a wildcard, a relational number and a boolean.
     for (text, column, expected) in [
         ("h*", "category", 2.0),
@@ -552,8 +544,9 @@ fn a_criterion_can_read_another_cell() {
         );
         assert_eq!(result(&document), value(expected), "{text}");
     }
+}
 
-    // A Text cell holding a date.
+fn assert_date_text_criterion() {
     let mut document = document();
     document.entities.get_mut("summary").unwrap().fields.insert(
         FieldId::from("criterion_text"),
@@ -573,9 +566,26 @@ fn a_criterion_can_read_another_cell() {
         ),
     );
     assert_eq!(result(&document), value(1.0));
+}
+
+#[test]
+fn a_criterion_can_read_another_cell() {
+    // A Number cell.
+    let number_criterion = conditional(
+        ConditionalAggregate::Count,
+        vec![cell_criterion("quota", "criterion")],
+    );
+    assert_eq!(
+        result(&with_result(document(), number_criterion)),
+        value(2.0)
+    );
+
+    assert_plain_text_criterion();
+    assert_parsed_text_criteria();
+    assert_date_text_criterion();
 
     // A blank criterion cell compares as zero.
-    let mut document = self::document();
+    let mut document = document();
     document
         .entities
         .get_mut("summary")
