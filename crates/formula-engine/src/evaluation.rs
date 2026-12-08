@@ -287,7 +287,6 @@ impl<V: ValueStore> Evaluation<'_, V> {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // Closed expression dispatch.
     fn number_expression(&mut self, expression: &Expression) -> Result<Number, CalculationFailure> {
         match expression {
             Expression::Number(number) => Ok(*number),
@@ -313,40 +312,9 @@ impl<V: ValueStore> Evaluation<'_, V> {
                     Err(failure)
                 }
             }),
-            Expression::ColumnTotal(column) => {
-                // Blank cells are skipped, and the pass cache added the values
-                // in entity order, so the total is bit-identical to a walk.
-                let values = self.columns.entry(column);
-                if let Some(reference) = &values.first_missing {
-                    return Err(CalculationFailure::FailedDependencies {
-                        dependencies: BTreeSet::from([reference.clone()]),
-                    });
-                }
-                number_result(values.total)
-            }
+            Expression::ColumnTotal(column) => self.column_total(column),
             Expression::ColumnAggregate { function, column } => {
-                let values = self.columns.entry(column);
-                if let Some(reference) = &values.first_missing {
-                    return Err(CalculationFailure::FailedDependencies {
-                        dependencies: BTreeSet::from([reference.clone()]),
-                    });
-                }
-                let count = value_count(values.present.len());
-                if values.present.is_empty() && *function != ColumnAggregateFunction::Count {
-                    return Err(CalculationFailure::EmptyAggregate);
-                }
-                number_result(match function {
-                    ColumnAggregateFunction::Average => average(&values.present),
-                    ColumnAggregateFunction::Count => count,
-                    ColumnAggregateFunction::Minimum => {
-                        values.present.iter().copied().fold(f64::INFINITY, f64::min)
-                    }
-                    ColumnAggregateFunction::Maximum => values
-                        .present
-                        .iter()
-                        .copied()
-                        .fold(f64::NEG_INFINITY, f64::max),
-                })
+                self.column_aggregate(*function, column)
             }
             Expression::ColumnConditional {
                 aggregate,
@@ -358,6 +326,53 @@ impl<V: ValueStore> Evaluation<'_, V> {
             Expression::Lookup { .. } => {
                 self.lookup_number(LookupOperands::from_expression(expression))
             }
+            _ => self.numeric_operator(expression),
+        }
+    }
+
+    fn column_total(&mut self, column: &ColumnRef) -> Result<Number, CalculationFailure> {
+        // Blank cells are skipped, and the pass cache added the values
+        // in entity order, so the total is bit-identical to a walk.
+        let values = self.columns.entry(column);
+        if let Some(reference) = &values.first_missing {
+            return Err(CalculationFailure::FailedDependencies {
+                dependencies: BTreeSet::from([reference.clone()]),
+            });
+        }
+        number_result(values.total)
+    }
+
+    fn column_aggregate(
+        &mut self,
+        function: ColumnAggregateFunction,
+        column: &ColumnRef,
+    ) -> Result<Number, CalculationFailure> {
+        let values = self.columns.entry(column);
+        if let Some(reference) = &values.first_missing {
+            return Err(CalculationFailure::FailedDependencies {
+                dependencies: BTreeSet::from([reference.clone()]),
+            });
+        }
+        let count = value_count(values.present.len());
+        if values.present.is_empty() && function != ColumnAggregateFunction::Count {
+            return Err(CalculationFailure::EmptyAggregate);
+        }
+        number_result(match function {
+            ColumnAggregateFunction::Average => average(&values.present),
+            ColumnAggregateFunction::Count => count,
+            ColumnAggregateFunction::Minimum => {
+                values.present.iter().copied().fold(f64::INFINITY, f64::min)
+            }
+            ColumnAggregateFunction::Maximum => values
+                .present
+                .iter()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max),
+        })
+    }
+
+    fn numeric_operator(&mut self, expression: &Expression) -> Result<Number, CalculationFailure> {
+        match expression {
             Expression::Round { value, digits } => round(self.number(value)?, *digits),
             Expression::Abs(value) => number_result(self.number(value)?.get().abs()),
             Expression::RoundUp { value, digits } => {
@@ -375,13 +390,7 @@ impl<V: ValueStore> Evaluation<'_, V> {
             Expression::Multiply { left, right } => {
                 self.binary(left, right, |left, right| number_result(left * right))
             }
-            Expression::Divide { left, right } => self.binary(left, right, |left, right| {
-                if right == 0.0 {
-                    Err(CalculationFailure::DivisionByZero)
-                } else {
-                    number_result(left / right)
-                }
-            }),
+            Expression::Divide { left, right } => self.binary(left, right, divide),
             Expression::Minimum { left, right } => {
                 self.binary(left, right, |left, right| number_result(left.min(right)))
             }
@@ -696,6 +705,14 @@ fn merge_ids(left: &[EntityId], right: &[EntityId]) -> Vec<EntityId> {
         }
     }
     merged
+}
+
+fn divide(left: f64, right: f64) -> Result<Number, CalculationFailure> {
+    if right == 0.0 {
+        Err(CalculationFailure::DivisionByZero)
+    } else {
+        number_result(left / right)
+    }
 }
 
 fn round(value: Number, digits: u8) -> Result<Number, CalculationFailure> {
