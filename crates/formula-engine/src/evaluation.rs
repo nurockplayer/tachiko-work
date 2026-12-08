@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+mod column_aggregation;
 mod condition_operands;
 mod conditional;
 mod criterion_index_cell;
@@ -10,19 +10,17 @@ mod pending_branches;
 mod sum_partials;
 mod typed_functions;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use tachiko_semantic_core::{
     ColumnAggregateFunction, ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate,
-    CriterionCell, CriterionKey, CriterionTest, CriterionTestKey, Date, DatePartKind, Document,
-    Entity, EntityId, Expression, FieldRef, FieldType, Number, Value,
+    CriterionCell, CriterionKey, Date, DatePartKind, Document, EntityId, Expression, FieldRef,
+    FieldType, Number, Value,
 };
 
-use crate::{
-    CalculatedValue, CalculationFailure, CellFailures, FailureMap, ValueStore, column_cells,
-};
+use crate::{CalculatedValue, CalculationFailure, FailureMap, ValueStore};
 
-use conditional::{ConditionalCriteria, reduce};
+pub(crate) use column_aggregation::ColumnCache;
 #[cfg(test)]
 use conditional_walks::{bypass_caches, record_row, record_walk};
 use criterion_index_cell::criterion_cell;
@@ -38,181 +36,6 @@ const fn bypass_caches() -> bool {
 const fn record_row() {}
 #[cfg(not(test))]
 const fn record_walk(_candidates: bool) {}
-
-/// One pass's read of one column, in entity order.
-struct ColumnValues {
-    /// The column's first failed dependency in entity order.
-    first_failed: Option<FieldRef>,
-    /// The first published Auto error, checked during lookup evaluation.
-    first_cell_error: Option<FieldRef>,
-    /// The first cell with no entry in the pass's value map.
-    first_missing: Option<FieldRef>,
-    /// The present values, in entity order.
-    present: Vec<f64>,
-    /// The plain running sum of `present` in that same order.
-    total: f64,
-}
-
-/// One conditional criterion column's index for this pass.
-struct CriterionIndex {
-    /// The entities filed under each cell key, in entity order.
-    entries: BTreeMap<CriterionKey, Vec<EntityId>>,
-    /// A cell whose match cannot be decided from its key: the full walk.
-    scan: bool,
-}
-
-/// The memo identity of one conditional aggregate. The rows a conditional
-/// matches depend on the aggregate and on each criterion's column and resolved
-/// test, never on the formula that computes it.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-struct ConditionalKey {
-    aggregate: AggregateKey,
-    criteria: Vec<(ColumnRef, CriterionTestKey)>,
-}
-
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum AggregateKey {
-    Count,
-    Sum(ColumnRef),
-    Average(ColumnRef),
-}
-
-impl AggregateKey {
-    fn new(aggregate: &ConditionalAggregate) -> Self {
-        match aggregate {
-            ConditionalAggregate::Count => Self::Count,
-            ConditionalAggregate::Sum(column) => Self::Sum(column.clone()),
-            ConditionalAggregate::Average(column) => Self::Average(column.clone()),
-        }
-    }
-}
-
-/// One calculation pass's read of each column, filled on first use.
-///
-/// A column's formula members are its static dependencies, so all of them have
-/// resolved before the first reader of the column is ready, and nothing writes
-/// to them later in the pass: an entry cannot go stale. A retained update reads
-/// the same invariant from the other side, where members outside the dirty set
-/// are already resolved.
-#[derive(Default)]
-pub(crate) struct ColumnCache {
-    entries: BTreeMap<ColumnRef, ColumnValues>,
-    indexes: BTreeMap<ColumnRef, CriterionIndex>,
-    conditionals: BTreeMap<ConditionalKey, Result<Number, CalculationFailure>>,
-    lookup_indexes: BTreeMap<ColumnRef, Result<BTreeMap<CriterionKey, EntityId>, FieldRef>>,
-}
-
-impl ColumnCache {
-    /// One criterion column's key index, built at most once per pass, in entity
-    /// order and under the same schema filter the row walk applies.
-    fn criterion_index(
-        &mut self,
-        document: &Document,
-        values: &impl ValueStore,
-        column: &ColumnRef,
-    ) {
-        if self.indexes.contains_key(column) {
-            return;
-        }
-        let mut index = CriterionIndex {
-            entries: BTreeMap::new(),
-            scan: false,
-        };
-        for (entity_id, entity) in &document.entities {
-            if entity.schema != column.schema {
-                continue;
-            }
-            let Some(value) = entity.fields.get(&column.field) else {
-                continue;
-            };
-            let Ok(Some(cell)) = criterion_cell(value, entity_id, &column.field, values) else {
-                index.scan = true;
-                continue;
-            };
-            for key in cell.keys() {
-                index
-                    .entries
-                    .entry(key)
-                    .or_default()
-                    .push(entity_id.clone());
-            }
-        }
-        self.indexes.insert(column.clone(), index);
-    }
-
-    fn lookup_index(&mut self, document: &Document, values: &impl ValueStore, column: &ColumnRef) {
-        if self.lookup_indexes.contains_key(column) {
-            return;
-        }
-        let mut index = BTreeMap::new();
-        for (entity_id, entity) in &document.entities {
-            if entity.schema != column.schema {
-                continue;
-            }
-            match lookup_key::cell_key(entity_id, entity, column, values) {
-                Ok(Some(key)) => {
-                    index.entry(key).or_insert_with(|| entity_id.clone());
-                }
-                Ok(None) => {}
-                Err(reference) => {
-                    self.lookup_indexes.insert(column.clone(), Err(reference));
-                    return;
-                }
-            }
-        }
-        self.lookup_indexes.insert(column.clone(), Ok(index));
-        #[cfg(test)]
-        LOOKUP_INDEX_BUILDS.with(|builds| builds.set(builds.get() + 1));
-    }
-
-    pub(crate) fn fill(
-        &mut self,
-        document: &Document,
-        values: &impl ValueStore,
-        (failures, cell_failures): (&FailureMap, &CellFailures),
-        column: &ColumnRef,
-    ) {
-        if self.entries.contains_key(column) {
-            return;
-        }
-        let (mut first_failed, mut first_cell_error) = (None, None);
-        let mut first_missing = None;
-        let mut present = Vec::new();
-        let mut total = 0.0;
-        for reference in column_cells(document, column) {
-            if first_failed.is_none() && failures.contains_key(&reference) {
-                first_failed = Some(reference.clone());
-            }
-            if cell_failures.contains_key(&reference) {
-                first_cell_error.get_or_insert_with(|| reference.clone());
-            }
-            match values.number_value(&reference) {
-                Some(value) => {
-                    present.push(value.get());
-                    total += value.get();
-                }
-                None if first_missing.is_none() => first_missing = Some(reference),
-                None => {}
-            }
-        }
-        self.entries.insert(
-            column.clone(),
-            ColumnValues {
-                first_failed,
-                first_cell_error,
-                first_missing,
-                present,
-                total,
-            },
-        );
-    }
-
-    fn entry(&self, column: &ColumnRef) -> &ColumnValues {
-        self.entries
-            .get(column)
-            .expect("every column a formula names is filled before evaluation")
-    }
-}
 
 pub(crate) struct Evaluation<'a, V: ValueStore> {
     pub(crate) document: &'a Document,
@@ -569,190 +392,6 @@ impl<V: ValueStore> Evaluation<'_, V> {
         }
     }
 
-    fn conditional(
-        &mut self,
-        aggregate: &ConditionalAggregate,
-        criteria: &[ColumnCriterion],
-    ) -> Result<Number, CalculationFailure> {
-        if criteria.is_empty() {
-            return Err(CalculationFailure::TypeMismatch);
-        }
-        let mut tests = Vec::with_capacity(criteria.len());
-        for criterion in criteria {
-            tests.push(self.criterion_test(criterion)?);
-        }
-        let bypass = bypass_caches();
-        let memo_key = (!bypass).then(|| ConditionalKey {
-            aggregate: AggregateKey::new(aggregate),
-            criteria: criteria
-                .iter()
-                .zip(&tests)
-                .map(|(criterion, test)| (criterion.column.clone(), test.key()))
-                .collect(),
-        });
-        if let Some(key) = &memo_key {
-            if let Some(result) = self.columns.conditionals.get(key) {
-                return result.clone();
-            }
-        }
-        let keys = if bypass { None } else { tests[0].keys() };
-        if keys.is_some() {
-            self.columns
-                .criterion_index(self.document, self.values, &criteria[0].column);
-        }
-        let candidates = keys
-            .as_deref()
-            .and_then(|keys| self.candidates(&criteria[0].column, keys));
-        let criteria = ConditionalCriteria {
-            criteria,
-            tests: &tests,
-        };
-        let result = self.conditional_over(aggregate, criteria, candidates.as_deref());
-        if let Some(key) = memo_key {
-            self.columns.conditionals.insert(key, result.clone());
-        }
-        result
-    }
-
-    /// The entities the first criterion cannot reject, in entity order: `None`
-    /// when its column holds a cell that may fail.
-    ///
-    /// A row the first criterion rejects without an error is dropped before
-    /// any later criterion reads it, so a superset of the rows it matches, in
-    /// entity order, gives the same matched rows, errors and sum order.
-    fn candidates(&self, column: &ColumnRef, keys: &[CriterionKey]) -> Option<Cow<'_, [EntityId]>> {
-        let index = &self.columns.indexes[column];
-        if index.scan {
-            return None;
-        }
-        let lists = keys
-            .iter()
-            .filter_map(|key| index.entries.get(key))
-            .collect::<Vec<_>>();
-        Some(match lists.as_slice() {
-            [] => Cow::Borrowed(&[]),
-            [only] => Cow::Borrowed(only.as_slice()),
-            [left, right] => Cow::Owned(merge_ids(left, right)),
-            _ => unreachable!("a test has at most two keys"),
-        })
-    }
-
-    /// The rows one conditional reads, in entity order: the candidates when
-    /// the first criterion names them, every row of the schema otherwise.
-    fn conditional_over(
-        &self,
-        aggregate: &ConditionalAggregate,
-        criteria: ConditionalCriteria<'_>,
-        candidates: Option<&[EntityId]>,
-    ) -> Result<Number, CalculationFailure> {
-        record_walk(candidates.is_some());
-        let document = self.document;
-        let mut values = Vec::new();
-        let mut matched = 0_usize;
-        if let Some(candidates) = candidates {
-            for entity in candidates.iter().map(|id| &document.entities[id]) {
-                if self.conditional_row(aggregate, criteria, entity, &mut values)? {
-                    matched += 1;
-                }
-            }
-        } else {
-            let schema = &criteria.criteria[0].column.schema;
-            for entity in document
-                .entities
-                .values()
-                .filter(|entity| entity.schema == *schema)
-            {
-                if self.conditional_row(aggregate, criteria, entity, &mut values)? {
-                    matched += 1;
-                }
-            }
-        }
-        reduce(aggregate, matched, &values)
-    }
-
-    /// One row of a conditional: whether every criterion reads it as a match,
-    /// adding its aggregate value when they all do.
-    fn conditional_row(
-        &self,
-        aggregate: &ConditionalAggregate,
-        criteria: ConditionalCriteria<'_>,
-        entity: &Entity,
-        values: &mut Vec<f64>,
-    ) -> Result<bool, CalculationFailure> {
-        record_row();
-        for (criterion, test) in criteria.criteria.iter().zip(criteria.tests) {
-            let cell = self.criterion_cell(entity, &criterion.column.field)?;
-            if !test.matches(cell) {
-                return Ok(false);
-            }
-        }
-        if let ConditionalAggregate::Sum(column) | ConditionalAggregate::Average(column) = aggregate
-        {
-            if entity.fields.contains_key(&column.field) {
-                let reference = FieldRef::new(entity.id.clone(), column.field.clone());
-                let Some(value) = self.values.number_value(&reference) else {
-                    return Err(CalculationFailure::FailedDependencies {
-                        dependencies: BTreeSet::from([reference]),
-                    });
-                };
-                values.push(value.get());
-            }
-        }
-        Ok(true)
-    }
-
-    fn criterion_test(
-        &mut self,
-        criterion: &ColumnCriterion,
-    ) -> Result<CriterionTest, CalculationFailure> {
-        match (criterion.operator, criterion.value.as_deref()) {
-            (ComparisonOperator::Equal, None) => {
-                Ok(CriterionTest::blank(ComparisonOperator::Equal))
-            }
-            (ComparisonOperator::NotEqual, None) => {
-                Ok(CriterionTest::blank(ComparisonOperator::NotEqual))
-            }
-            (
-                ComparisonOperator::Equal,
-                Some(Expression::Reference(reference) | Expression::AnchoredReference(reference)),
-            ) => self.reference_criterion_test(reference),
-            (
-                ComparisonOperator::Equal,
-                Some(
-                    Expression::SameRowReference(field)
-                    | Expression::AnchoredSameRowReference(field),
-                ),
-            ) => self
-                .reference_criterion_test(&FieldRef::new(self.owner.entity.clone(), field.clone())),
-            (_, Some(Expression::Number(number))) => {
-                Ok(CriterionTest::number(criterion.operator, number.get()))
-            }
-            (ComparisonOperator::Equal, Some(other)) => {
-                Ok(CriterionTest::equal_number(self.number(other)?.get()))
-            }
-            _ => Err(CalculationFailure::TypeMismatch),
-        }
-    }
-
-    fn reference_criterion_test(
-        &self,
-        reference: &FieldRef,
-    ) -> Result<CriterionTest, CalculationFailure> {
-        let Some(entity) = self.document.entities.get(&reference.entity) else {
-            return Ok(CriterionTest::equal_number(0.0));
-        };
-        match self.criterion_cell(entity, &reference.field)? {
-            // Excel compares a blank referenced cell as zero.
-            None => Ok(CriterionTest::equal_number(0.0)),
-            Some(CriterionCell::Number(value)) => Ok(CriterionTest::equal_number(value)),
-            Some(CriterionCell::Text(text)) => {
-                CriterionTest::parse(text).map_err(|_| CalculationFailure::TypeMismatch)
-            }
-            Some(CriterionCell::Boolean(boolean)) => Ok(CriterionTest::equal_boolean(boolean)),
-            Some(CriterionCell::Date(date)) => Ok(CriterionTest::equal_date(date)),
-        }
-    }
-
     pub(super) fn criterion_cell<'a>(
         &'a self,
         entity: &'a tachiko_semantic_core::Entity,
@@ -1031,7 +670,7 @@ fn first_failed_cell(
     column: &ColumnRef,
     failures: &FailureMap,
 ) -> Option<FieldRef> {
-    column_cells(document, column).find(|cell| failures.contains_key(cell))
+    crate::column_cells(document, column).find(|cell| failures.contains_key(cell))
 }
 
 /// Merge two entity-id lists, each already in entity order, keeping that order.
