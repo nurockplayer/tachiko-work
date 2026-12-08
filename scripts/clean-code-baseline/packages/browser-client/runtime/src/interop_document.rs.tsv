@@ -73,7 +73,6 @@ depth	packages/browser-client/runtime/src/interop_document.rs	validate_exact_imp
 depth	packages/browser-client/runtime/src/interop_document.rs	validate_tracker_rows	4
 file	packages/browser-client/runtime/src/interop_document.rs		5362
 inline-test	packages/browser-client/runtime/src/interop_document.rs	import_dependency_tests[cfg(test)]	315
-inline-test	packages/browser-client/runtime/src/interop_document.rs	import_id_tests[cfg(test)]	31
 pub	packages/browser-client/runtime/src/interop_document.rs		74
 reason	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::rebuild_workbook_from_metadata allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/src/interop_document.rs	bind_import_formula allow(clippy::too_many_arguments)	1
