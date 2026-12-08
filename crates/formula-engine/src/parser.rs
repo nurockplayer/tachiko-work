@@ -461,6 +461,24 @@ fn push_children<'expression>(
             }
             stack.push((operand, child_depth));
         }
+        UnboundExpression::ColumnConditional { criteria, .. } => {
+            stack.extend(
+                criteria
+                    .iter()
+                    .rev()
+                    .filter_map(|criterion| Some((criterion.value.as_deref()?, child_depth))),
+            );
+        }
+        _ => push_fixed_operands(stack, expression, child_depth),
+    }
+}
+
+fn push_fixed_operands<'expression>(
+    stack: &mut Vec<(&'expression UnboundExpression, usize)>,
+    expression: &'expression UnboundExpression,
+    child_depth: usize,
+) {
+    match expression {
         UnboundExpression::Not(value)
         | UnboundExpression::DatePart { operand: value, .. }
         | UnboundExpression::TextFormat { value, .. }
@@ -495,14 +513,6 @@ fn push_children<'expression>(
         } => {
             stack.extend([(right.as_ref(), child_depth), (left.as_ref(), child_depth)]);
         }
-        UnboundExpression::ColumnConditional { criteria, .. } => {
-            stack.extend(
-                criteria
-                    .iter()
-                    .rev()
-                    .filter_map(|criterion| Some((criterion.value.as_deref()?, child_depth))),
-            );
-        }
         UnboundExpression::Number(_)
         | UnboundExpression::TextLiteral(_)
         | UnboundExpression::DeletedReference
@@ -512,7 +522,15 @@ fn push_children<'expression>(
         | UnboundExpression::AnchoredSameRowReference(_)
         | UnboundExpression::ColumnTotal(_)
         | UnboundExpression::ColumnAggregate { .. }
-        | UnboundExpression::RangeAggregate { .. } => {}
+        | UnboundExpression::RangeAggregate { .. }
+        // Special forms are traversed by push_children.
+        | UnboundExpression::Lookup { .. }
+        | UnboundExpression::If { .. }
+        | UnboundExpression::And(_)
+        | UnboundExpression::Or(_)
+        | UnboundExpression::DateConstructor(_)
+        | UnboundExpression::Weekday { .. }
+        | UnboundExpression::ColumnConditional { .. } => {}
     }
 }
 
