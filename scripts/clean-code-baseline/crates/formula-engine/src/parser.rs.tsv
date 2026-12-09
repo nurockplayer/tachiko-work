@@ -1,2 +1,0 @@
-rule	path	item	ceiling
-branches	crates/formula-engine/src/parser.rs	format_unbound_expression	26

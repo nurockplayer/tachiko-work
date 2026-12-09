@@ -228,7 +228,28 @@ pub fn validate_unbound_expression_structure(
 /// Render an unbound expression in deterministic copy/paste-safe syntax.
 #[must_use]
 pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
+    if let Some(rendered) = format_scalar_or_reference(expression) {
+        return rendered;
+    }
+    if let Some(rendered) = format_numeric_operator(expression) {
+        return rendered;
+    }
     match expression {
+        UnboundExpression::If {
+            condition,
+            then_value,
+            else_value,
+        } => format_if(condition, then_value, else_value),
+        UnboundExpression::IfError { value, fallback } => format_pair("IFERROR", value, fallback),
+        UnboundExpression::And(arguments) => format_function("AND", arguments),
+        UnboundExpression::Or(arguments) => format_function("OR", arguments),
+        UnboundExpression::Not(value) => format_unary("NOT", value),
+        _ => extended_call::format_typed(expression),
+    }
+}
+
+fn format_scalar_or_reference(expression: &UnboundExpression) -> Option<String> {
+    let rendered = match expression {
         UnboundExpression::Number(number) => format_number(*number),
         UnboundExpression::Reference(reference) => format_reference(reference, false),
         UnboundExpression::DeletedReference => DELETED_REFERENCE.to_owned(),
@@ -247,6 +268,13 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
             criteria,
         } => format_conditional(aggregate, criteria),
         UnboundExpression::Lookup { .. } => special_calls::format_lookup(expression),
+        _ => return None,
+    };
+    Some(rendered)
+}
+
+fn format_numeric_operator(expression: &UnboundExpression) -> Option<String> {
+    let rendered = match expression {
         UnboundExpression::Add { left, right } => format_binary(left, "+", right),
         UnboundExpression::Subtract { left, right } => format_binary(left, "-", right),
         UnboundExpression::Multiply { left, right } => format_binary(left, "*", right),
@@ -258,28 +286,13 @@ pub fn format_unbound_expression(expression: &UnboundExpression) -> String {
             left,
             right,
         } => format_binary(left, operator.as_str(), right),
-        UnboundExpression::If {
-            condition,
-            then_value,
-            else_value,
-        } => format_if(condition, then_value, else_value),
-        UnboundExpression::And(arguments) => format_function("AND", arguments),
-        UnboundExpression::Or(arguments) => format_function("OR", arguments),
-        UnboundExpression::Not(value) => format_unary("NOT", value),
         UnboundExpression::Round { value, digits } => format_pair("ROUND", value, digits),
-        UnboundExpression::IfError { value, fallback } => format_pair("IFERROR", value, fallback),
         UnboundExpression::Abs(value) => format_unary("ABS", value),
         UnboundExpression::RoundUp { value, digits } => format_pair("ROUNDUP", value, digits),
         UnboundExpression::RoundDown { value, digits } => format_pair("ROUNDDOWN", value, digits),
-        UnboundExpression::DatePart { .. }
-        | UnboundExpression::Weekday { .. }
-        | UnboundExpression::Days { .. }
-        | UnboundExpression::TextLiteral(_)
-        | UnboundExpression::TextFormat { .. }
-        | UnboundExpression::DateConstructor(_)
-        | UnboundExpression::RangeAggregate { .. }
-        | UnboundExpression::IsBlank(_) => extended_call::format_typed(expression),
-    }
+        _ => return None,
+    };
+    Some(rendered)
 }
 
 fn format_reference(reference: &FieldAddress, anchored: bool) -> String {
