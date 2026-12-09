@@ -466,6 +466,22 @@ fn write_expression(
     indent: usize,
 ) -> Result<(), CodecError> {
     output.push_str("{\n");
+    if !write_scalar_or_column_members(output, expression, indent)?
+        && !write_binary_or_comparison_members(output, expression, indent)?
+    {
+        write_call_members(output, expression, indent)?;
+    }
+    output.push('\n');
+    push_indent(output, indent);
+    output.push('}');
+    Ok(())
+}
+
+fn write_scalar_or_column_members(
+    output: &mut String,
+    expression: &ExpressionV2,
+    indent: usize,
+) -> Result<bool, CodecError> {
     match expression {
         ExpressionV2::Number(number) => {
             member_string(output, indent + 1, "op", "number", true)?;
@@ -485,6 +501,17 @@ fn write_expression(
         }
         ExpressionV2::ColumnTotal(column) => write_column_total(output, indent, column)?,
         ExpressionV2::ColumnAggregate(args) => write_column_aggregate(output, args, indent)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn write_binary_or_comparison_members(
+    output: &mut String,
+    expression: &ExpressionV2,
+    indent: usize,
+) -> Result<bool, CodecError> {
+    match expression {
         ExpressionV2::Add(args) => write_binary(output, indent, "add", args)?,
         ExpressionV2::Subtract(args) => write_binary(output, indent, "subtract", args)?,
         ExpressionV2::Multiply(args) => write_binary(output, indent, "multiply", args)?,
@@ -492,21 +519,42 @@ fn write_expression(
         ExpressionV2::Minimum(args) => write_binary(output, indent, "minimum", args)?,
         ExpressionV2::Maximum(args) => write_binary(output, indent, "maximum", args)?,
         ExpressionV2::Compare(args) => write_compare(output, indent, args)?,
-        ExpressionV2::If(args) => write_if(output, indent, args)?,
-        ExpressionV2::IfError(args) => write_if_error(output, indent, args)?,
-        ExpressionV2::And(arguments) => write_argument_list(output, indent, "and", arguments)?,
-        ExpressionV2::Or(arguments) => write_argument_list(output, indent, "or", arguments)?,
-        ExpressionV2::Not(value) => write_unary(output, indent, "not", value)?,
-        ExpressionV2::Abs(value) => write_unary(output, indent, "abs", value)?,
-        ExpressionV2::IsBlank(value) => write_unary(output, indent, "is_blank", value)?,
-        ExpressionV2::Round(args) => write_round(output, indent, "round", args)?,
-        ExpressionV2::RoundUp(args) => write_round(output, indent, "round_up", args)?,
-        ExpressionV2::RoundDown(args) => write_round(output, indent, "round_down", args)?,
+        _ => return Ok(false),
     }
-    output.push('\n');
-    push_indent(output, indent);
-    output.push('}');
-    Ok(())
+    Ok(true)
+}
+
+fn write_call_members(
+    output: &mut String,
+    expression: &ExpressionV2,
+    indent: usize,
+) -> Result<(), CodecError> {
+    match expression {
+        ExpressionV2::If(args) => write_if(output, indent, args),
+        ExpressionV2::IfError(args) => write_if_error(output, indent, args),
+        ExpressionV2::And(arguments) => write_argument_list(output, indent, "and", arguments),
+        ExpressionV2::Or(arguments) => write_argument_list(output, indent, "or", arguments),
+        ExpressionV2::Not(value) => write_unary(output, indent, "not", value),
+        ExpressionV2::Abs(value) => write_unary(output, indent, "abs", value),
+        ExpressionV2::IsBlank(value) => write_unary(output, indent, "is_blank", value),
+        ExpressionV2::Round(args) => write_round(output, indent, "round", args),
+        ExpressionV2::RoundUp(args) => write_round(output, indent, "round_up", args),
+        ExpressionV2::RoundDown(args) => write_round(output, indent, "round_down", args),
+        ExpressionV2::Number(_)
+        | ExpressionV2::Reference(_)
+        | ExpressionV2::SameRowReference(_)
+        | ExpressionV2::AnchoredReference(_)
+        | ExpressionV2::AnchoredSameRowReference(_)
+        | ExpressionV2::ColumnTotal(_)
+        | ExpressionV2::ColumnAggregate(_)
+        | ExpressionV2::Add(_)
+        | ExpressionV2::Subtract(_)
+        | ExpressionV2::Multiply(_)
+        | ExpressionV2::Divide(_)
+        | ExpressionV2::Minimum(_)
+        | ExpressionV2::Maximum(_)
+        | ExpressionV2::Compare(_) => unreachable!("expression members were handled before calls"),
+    }
 }
 
 fn write_map<T>(
