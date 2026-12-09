@@ -28,6 +28,7 @@ use crate::{
 
 mod portable_ro_candidate;
 mod project_export;
+mod project_occurrence_request;
 mod spreadsheet_reply;
 
 #[derive(Deserialize)]
@@ -894,25 +895,7 @@ fn process_project_candidate(route: ProjectCandidateRoute) {
                     .failure_projection(current_revision(runtime.as_ref())),
             }
         } else {
-            REQUEST.with(|request| {
-                let request = request.borrow();
-                if REQUEST_TOO_LARGE.replace(false) || request.len() > MAX_WIRE_REQUEST_BYTES {
-                    return serde_json::from_slice(&request_too_large_reply(runtime.as_ref()))
-                        .expect("bounded refusal is JSON");
-                }
-                let Ok(occurrence_id) = std::str::from_utf8(&request) else {
-                    return DesignerWireReply::Error {
-                        error: DesignerError::InvalidOccurrenceIdentity
-                            .failure_projection(current_revision(runtime.as_ref())),
-                    };
-                };
-                match route.evaluate(&mut runtime, &project, occurrence_id) {
-                    Ok(response) => DesignerWireReply::Ok { response },
-                    Err(error) => DesignerWireReply::Error {
-                        error: error.failure_projection(current_revision(runtime.as_ref())),
-                    },
-                }
-            })
+            project_occurrence_request::dispatch(route, &mut runtime, &project)
         };
         set_response(&reply);
     });
