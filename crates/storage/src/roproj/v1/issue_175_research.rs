@@ -4083,6 +4083,22 @@ fn purge_os_cache() {
     assert!(status.success(), "macOS cache purge failed");
 }
 
+#[derive(Clone, Copy)]
+struct MatrixSampleContext<'a> {
+    shape: WorkloadShape,
+    entity_count: usize,
+    field_count: usize,
+    repetition: usize,
+    source_fingerprint: &'a str,
+}
+
+#[derive(Clone, Copy)]
+struct MatrixSampleTimings {
+    source_known: Option<Duration>,
+    first_preview: Option<Duration>,
+    current: Duration,
+}
+
 #[test]
 #[ignore = "run explicitly in release mode to record Issue #175 workload matrix"]
 fn issue_175_full_workload_matrix_raw_samples() {
@@ -4126,6 +4142,13 @@ fn issue_175_full_workload_matrix_raw_samples() {
             let work = initial_scan.work;
             let source_fingerprint = initial_scan.directory().source_fingerprint.clone();
             for repetition in 0..repetitions {
+                let context = MatrixSampleContext {
+                    shape,
+                    entity_count,
+                    field_count,
+                    repetition,
+                    source_fingerprint: &source_fingerprint,
+                };
                 // Deterministically rotate arm order to distribute filesystem
                 // and allocator order effects across paired warm samples.
                 for slot in 0..4 {
@@ -4136,16 +4159,7 @@ fn issue_175_full_workload_matrix_raw_samples() {
                     {
                         continue;
                     }
-                    run_matrix_arm(
-                        arm,
-                        &root,
-                        shape,
-                        entity_count,
-                        field_count,
-                        repetition,
-                        work,
-                        &source_fingerprint,
-                    );
+                    run_matrix_arm(arm, &root, context, work);
                 }
             }
         }
@@ -4162,17 +4176,7 @@ fn matrix_arm_name(arm: usize) -> &'static str {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_matrix_arm(
-    arm: usize,
-    root: &Path,
-    shape: WorkloadShape,
-    entity_count: usize,
-    field_count: usize,
-    repetition: usize,
-    work: AdmissionWork,
-    source_fingerprint: &str,
-) {
+fn run_matrix_arm(arm: usize, root: &Path, context: MatrixSampleContext<'_>, work: AdmissionWork) {
     match arm {
         0 => {
             let started = Instant::now();
@@ -4181,16 +4185,14 @@ fn run_matrix_arm(
             black_box(&document);
             emit_matrix_sample(
                 "A0",
-                shape,
-                entity_count,
-                field_count,
-                repetition,
+                context,
                 work,
-                source_fingerprint,
                 0,
-                None,
-                None,
-                semantic_current,
+                MatrixSampleTimings {
+                    source_known: None,
+                    first_preview: None,
+                    current: semantic_current,
+                },
             );
             drop(document);
         }
@@ -4198,16 +4200,14 @@ fn run_matrix_arm(
             let (_, _, timings) = admit_one_pass_host(root, false).unwrap();
             emit_matrix_sample(
                 "A1",
-                shape,
-                entity_count,
-                field_count,
-                repetition,
+                context,
                 work,
-                source_fingerprint,
                 0,
-                Some(timings.source_known),
-                timings.first_source_preview,
-                timings.semantic_current,
+                MatrixSampleTimings {
+                    source_known: Some(timings.source_known),
+                    first_preview: timings.first_source_preview,
+                    current: timings.semantic_current,
+                },
             );
         }
         2 | 3 => {
@@ -4219,36 +4219,39 @@ fn run_matrix_arm(
                 } else {
                     "C-directory"
                 },
-                shape,
-                entity_count,
-                field_count,
-                repetition,
+                context,
                 scan.work,
-                source_fingerprint,
                 scan.serialized_bytes,
-                None,
-                None,
-                scan.scan_time,
+                MatrixSampleTimings {
+                    source_known: None,
+                    first_preview: None,
+                    current: scan.scan_time,
+                },
             );
         }
         _ => unreachable!(),
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_matrix_sample(
     arm: &str,
-    shape: WorkloadShape,
-    entity_count: usize,
-    field_count: usize,
-    repetition: usize,
+    context: MatrixSampleContext<'_>,
     work: AdmissionWork,
-    source_fingerprint: &str,
     serialized_spine_bytes: usize,
-    source_known: Option<Duration>,
-    first_preview: Option<Duration>,
-    current: Duration,
+    timings: MatrixSampleTimings,
 ) {
+    let MatrixSampleContext {
+        shape,
+        entity_count,
+        field_count,
+        repetition,
+        source_fingerprint,
+    } = context;
+    let MatrixSampleTimings {
+        source_known,
+        first_preview,
+        current,
+    } = timings;
     let logical_decode_passes = usize::from(arm == "A0") + 1;
     let json_parser_deserializer_bytes =
         work.json_parser_deserializer_bytes * logical_decode_passes;
