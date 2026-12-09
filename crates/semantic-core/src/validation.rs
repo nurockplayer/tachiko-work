@@ -1003,11 +1003,13 @@ fn value_type_name(value: &Value) -> &'static str {
 
 #[cfg(feature = "issue-175-research")]
 mod issue_175_research {
+    mod entity_identity;
     mod schema_fields;
     mod unexpected_field;
 
     use std::collections::BTreeMap;
 
+    use entity_identity::validate_entity_identity;
     use schema_fields::validate_schema_fields;
     use unexpected_field::unexpected_field_diagnostic;
 
@@ -1155,36 +1157,8 @@ mod issue_175_research {
         for (entity_id, entity) in &document.entities {
             poll_cancellation(cancelled)?;
             let entity_path = format!("entities.{entity_id}");
-            let entity_subject = SemanticSubject::Entity(entity_id.clone());
-            if entity_id != &entity.id {
-                diagnostics.push(key_mismatch_diagnostic(
-                    format!("{entity_path}.id"),
-                    format!(
-                        "entity store key '{entity_id}' does not match stable id '{}'",
-                        entity.id
-                    ),
-                    vec![
-                        entity_subject.clone(),
-                        SemanticSubject::Entity(entity.id.clone()),
-                    ],
-                    entity_id.as_str(),
-                    entity.id.as_str(),
-                ));
-            }
-            validate_stable_id(
-                entity.id.as_str(),
-                &format!("{entity_path}.id"),
-                "entity",
-                entity_subject.clone(),
-                diagnostics,
-            );
-            validate_human_key(
-                entity.key.as_str(),
-                &format!("{entity_path}.key"),
-                "entity",
-                entity_subject.clone(),
-                diagnostics,
-            );
+            let entity_subject =
+                validate_entity_identity(entity_id, entity, &entity_path, diagnostics);
 
             let Some(schema) = document.schemas.get(&entity.schema) else {
                 diagnostics.push(
