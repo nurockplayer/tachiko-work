@@ -1,3 +1,2 @@
 rule	path	item	ceiling
-branches	crates/formula-engine/src/evaluation.rs	<Evaluation<'_,V>>::number_expression	16
 reason	crates/formula-engine/src/evaluation.rs	shift_date allow(clippy::cast_possible_truncation)	1

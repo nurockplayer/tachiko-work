@@ -301,17 +301,8 @@ impl<V: ValueStore> Evaluation<'_, V> {
                 condition,
                 then_value,
                 else_value,
-            } => {
-                let condition = self.condition(condition)?;
-                self.number(if condition { then_value } else { else_value })
-            }
-            Expression::IfError { value, fallback } => self.number(value).or_else(|failure| {
-                if super::cell_failure::is_catchable(&failure) {
-                    self.number(fallback)
-                } else {
-                    Err(failure)
-                }
-            }),
+            } => self.number_if(condition, then_value, else_value),
+            Expression::IfError { value, fallback } => self.number_if_error(value, fallback),
             Expression::ColumnTotal(column) => self.column_total(column),
             Expression::ColumnAggregate { function, column } => {
                 self.column_aggregate(*function, column)
@@ -328,6 +319,30 @@ impl<V: ValueStore> Evaluation<'_, V> {
             }
             _ => self.numeric_operator(expression),
         }
+    }
+
+    fn number_if(
+        &mut self,
+        condition: &Expression,
+        then_value: &Expression,
+        else_value: &Expression,
+    ) -> Result<Number, CalculationFailure> {
+        let condition = self.condition(condition)?;
+        self.number(if condition { then_value } else { else_value })
+    }
+
+    fn number_if_error(
+        &mut self,
+        value: &Expression,
+        fallback: &Expression,
+    ) -> Result<Number, CalculationFailure> {
+        self.number(value).or_else(|failure| {
+            if super::cell_failure::is_catchable(&failure) {
+                self.number(fallback)
+            } else {
+                Err(failure)
+            }
+        })
     }
 
     fn column_total(&mut self, column: &ColumnRef) -> Result<Number, CalculationFailure> {
