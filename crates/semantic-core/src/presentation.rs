@@ -252,20 +252,21 @@ pub enum PresentationError {
 impl fmt::Display for PresentationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooManyStyles { found, limit } => {
-                write!(
-                    formatter,
-                    "presentation holds {found} styles, over the limit {limit}"
-                )
-            }
-            Self::TooManyRules {
-                schema,
-                found,
-                limit,
-            } => write!(
-                formatter,
-                "table '{schema}' holds {found} rules, over the limit {limit}"
-            ),
+            Self::TooManyStyles { .. }
+            | Self::MissingStyle { .. }
+            | Self::UnusedStyle { .. }
+            | Self::InvalidNumberFormat { .. }
+            | Self::InvalidColor { .. }
+            | Self::DuplicateBorderSide { .. }
+            | Self::BorderSidesOutOfOrder { .. } => self.fmt_style_error(formatter),
+            Self::TooManyRules { .. }
+            | Self::EmptyRuleFields { .. }
+            | Self::DuplicateRuleField { .. }
+            | Self::InvalidRank { .. }
+            | Self::RuleConditionReference { .. }
+            | Self::RuleConditionType { .. }
+            | Self::RuleExpressionTooDeep { .. }
+            | Self::RuleExpressionTooLarge { .. } => self.fmt_rule_error(formatter),
             Self::MissingSchema { schema } => {
                 write!(formatter, "presentation names missing schema '{schema}'")
             }
@@ -282,12 +283,6 @@ impl fmt::Display for PresentationError {
                 formatter,
                 "cell ({entity}, {field}) names a field that is not on the entity's schema"
             ),
-            Self::MissingStyle { style } => {
-                write!(formatter, "presentation references missing style '{style}'")
-            }
-            Self::UnusedStyle { style } => {
-                write!(formatter, "presentation style '{style}' is used by nothing")
-            }
             Self::InvalidColumnWidth {
                 schema,
                 field,
@@ -299,20 +294,29 @@ impl fmt::Display for PresentationError {
             Self::EmptyTable { schema } => {
                 write!(formatter, "table presentation '{schema}' has no content")
             }
-            Self::EmptyRuleFields { rule } => {
-                write!(formatter, "rule '{rule}' paints no field")
-            }
-            Self::DuplicateRuleField { rule, field } => {
-                write!(formatter, "rule '{rule}' lists field '{field}' twice")
-            }
             Self::InvalidTitle { schema, failures } => write!(
                 formatter,
                 "table '{schema}' title fails the display-name rules: {failures:?}"
             ),
-            Self::InvalidRank { rule, rank } => write!(
-                formatter,
-                "rule '{rule}' rank '{rank}' is outside the ADR-0048 grammar"
-            ),
+        }
+    }
+}
+
+impl PresentationError {
+    fn fmt_style_error(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooManyStyles { found, limit } => {
+                write!(
+                    formatter,
+                    "presentation holds {found} styles, over the limit {limit}"
+                )
+            }
+            Self::MissingStyle { style } => {
+                write!(formatter, "presentation references missing style '{style}'")
+            }
+            Self::UnusedStyle { style } => {
+                write!(formatter, "presentation style '{style}' is used by nothing")
+            }
             Self::InvalidNumberFormat { style, error } => {
                 write!(
                     formatter,
@@ -334,6 +338,30 @@ impl fmt::Display for PresentationError {
                 formatter,
                 "style '{style}' borders are not in top, right, bottom, left order"
             ),
+            _ => unreachable!("expected a style presentation error"),
+        }
+    }
+
+    fn fmt_rule_error(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooManyRules {
+                schema,
+                found,
+                limit,
+            } => write!(
+                formatter,
+                "table '{schema}' holds {found} rules, over the limit {limit}"
+            ),
+            Self::EmptyRuleFields { rule } => {
+                write!(formatter, "rule '{rule}' paints no field")
+            }
+            Self::DuplicateRuleField { rule, field } => {
+                write!(formatter, "rule '{rule}' lists field '{field}' twice")
+            }
+            Self::InvalidRank { rule, rank } => write!(
+                formatter,
+                "rule '{rule}' rank '{rank}' is outside the ADR-0048 grammar"
+            ),
             Self::RuleConditionReference { rule } => write!(
                 formatter,
                 "rule '{rule}' condition holds a record reference"
@@ -350,6 +378,7 @@ impl fmt::Display for PresentationError {
                 formatter,
                 "rule '{rule}' condition exceeds the {limit}-node expression limit"
             ),
+            _ => unreachable!("expected a conditional-rule presentation error"),
         }
     }
 }
