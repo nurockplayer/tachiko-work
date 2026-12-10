@@ -193,12 +193,9 @@ fn parse_child_rss(stdout: &[u8], stderr: &[u8]) -> (u64, u64) {
     (steady, peak)
 }
 
-#[allow(clippy::assertions_on_constants)]
 fn require_release_profile() {
-    assert!(
-        !cfg!(debug_assertions),
-        "Issue #175 measurements require `cargo test --release`"
-    );
+    #[cfg(debug_assertions)]
+    panic!("Issue #175 measurements require `cargo test --release`");
 }
 
 fn synthetic_document(entity_count: usize) -> Document {
