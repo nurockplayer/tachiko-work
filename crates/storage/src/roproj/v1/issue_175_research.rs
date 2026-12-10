@@ -4019,60 +4019,34 @@ fn issue_175_a0_a1_host_open_raw_samples() {
         }
 
         for repetition in 0..repetitions {
-            if repetition % 2 == 0 {
+            let a0_first = repetition % 2 == 0;
+            let context = HostOpenSampleContext {
+                root: &root,
+                expected: &expected,
+                entity_count,
+                repetition,
+                order: if a0_first { "A0-first" } else { "A1-first" },
+                cache_state,
+                source_sha256: &source_sha256,
+            };
+            if a0_first {
                 if purge_before_sample {
                     purge_os_cache();
                 }
-                run_a0_host_sample(
-                    &root,
-                    &expected,
-                    entity_count,
-                    repetition,
-                    "A0-first",
-                    cache_state,
-                    &source_sha256,
-                    work,
-                );
+                run_a0_host_sample(context, work);
                 if purge_before_sample {
                     purge_os_cache();
                 }
-                run_a1_host_sample(
-                    &root,
-                    &expected,
-                    entity_count,
-                    repetition,
-                    "A0-first",
-                    cache_state,
-                    &source_sha256,
-                    work,
-                );
+                run_a1_host_sample(context, work);
             } else {
                 if purge_before_sample {
                     purge_os_cache();
                 }
-                run_a1_host_sample(
-                    &root,
-                    &expected,
-                    entity_count,
-                    repetition,
-                    "A1-first",
-                    cache_state,
-                    &source_sha256,
-                    work,
-                );
+                run_a1_host_sample(context, work);
                 if purge_before_sample {
                     purge_os_cache();
                 }
-                run_a0_host_sample(
-                    &root,
-                    &expected,
-                    entity_count,
-                    repetition,
-                    "A1-first",
-                    cache_state,
-                    &source_sha256,
-                    work,
-                );
+                run_a0_host_sample(context, work);
             }
         }
     }
@@ -5153,75 +5127,75 @@ fn issue_175_fresh_process_rss_samples() {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_a0_host_sample(
-    root: &Path,
-    expected: &Document,
+#[derive(Clone, Copy)]
+struct HostOpenSampleContext<'a> {
+    root: &'a Path,
+    expected: &'a Document,
     entity_count: usize,
     repetition: usize,
-    order: &str,
-    cache_state: &str,
-    source_sha256: &str,
-    work: AdmissionWork,
-) {
-    let started = Instant::now();
-    let document = super::super::host::load_roproj(black_box(root)).unwrap();
-    let semantic_current = started.elapsed();
-    assert_eq!(&document, expected);
-    emit_host_sample(
-        "A0",
-        entity_count,
-        repetition,
-        order,
-        cache_state,
-        source_sha256,
-        work,
-        None,
-        None,
-        semantic_current,
-    );
+    order: &'a str,
+    cache_state: &'a str,
+    source_sha256: &'a str,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_a1_host_sample(
-    root: &Path,
-    expected: &Document,
-    entity_count: usize,
-    repetition: usize,
-    order: &str,
-    cache_state: &str,
-    source_sha256: &str,
-    work: AdmissionWork,
-) {
-    let (document, _, timings) = admit_one_pass_host(black_box(root), false).unwrap();
-    assert_eq!(&document, expected);
-    emit_host_sample(
-        "A1",
-        entity_count,
-        repetition,
-        order,
-        cache_state,
-        source_sha256,
-        work,
-        Some(timings.source_known),
-        timings.first_source_preview,
-        timings.semantic_current,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_host_sample(
-    arm: &str,
-    entity_count: usize,
-    repetition: usize,
-    order: &str,
-    cache_state: &str,
-    source_sha256: &str,
-    work: AdmissionWork,
+#[derive(Clone, Copy)]
+struct HostOpenSampleTimings {
     source_known: Option<Duration>,
     first_source_preview: Option<Duration>,
     semantic_current: Duration,
+}
+
+fn run_a0_host_sample(context: HostOpenSampleContext<'_>, work: AdmissionWork) {
+    let started = Instant::now();
+    let document = super::super::host::load_roproj(black_box(context.root)).unwrap();
+    let semantic_current = started.elapsed();
+    assert_eq!(&document, context.expected);
+    emit_host_sample(
+        "A0",
+        context,
+        work,
+        HostOpenSampleTimings {
+            source_known: None,
+            first_source_preview: None,
+            semantic_current,
+        },
+    );
+}
+
+fn run_a1_host_sample(context: HostOpenSampleContext<'_>, work: AdmissionWork) {
+    let (document, _, timings) = admit_one_pass_host(black_box(context.root), false).unwrap();
+    assert_eq!(&document, context.expected);
+    emit_host_sample(
+        "A1",
+        context,
+        work,
+        HostOpenSampleTimings {
+            source_known: Some(timings.source_known),
+            first_source_preview: timings.first_source_preview,
+            semantic_current: timings.semantic_current,
+        },
+    );
+}
+
+fn emit_host_sample(
+    arm: &str,
+    context: HostOpenSampleContext<'_>,
+    work: AdmissionWork,
+    timings: HostOpenSampleTimings,
 ) {
+    let HostOpenSampleContext {
+        entity_count,
+        repetition,
+        order,
+        cache_state,
+        source_sha256,
+        ..
+    } = context;
+    let HostOpenSampleTimings {
+        source_known,
+        first_source_preview,
+        semantic_current,
+    } = timings;
     let logical_decode_passes = usize::from(arm == "A0") + 1;
     let json_parser_deserializer_bytes =
         work.json_parser_deserializer_bytes * logical_decode_passes;
