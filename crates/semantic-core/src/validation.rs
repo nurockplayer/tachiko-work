@@ -1004,6 +1004,7 @@ fn value_type_name(value: &Value) -> &'static str {
 #[cfg(feature = "issue-175-research")]
 mod issue_175_research {
     mod entity_identity;
+    mod expression_traversal;
     mod schema_fields;
     mod unexpected_field;
 
@@ -1442,16 +1443,6 @@ mod issue_175_research {
         Ok(())
     }
 
-    fn is_bare_reference(expression: &Expression) -> bool {
-        matches!(
-            expression,
-            Expression::Reference(_)
-                | Expression::SameRowReference(_)
-                | Expression::AnchoredReference(_)
-                | Expression::AnchoredSameRowReference(_)
-        )
-    }
-
     fn validate_expression(
         context @ FormulaValidationContext {
             document,
@@ -1485,51 +1476,22 @@ mod issue_175_research {
                 | Expression::RangeAggregate { .. } => {
                     validate_column_operand(document, owner, node, path, diagnostics);
                 }
-                Expression::Lookup {
-                    key,
-                    key_column,
-                    result_column,
-                    if_missing,
-                    ..
-                } => {
-                    super::validate_lookup(
-                        document,
-                        owner,
-                        (key, key_column, result_column),
-                        path,
+                Expression::IsBlank(value) => pending.push((value, false)),
+                _ => {
+                    if !expression_traversal::validate_special_operands(
+                        context,
+                        node,
+                        &mut pending,
                         diagnostics,
-                    );
-                    pending.push((key, !is_bare_reference(key)));
-                    pending.extend(if_missing.as_deref().map(|value| (value, true)));
-                }
-                Expression::ColumnConditional {
-                    aggregate,
-                    criteria,
-                } => {
-                    super::validate_column_conditional(context, aggregate, criteria, diagnostics);
-                    for criterion in criteria {
-                        if let Some(expression) = &criterion.value {
-                            pending.push((expression, !is_bare_reference(expression)));
-                        }
+                    ) {
+                        pending.extend(
+                            node.children()
+                                .into_iter()
+                                .rev()
+                                .map(|child| (child, numeric)),
+                        );
                     }
                 }
-                Expression::DatePart { operand, .. } | Expression::Weekday { operand, .. } => {
-                    super::validate_date_operand(document, owner, operand, path, diagnostics);
-                    pending.push((operand, false));
-                }
-                Expression::Days { end, start } => {
-                    super::validate_date_operand(document, owner, end, path, diagnostics);
-                    super::validate_date_operand(document, owner, start, path, diagnostics);
-                    pending.push((end, false));
-                    pending.push((start, false));
-                }
-                Expression::IsBlank(value) => pending.push((value, false)),
-                _ => pending.extend(
-                    node.children()
-                        .into_iter()
-                        .rev()
-                        .map(|child| (child, numeric)),
-                ),
             }
         }
         Ok(())
