@@ -107,26 +107,21 @@ fn token_prefix(pattern: &str) -> Option<(&'static str, &str)> {
         }
         let (symbol, lcid) = split_currency_locale(&rest[..end]);
         (currency_code(symbol, lcid)?, &rest[end + 1..])
-    } else if let Some(rest) = pattern.strip_prefix('\\') {
-        let symbol = rest.chars().next()?;
-        if !is_bare_currency_symbol(symbol) {
-            return None;
-        }
-        (
-            currency_code(&symbol.to_string(), None)?,
-            &rest[symbol.len_utf8()..],
-        )
     } else {
-        let symbol = pattern.chars().next()?;
-        if !is_bare_currency_symbol(symbol) {
-            return None;
-        }
-        (
-            currency_code(&symbol.to_string(), None)?,
-            &pattern[symbol.len_utf8()..],
-        )
+        symbol_prefix(pattern.strip_prefix('\\').unwrap_or(pattern))?
     };
     Some((code, rest.strip_prefix(' ').unwrap_or(rest)))
+}
+
+fn symbol_prefix(pattern: &str) -> Option<(&'static str, &str)> {
+    let symbol = pattern.chars().next()?;
+    if !is_bare_currency_symbol(symbol) {
+        return None;
+    }
+    Some((
+        currency_code(&symbol.to_string(), None)?,
+        &pattern[symbol.len_utf8()..],
+    ))
 }
 
 /// One currency token at the end of `pattern`, preceded by an optional single
