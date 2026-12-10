@@ -4,12 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tachiko_semantic_core::{Document, DocumentId, Entity, EntityId};
 
+#[cfg(feature = "issue-175-research")]
+use super::{CanonicalRoProjectV1, decode};
 use super::{
-    CanonicalRoProjectV1, EntityV1, ExpressionV1, ROPROJ_V1_MAX_JSON_NESTING, ROPROJ_V1_PATHS,
-    SchemaV1, ValueV1, decode, decode_json_file, decode_manifest, deserialize_roproj,
-    ensure_increasing, invalid_representation, map_frontend_error, render_manifest, render_schemas,
-    require_id, schemas_into_semantic, shard_index, utf8, validate_semantic_expression_limits,
-    write_entity,
+    EntityV1, ExpressionV1, ROPROJ_V1_MAX_JSON_NESTING, ROPROJ_V1_PATHS, SchemaV1, ValueV1,
+    decode_json_file, decode_manifest, deserialize_roproj, ensure_increasing,
+    invalid_representation, map_frontend_error, render_manifest, render_schemas, require_id,
+    schemas_into_semantic, shard_index, utf8, validate_semantic_expression_limits, write_entity,
 };
 use crate::{FormatError, strict_json::inspect_roproj};
 
@@ -41,7 +42,7 @@ struct EntityAdmission {
 ///
 /// Returns the exact storage admission error from canonical encoding, A0, or
 /// A1. This helper exists only when the `issue-175-research` feature is enabled.
-#[cfg_attr(test, allow(dead_code))]
+#[cfg(feature = "issue-175-research")]
 pub fn issue_175_admit_a0_a1(document: &Document) -> Result<(Document, Document), FormatError> {
     let tree = super::encode(document)?;
     let files = tree
