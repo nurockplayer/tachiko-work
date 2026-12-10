@@ -1,2 +1,0 @@
-rule	path	item	ceiling
-reason	crates/formula-engine/src/evaluation.rs	shift_date allow(clippy::cast_possible_truncation)	1
