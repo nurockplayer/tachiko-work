@@ -1,8 +1,11 @@
 mod common;
+#[path = "common/one_id.rs"]
+mod one_id;
 
 use std::{env, mem, process::Command};
 
-use common::{OneIdGenerator, game_balance_document};
+use common::game_balance_document;
+use one_id::OneIdGenerator;
 use tachiko_diff_engine::SemanticChange;
 use tachiko_formula_engine::calculate;
 use tachiko_semantic_core::{

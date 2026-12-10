@@ -1,10 +1,33 @@
 mod common;
+#[path = "common/one_id.rs"]
+mod one_id;
 
-use common::{empty_document, game_balance_document};
+use common::game_balance_document;
+use one_id::OneIdGenerator;
 use tachiko_semantic_core::{DiagnosticCode, Document, validate_document};
-use tachiko_workspace_engine::{FieldKind, WorkspaceError, overview};
+use tachiko_workspace_engine::{
+    FieldKind, IdGenerator, SemanticIdKind, StarterTemplate, WorkspaceError, create_document,
+    overview,
+};
 
 type DuplicateKeyMutation = fn(&mut Document);
+
+struct EmptyDocumentIdGenerator(OneIdGenerator);
+
+impl IdGenerator for EmptyDocumentIdGenerator {
+    fn generate(&mut self, kind: SemanticIdKind) -> String {
+        assert!(
+            kind == SemanticIdKind::Document,
+            "fixture generator must cover every requested identity"
+        );
+        self.0.generate(kind)
+    }
+}
+
+fn empty_document(document_id: &str, title: &str) -> Document {
+    let mut generator = EmptyDocumentIdGenerator(OneIdGenerator::new(document_id));
+    create_document(StarterTemplate::Empty, title, &mut generator).unwrap()
+}
 
 fn duplicate_schema_key(document: &mut Document) {
     let duplicate_key = document

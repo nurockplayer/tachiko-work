@@ -1,2 +1,0 @@
-rule	path	item	ceiling
-reason	crates/workspace-engine/tests/common/mod.rs	allow(dead_code)	1
