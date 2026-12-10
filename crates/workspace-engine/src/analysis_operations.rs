@@ -329,7 +329,10 @@ impl PatchLifecycle {
     ///
     /// Any insufficient Query coverage produces one whole-operation
     /// disclosure-safe denial without returning a one-sided result.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Each snapshot and principal is bound separately so its lifecycle can authorize its own half of the paired query"
+    )]
     pub fn query_analysis_pair(
         &self,
         first_scope: &DocumentScopeId,
