@@ -8,7 +8,8 @@ use tachiko_formula_engine::{bind_expression, parse_expression, project_expressi
 use tachiko_workspace_engine::formula_operations::FormulaUpdateRequest;
 use tachiko_workspace_engine::patch_lifecycle::{ProposalId, SemanticRevision, TrustedInstant};
 use tachiko_workspace_engine::{
-    Document, Expression, FieldRef, FieldType, RangeAggregateFunction, Value,
+    Document, Expression, FieldRef, FieldType, RangeAggregateFunction, SemanticSubject, Value,
+    WorkspaceError,
 };
 
 pub use crate::authored_formula::AuthoredFormulaInput;
@@ -575,89 +576,13 @@ impl DesignerRuntime {
                 notes: Vec::new(),
             });
         }
-        let locate = |error: DesignerError| {
-            let failure = error.failure_projection(self.current_revision());
-            let nonnumeric_target = matches!(&error,
-                DesignerError::Lifecycle(tachiko_workspace_engine::patch_lifecycle::PatchLifecycleError::CommandRejected { source })
-                if matches!(source.as_ref(), tachiko_workspace_engine::WorkspaceError::NonNumericFormulaField { .. }));
-            let code = match failure.code.as_str() {
-                "formula_cycle" => A1RefusalCode::FormulaCycle,
-                "formula_type_mismatch" => A1RefusalCode::FormulaTypeMismatch,
-                _ if nonnumeric_target => A1RefusalCode::FormulaTypeMismatch,
-                _ => FormulaSyntax,
-            };
-            let reference = failure
-                .diagnostics
-                .iter()
-                .flat_map(|diagnostic| &diagnostic.facts)
-                .find(|fact| fact.name == "reference")
-                .map(|fact| format!("[{}]", fact.value));
-            let position = reference
-                .as_ref()
-                .and_then(|reference| {
-                    source.find(reference).or_else(|| {
-                        let prefix = format!(
-                            "[{}.",
-                            document.entities[input.row_entity_id.as_str()].key.as_str()
-                        );
-                        reference
-                            .strip_prefix(&prefix)
-                            .and_then(|field| source.find(&format!("[.{field}")))
-                    })
-                })
-                .or_else(|| {
-                    failure
-                        .diagnostics
-                        .iter()
-                        .flat_map(|diagnostic| &diagnostic.subjects)
-                        .filter_map(|subject| {
-                            let tachiko_workspace_engine::SemanticSubject::EntityField(reference) =
-                                subject
-                            else {
-                                return None;
-                            };
-                            let entity = document.entities.get(&reference.entity)?;
-                            let schema = document.schemas.get(&entity.schema)?;
-                            let field = schema.fields.get(&reference.field)?;
-                            let fixed = format!("[{}.{}]", entity.key.as_str(), field.key.as_str());
-                            source
-                                .find(&fixed)
-                                .or_else(|| {
-                                    if reference.entity.as_str() == input.row_entity_id {
-                                        source.find(&format!("[.{}]", field.key.as_str()))
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .or_else(|| {
-                                    let aggregate =
-                                        format!("[{}.{}:", schema.key.as_str(), field.key.as_str());
-                                    geometry
-                                        .tokens
-                                        .iter()
-                                        .find(|(_, output)| {
-                                            source[output.clone()].starts_with(&aggregate)
-                                        })
-                                        .map(|(_, output)| output.start)
-                                })
-                        })
-                        .min()
-                })
-                .or_else(|| {
-                    source.find(&format!(
-                        "[.{}]",
-                        document.schemas[input.collection_id.as_str()].fields
-                            [input.target_field_id.as_str()]
-                        .key
-                        .as_str()
-                    ))
-                })
-                .unwrap_or(0);
-            DesignerError::A1Translation {
-                code,
-                span: geometry.source_span(position),
-            }
+        let locator = TranslationErrorLocator {
+            document,
+            input,
+            source: &source,
+            geometry: &geometry,
         };
+        let locate = |error| locator.locate(&error, self.current_revision());
         let unbound = parse_expression(&source).map_err(|error| DesignerError::A1Translation {
             code: FormulaSyntax,
             span: geometry.source_span(error.position),
@@ -743,5 +668,107 @@ impl DesignerRuntime {
             source,
             notes: geometry.notes.into_iter().collect(),
         })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TranslationErrorLocator<'a, 'grid> {
+    document: &'a Document,
+    input: &'a TranslateA1FormulaInput,
+    source: &'a str,
+    geometry: &'a GridGeometry<'grid>,
+}
+
+impl TranslationErrorLocator<'_, '_> {
+    fn locate(self, error: &DesignerError, revision: &str) -> DesignerError {
+        let failure = error.failure_projection(revision);
+        let code = translation_refusal_code(error, &failure.code);
+        let reference = failure
+            .diagnostics
+            .iter()
+            .flat_map(|diagnostic| &diagnostic.facts)
+            .find(|fact| fact.name == "reference")
+            .map(|fact| format!("[{}]", fact.value));
+        let position = reference
+            .as_deref()
+            .and_then(|reference| self.reference_position(reference))
+            .or_else(|| {
+                failure
+                    .diagnostics
+                    .iter()
+                    .flat_map(|diagnostic| &diagnostic.subjects)
+                    .filter_map(|subject| self.subject_position(subject))
+                    .min()
+            })
+            .or_else(|| {
+                self.source.find(&format!(
+                    "[.{}]",
+                    self.document.schemas[self.input.collection_id.as_str()].fields
+                        [self.input.target_field_id.as_str()]
+                    .key
+                    .as_str()
+                ))
+            })
+            .unwrap_or(0);
+        DesignerError::A1Translation {
+            code,
+            span: self.geometry.source_span(position),
+        }
+    }
+
+    fn reference_position(self, reference: &str) -> Option<usize> {
+        self.source.find(reference).or_else(|| {
+            let prefix = format!(
+                "[{}.",
+                self.document.entities[self.input.row_entity_id.as_str()]
+                    .key
+                    .as_str()
+            );
+            reference
+                .strip_prefix(&prefix)
+                .and_then(|field| self.source.find(&format!("[.{field}")))
+        })
+    }
+
+    fn subject_position(self, subject: &SemanticSubject) -> Option<usize> {
+        let SemanticSubject::EntityField(reference) = subject else {
+            return None;
+        };
+        let entity = self.document.entities.get(&reference.entity)?;
+        let schema = self.document.schemas.get(&entity.schema)?;
+        let field = schema.fields.get(&reference.field)?;
+        let fixed = format!("[{}.{}]", entity.key.as_str(), field.key.as_str());
+        self.source
+            .find(&fixed)
+            .or_else(|| {
+                if reference.entity.as_str() == self.input.row_entity_id {
+                    self.source.find(&format!("[.{}]", field.key.as_str()))
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                let aggregate = format!("[{}.{}:", schema.key.as_str(), field.key.as_str());
+                self.geometry
+                    .tokens
+                    .iter()
+                    .find(|(_, output)| self.source[output.clone()].starts_with(&aggregate))
+                    .map(|(_, output)| output.start)
+            })
+    }
+}
+
+fn translation_refusal_code(error: &DesignerError, code: &str) -> A1RefusalCode {
+    use tachiko_workspace_engine::patch_lifecycle::PatchLifecycleError;
+    let nonnumeric_target = matches!(
+        error,
+        DesignerError::Lifecycle(PatchLifecycleError::CommandRejected { source })
+            if matches!(source.as_ref(), WorkspaceError::NonNumericFormulaField { .. })
+    );
+    match code {
+        "formula_cycle" => A1RefusalCode::FormulaCycle,
+        "formula_type_mismatch" => A1RefusalCode::FormulaTypeMismatch,
+        _ if nonnumeric_target => A1RefusalCode::FormulaTypeMismatch,
+        _ => A1RefusalCode::FormulaSyntax,
     }
 }
