@@ -1,11 +1,9 @@
-#![allow(dead_code)]
-
 use std::collections::VecDeque;
 
 use tachiko_semantic_core::Document;
 use tachiko_workspace_engine::{IdGenerator, SemanticIdKind, StarterTemplate, create_document};
 
-pub struct FixtureGenerator {
+struct FixtureGenerator {
     document: VecDeque<String>,
     schemas: VecDeque<String>,
     fields: VecDeque<String>,
@@ -13,7 +11,7 @@ pub struct FixtureGenerator {
 }
 
 impl FixtureGenerator {
-    pub fn game(document_id: &str) -> Self {
+    fn game(document_id: &str) -> Self {
         Self {
             document: VecDeque::from([document_id.to_owned()]),
             schemas: ["characters", "economy", "items", "weapons"]
@@ -47,15 +45,6 @@ impl FixtureGenerator {
                 .collect(),
         }
     }
-
-    pub fn empty(document_id: &str) -> Self {
-        Self {
-            document: VecDeque::from([document_id.to_owned()]),
-            schemas: VecDeque::new(),
-            fields: VecDeque::new(),
-            entities: VecDeque::new(),
-        }
-    }
 }
 
 impl IdGenerator for FixtureGenerator {
@@ -70,26 +59,7 @@ impl IdGenerator for FixtureGenerator {
     }
 }
 
-pub fn game_balance_document(document_id: &str, title: &str) -> Document {
+pub(super) fn game_balance_document(document_id: &str, title: &str) -> Document {
     let mut generator = FixtureGenerator::game(document_id);
     create_document(StarterTemplate::GameBalance, title, &mut generator).unwrap()
-}
-
-pub fn empty_document(document_id: &str, title: &str) -> Document {
-    let mut generator = FixtureGenerator::empty(document_id);
-    create_document(StarterTemplate::Empty, title, &mut generator).unwrap()
-}
-
-pub struct OneIdGenerator(pub Option<String>);
-
-impl OneIdGenerator {
-    pub fn new(id: &str) -> Self {
-        Self(Some(id.to_owned()))
-    }
-}
-
-impl IdGenerator for OneIdGenerator {
-    fn generate(&mut self, _kind: SemanticIdKind) -> String {
-        self.0.take().expect("one generated identity expected")
-    }
 }

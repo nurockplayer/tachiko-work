@@ -1,10 +1,20 @@
 mod common;
+#[path = "common/one_id.rs"]
+mod one_id;
 
-use common::{empty_document, game_balance_document};
+use common::game_balance_document;
+use one_id::OneIdGenerator;
 use tachiko_semantic_core::{DiagnosticCode, Document, validate_document};
-use tachiko_workspace_engine::{FieldKind, WorkspaceError, overview};
+use tachiko_workspace_engine::{
+    FieldKind, StarterTemplate, WorkspaceError, create_document, overview,
+};
 
 type DuplicateKeyMutation = fn(&mut Document);
+
+fn empty_document(document_id: &str, title: &str) -> Document {
+    let mut generator = OneIdGenerator::new(document_id);
+    create_document(StarterTemplate::Empty, title, &mut generator).unwrap()
+}
 
 fn duplicate_schema_key(document: &mut Document) {
     let duplicate_key = document
