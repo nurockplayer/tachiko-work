@@ -29,6 +29,7 @@ use crate::{
 mod portable_ro_candidate;
 mod project_export;
 mod project_occurrence_request;
+mod spreadsheet_export_headers;
 mod spreadsheet_reply;
 
 #[derive(Deserialize)]
@@ -740,24 +741,9 @@ fn export_spreadsheet(
     collection: &str,
 ) -> Result<SpreadsheetResult, DesignerError> {
     runtime.check_revision(revision)?;
-    // XLSX's declared import profile requires a header. Insert one only in
-    // the output mapping so bound formulas project to the shifted rows;
-    // neither the source metadata nor the resident document is changed.
     let mut export_metadata = runtime.metadata_for_export(metadata)?.clone();
-    let mut inserted_headers = Vec::new();
-    if matches!(format, SpreadsheetFormat::Xlsx) {
-        match runtime.profile {
-            SessionProfile::Ordinary | SessionProfile::WorkingSize => {
-                for sheet in &mut export_metadata.sheets {
-                    if !sheet.has_header {
-                        sheet.has_header = true;
-                        inserted_headers.push(sheet.name.clone());
-                    }
-                }
-            }
-            SessionProfile::TextCapacity => {}
-        }
-    }
+    let header_findings =
+        spreadsheet_export_headers::prepare(&mut export_metadata, format, runtime.profile);
     let (mut workbook, errors) = runtime.export_imported_workbook(
         revision,
         &export_metadata,
@@ -766,15 +752,7 @@ fn export_spreadsheet(
             SpreadsheetFormat::Xlsx => crate::interop_document::ImportedOutput::Xlsx,
         },
     )?;
-    for name in inserted_headers {
-        workbook.ledger.push(FidelityFinding {
-            category: FidelityCategory::Converted,
-            code: "xlsx_header_inserted".to_owned(),
-            location: name,
-            message: "XLSX output inserts the declared column names as a header row and adjusts formula coordinates. The source project and its original header setting are unchanged.".to_owned(),
-            blocking: false,
-        });
-    }
+    workbook.ledger.extend(header_findings);
     let profile = runtime.imported_output_profile();
     let bytes = match format {
         SpreadsheetFormat::Csv => {
