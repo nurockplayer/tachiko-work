@@ -1,3 +1,2 @@
 rule	path	item	ceiling
-body	crates/semantic-core/src/validation.rs	issue_175_research[cfg(feature="issue-175-research")]::validate_value	70
-file	crates/semantic-core/src/validation.rs		1500
+file	crates/semantic-core/src/validation.rs		1475

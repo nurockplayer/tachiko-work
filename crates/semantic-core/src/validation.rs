@@ -1005,12 +1005,14 @@ fn value_type_name(value: &Value) -> &'static str {
 mod issue_175_research {
     mod entity_identity;
     mod expression_traversal;
+    mod reference_target;
     mod schema_fields;
     mod unexpected_field;
 
     use std::collections::BTreeMap;
 
     use entity_identity::validate_entity_identity;
+    use reference_target::validate_reference_target;
     use schema_fields::validate_schema_fields;
     use unexpected_field::unexpected_field_diagnostic;
 
@@ -1364,9 +1366,7 @@ mod issue_175_research {
 
     fn validate_value(
         context @ FormulaValidationContext {
-            document,
-            owner: field,
-            path,
+            owner: field, path, ..
         }: FormulaValidationContext<'_>,
         ResearchFieldValue { definition, value }: ResearchFieldValue<'_>,
         include_formula_references: bool,
@@ -1391,33 +1391,8 @@ mod issue_175_research {
                 }
             }
             (FieldType::Reference { schema }, Value::Reference(entity_id)) => {
-                let Some(target) = document.entities.get(entity_id) else {
-                    diagnostics.push(
-                        core_diagnostic(
-                            path,
-                            DiagnosticCode::MISSING_REFERENCE,
-                            format!("referenced entity stable id '{entity_id}' does not exist"),
-                            vec![SemanticSubject::EntityField(field.clone())],
-                        )
-                        .with_related_subjects(vec![SemanticSubject::Entity(entity_id.clone())]),
-                    );
+                if !validate_reference_target(context, schema, entity_id, diagnostics) {
                     return Ok(());
-                };
-                if &target.schema != schema {
-                    diagnostics.push(
-                        core_diagnostic(
-                            path,
-                            DiagnosticCode::REFERENCE_TYPE_MISMATCH,
-                            format!(
-                                "field '{field}' expects schema '{schema}', but entity '{entity_id}' uses schema '{}'",
-                                target.schema
-                            ),
-                            vec![SemanticSubject::EntityField(field.clone())],
-                        )
-                        .with_related_subjects(vec![SemanticSubject::Entity(entity_id.clone())])
-                        .with_fact(DiagnosticFact::new("expected_schema", schema.as_str()))
-                        .with_fact(DiagnosticFact::new("actual_schema", target.schema.as_str())),
-                    );
                 }
             }
             (expected, _) => diagnostics.push(
