@@ -10,8 +10,6 @@
 //! host, not a public Semantic API, SDK or stable ABI. The host is a single
 //! serial owner: callers must not interleave operations from several threads.
 
-use serde::Deserialize;
-
 use crate::source_reuse::{InspectedSource, SourceIdentity};
 use crate::spreadsheet_request::{SpreadsheetFormat, SpreadsheetImport, SpreadsheetOperation};
 
@@ -36,6 +34,7 @@ use crate::{
 };
 
 mod candidate_identity;
+mod spreadsheet_admission;
 
 /// The browser request arena's spreadsheet metadata limit. The crate constant
 /// is WASM-only; it is mirrored here so the browser artifact stays unchanged.
@@ -96,53 +95,9 @@ impl DesignerHost {
     #[must_use]
     pub fn spreadsheet(&mut self, request: &[u8], source: &[u8]) -> HostReply {
         let runtime = &mut self.runtime;
-        // The browser request arena refuses these before anything reads them.
-        let working_native = runtime
-            .as_ref()
-            .is_some_and(|runtime| runtime.profile == SessionProfile::WorkingSize)
-            && serde_json::from_slice::<MetadataControl>(request).is_ok_and(|control| {
-                matches!(
-                    control.kind,
-                    MetadataControlKind::ExportNativeTracker
-                        | MetadataControlKind::ExportNativeBudget
-                )
-            });
-        if request.len()
-            > if working_native {
-                MAX_HOST_WORKING_WIRE_REQUEST_BYTES
-            } else {
-                MAX_SPREADSHEET_METADATA_REQUEST_BYTES
-            }
+        if request.len() > spreadsheet_admission::metadata_limit(request, runtime.as_ref())
+            || !spreadsheet_admission::metadata_eligible(request, runtime.as_ref())
         {
-            return HostReply {
-                reply: request_too_large_reply(runtime.as_ref()),
-                bytes: None,
-            };
-        }
-        let metadata_control = if request.len() > MAX_WIRE_REQUEST_BYTES {
-            request
-                .iter()
-                .copied()
-                .find(|byte| !byte.is_ascii_whitespace())
-                == Some(b'{')
-                && serde_json::from_slice::<MetadataControl>(request).is_ok_and(|control| {
-                    matches!(
-                        control.kind,
-                        MetadataControlKind::Export
-                            | MetadataControlKind::InspectProject
-                            | MetadataControlKind::OpenProject
-                    ) || (matches!(
-                        control.kind,
-                        MetadataControlKind::ExportNativeTracker
-                            | MetadataControlKind::ExportNativeBudget
-                    ) && runtime
-                        .as_ref()
-                        .is_some_and(|runtime| runtime.profile == SessionProfile::WorkingSize))
-                })
-        } else {
-            true
-        };
-        if !metadata_control {
             return HostReply {
                 reply: request_too_large_reply(runtime.as_ref()),
                 bytes: None,
@@ -168,33 +123,33 @@ impl DesignerHost {
                     )
                 })
         };
-        match result {
-            Ok(result) => {
-                let reply = DesignerWireReply::Ok {
-                    response: result.response,
-                };
-                match encode_sized_reply(&reply, result.profile, Vec::new()) {
-                    Err(error) => HostReply::reply_only(&DesignerWireReply::Error {
-                        error: error.failure_projection(current_revision(runtime.as_ref())),
-                    }),
-                    Ok(encoded) => {
-                        if let Some(candidate) = result.candidate {
-                            *runtime = Some(candidate);
-                        }
-                        if let Some(identity) = result.inspected_source {
-                            self.retained_source =
-                                Some(InspectedSource::from_preview(identity, reply));
-                        }
-                        HostReply {
-                            reply: encoded,
-                            bytes: result.export,
-                        }
-                    }
-                }
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                return HostReply::reply_only(&DesignerWireReply::Error {
+                    error: error.failure_projection(current_revision(runtime.as_ref())),
+                });
             }
+        };
+        let reply = DesignerWireReply::Ok {
+            response: result.response,
+        };
+        match encode_sized_reply(&reply, result.profile, Vec::new()) {
             Err(error) => HostReply::reply_only(&DesignerWireReply::Error {
                 error: error.failure_projection(current_revision(runtime.as_ref())),
             }),
+            Ok(encoded) => {
+                if let Some(candidate) = result.candidate {
+                    *runtime = Some(candidate);
+                }
+                if let Some(identity) = result.inspected_source {
+                    self.retained_source = Some(InspectedSource::from_preview(identity, reply));
+                }
+                HostReply {
+                    reply: encoded,
+                    bytes: result.export,
+                }
+            }
         }
     }
 
@@ -482,22 +437,6 @@ impl DesignerHost {
             }),
         }
     }
-}
-
-#[derive(Deserialize)]
-struct MetadataControl {
-    #[serde(rename = "type")]
-    kind: MetadataControlKind,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum MetadataControlKind {
-    Export,
-    ExportNativeTracker,
-    ExportNativeBudget,
-    InspectProject,
-    OpenProject,
 }
 
 struct SpreadsheetResult {
