@@ -1,2 +1,0 @@
-rule	path	item	ceiling
-reason	crates/workspace-engine/tests/issue_175_residency.rs	require_release_profile allow(clippy::assertions_on_constants)	1
