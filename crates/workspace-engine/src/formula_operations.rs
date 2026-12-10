@@ -105,9 +105,7 @@ pub struct FormulaReasoningFacts {
 
 /// One formula-reasoning target outcome from the exact source snapshot.
 #[derive(Clone, Debug, PartialEq)]
-// Formula is the common outcome; boxing it would allocate on every reasoning
-// call to shrink the two rare refusal variants.
-#[allow(clippy::large_enum_variant)]
+#[allow(clippy::large_enum_variant, reason = "Avoid boxing Formula")]
 pub enum FormulaReasoningOutcome {
     Formula(FormulaReasoningFacts),
     UnresolvedTarget {
