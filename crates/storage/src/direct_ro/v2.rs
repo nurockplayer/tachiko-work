@@ -62,12 +62,39 @@ impl ExpressionV2 {
             | Expression::DeletedReference {} => {
                 unreachable!("unsupported expressions are refused before encoding")
             }
+            _ => Self::arithmetic_from_semantic(expression)
+                .or_else(|| Self::logical_from_semantic(expression))
+                .unwrap_or_else(|| {
+                    unreachable!("typed functions are refused by direct .ro/v2 validation")
+                }),
+        }
+    }
+
+    fn arithmetic_from_semantic(expression: &Expression) -> Option<Self> {
+        let converted = match expression {
             Expression::Add { left, right } => Self::binary(Self::Add, left, right),
             Expression::Subtract { left, right } => Self::binary(Self::Subtract, left, right),
             Expression::Multiply { left, right } => Self::binary(Self::Multiply, left, right),
             Expression::Divide { left, right } => Self::binary(Self::Divide, left, right),
             Expression::Minimum { left, right } => Self::binary(Self::Minimum, left, right),
             Expression::Maximum { left, right } => Self::binary(Self::Maximum, left, right),
+            Expression::Abs(expression) => Self::Abs(Self::encode_boxed(expression)),
+            Expression::Round { value, digits } => {
+                Self::Round(RoundArgsV2::from_semantic(value, *digits))
+            }
+            Expression::RoundUp { value, digits } => {
+                Self::RoundUp(RoundArgsV2::from_semantic(value, *digits))
+            }
+            Expression::RoundDown { value, digits } => {
+                Self::RoundDown(RoundArgsV2::from_semantic(value, *digits))
+            }
+            _ => return None,
+        };
+        Some(converted)
+    }
+
+    fn logical_from_semantic(expression: &Expression) -> Option<Self> {
+        let converted = match expression {
             Expression::Compare {
                 operator,
                 left,
@@ -84,19 +111,10 @@ impl ExpressionV2 {
             Expression::And(expressions) => Self::And(Self::encode_list(expressions)),
             Expression::Or(expressions) => Self::Or(Self::encode_list(expressions)),
             Expression::Not(expression) => Self::Not(Self::encode_boxed(expression)),
-            Expression::Abs(expression) => Self::Abs(Self::encode_boxed(expression)),
-            Expression::Round { value, digits } => {
-                Self::Round(RoundArgsV2::from_semantic(value, *digits))
-            }
-            Expression::RoundUp { value, digits } => {
-                Self::RoundUp(RoundArgsV2::from_semantic(value, *digits))
-            }
-            Expression::RoundDown { value, digits } => {
-                Self::RoundDown(RoundArgsV2::from_semantic(value, *digits))
-            }
             Expression::IsBlank(expression) => Self::IsBlank(Self::encode_boxed(expression)),
-            _ => unreachable!("typed functions are refused by direct .ro/v2 validation"),
-        }
+            _ => return None,
+        };
+        Some(converted)
     }
 
     fn binary(
