@@ -18,8 +18,8 @@ mod typed_expression;
 
 use tachiko_storage::encode_presentation;
 use tachiko_workspace_engine::{
-    ColumnRef, ComparisonOperator, ConditionalAggregate, Document, Entity, Expression,
-    KeyedGroupedSumDefinition, Number, PresentationStore, Value,
+    ColumnAggregateFunction, ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate,
+    Document, Entity, Expression, KeyedGroupedSumDefinition, Number, PresentationStore, Value,
 };
 
 use crate::DesignerError;
@@ -378,49 +378,50 @@ fn column_bytes(column: &ColumnRef) -> u64 {
     ])
 }
 
-fn binary_bytes(operator: &str, left: &Expression, right: &Expression) -> u64 {
-    total([
-        1, // "{"
-        compact_string("op", operator, true),
-        compact_prefix("args"),
-        1, // "{"
-        compact_prefix("left"),
-        expression_bytes(left),
-        1, // ","
-        compact_prefix("right"),
-        expression_bytes(right),
-        2, // "}}"
-    ])
-}
-
-fn compare_bytes(operator: ComparisonOperator, left: &Expression, right: &Expression) -> u64 {
-    total([
-        1, // "{"
-        compact_string("op", "compare", true),
-        compact_prefix("args"),
-        1, // "{"
-        compact_string("operator", operator.as_str(), true),
-        compact_prefix("left"),
-        expression_bytes(left),
-        1, // ","
-        compact_prefix("right"),
-        expression_bytes(right),
-        2, // "}}"
-    ])
-}
-
-fn round_expression_bytes(op: &str, value: &Expression, digits: u8) -> u64 {
+fn expression_envelope_bytes(op: &str, args_bytes: u64) -> u64 {
     total([
         1, // "{"
         compact_string("op", op, true),
-        compact_prefix("args"),
-        1, // "{"
-        compact_prefix("value"),
-        expression_bytes(value),
-        1, // ","
-        compact_literal("digits", number_text_bytes(f64::from(digits)), false),
-        2, // "}}"
+        compact_literal("args", args_bytes, false),
+        1, // "}"
     ])
+}
+
+fn binary_bytes(operator: &str, left: &Expression, right: &Expression) -> u64 {
+    expression_envelope_bytes(
+        operator,
+        total([
+            1, // "{"
+            compact_literal("left", expression_bytes(left), true),
+            compact_literal("right", expression_bytes(right), false),
+            1, // "}"
+        ]),
+    )
+}
+
+fn compare_bytes(operator: ComparisonOperator, left: &Expression, right: &Expression) -> u64 {
+    expression_envelope_bytes(
+        "compare",
+        total([
+            1, // "{"
+            compact_string("operator", operator.as_str(), true),
+            compact_literal("left", expression_bytes(left), true),
+            compact_literal("right", expression_bytes(right), false),
+            1, // "}"
+        ]),
+    )
+}
+
+fn round_expression_bytes(op: &str, value: &Expression, digits: u8) -> u64 {
+    expression_envelope_bytes(
+        op,
+        total([
+            1, // "{"
+            compact_literal("value", expression_bytes(value), true),
+            compact_literal("digits", number_text_bytes(f64::from(digits)), false),
+            1, // "}"
+        ]),
+    )
 }
 
 fn same_row_reference_bytes(field: &str, anchored: bool) -> u64 {
@@ -429,12 +430,7 @@ fn same_row_reference_bytes(field: &str, anchored: bool) -> u64 {
     } else {
         "same_row_reference"
     };
-    total([
-        1,
-        compact_string("op", op, true),
-        compact_string("args", field, false),
-        1,
-    ])
+    expression_envelope_bytes(op, string_bytes(field))
 }
 
 fn reference_bytes(reference: &tachiko_workspace_engine::FieldRef, anchored: bool) -> u64 {
@@ -443,110 +439,135 @@ fn reference_bytes(reference: &tachiko_workspace_engine::FieldRef, anchored: boo
     } else {
         "reference"
     };
+    expression_envelope_bytes(
+        op,
+        total([
+            1, // "{"
+            compact_string("entity", reference.entity.as_str(), true),
+            compact_string("field", reference.field.as_str(), false),
+            1, // "}"
+        ]),
+    )
+}
+
+fn column_aggregate_bytes(function: ColumnAggregateFunction, column: &ColumnRef) -> u64 {
+    expression_envelope_bytes(
+        "column_aggregate",
+        total([
+            1, // "{"
+            compact_string("function", function.wire_name(), true),
+            compact_literal("column", column_bytes(column), false),
+            1, // "}"
+        ]),
+    )
+}
+
+fn criterion_bytes(criterion: &ColumnCriterion) -> u64 {
+    let value_bytes = criterion.value.as_ref().map_or(0, |value| {
+        total([
+            1, // ","
+            compact_literal("value", expression_bytes(value), false),
+        ])
+    });
     total([
-        1,
-        compact_string("op", op, true),
-        compact_prefix("args"),
-        1,
-        compact_string("entity", reference.entity.as_str(), true),
-        compact_string("field", reference.field.as_str(), false),
-        2,
+        1, // "{"
+        compact_literal("column", column_bytes(&criterion.column), true),
+        compact_string("operator", criterion.operator.as_str(), false),
+        value_bytes,
+        1, // "}"
     ])
 }
 
-#[allow(clippy::too_many_lines)] // One arm per closed-world expression variant keeps the mirror auditable.
+fn column_conditional_bytes(aggregate: &ConditionalAggregate, criteria: &[ColumnCriterion]) -> u64 {
+    let (aggregate, values) = match aggregate {
+        ConditionalAggregate::Sum(column) => ("sum", Some(column)),
+        ConditionalAggregate::Average(column) => ("average", Some(column)),
+        ConditionalAggregate::Count => ("count", None),
+    };
+    let count = criteria.len();
+    let criteria_bytes = criteria
+        .iter()
+        .enumerate()
+        .fold(0_u64, |sum, (index, criterion)| {
+            sum.saturating_add(total([
+                criterion_bytes(criterion),
+                flag(index + 1 != count),
+            ]))
+        });
+    expression_envelope_bytes(
+        "column_conditional",
+        total([
+            1, // "{"
+            compact_string("aggregate", aggregate, true),
+            values.map_or(0, |column| {
+                compact_literal("values", column_bytes(column), true)
+            }),
+            compact_prefix("criteria"),
+            1, // "["
+            criteria_bytes,
+            1, // "]"
+            1, // "}"
+        ]),
+    )
+}
+
+fn if_args_bytes(condition: &Expression, then_value: &Expression, else_value: &Expression) -> u64 {
+    total([
+        1, // "{"
+        compact_literal("condition", expression_bytes(condition), true),
+        compact_literal("then_value", expression_bytes(then_value), true),
+        compact_literal("else_value", expression_bytes(else_value), false),
+        1, // "}"
+    ])
+}
+
+fn if_error_bytes(value: &Expression, fallback: &Expression) -> u64 {
+    expression_envelope_bytes(
+        "if_error",
+        total([
+            1, // "{"
+            compact_literal("value", expression_bytes(value), true),
+            compact_literal("fallback", expression_bytes(fallback), false),
+            1, // "}"
+        ]),
+    )
+}
+
+fn logical_bytes(op: &str, expressions: &[Expression]) -> u64 {
+    let count = expressions.len();
+    let items = expressions
+        .iter()
+        .enumerate()
+        .fold(0_u64, |sum, (index, expression)| {
+            sum.saturating_add(total([
+                expression_bytes(expression),
+                flag(index + 1 != count),
+            ]))
+        });
+    expression_envelope_bytes(op, total([1, items, 1])) // "[" and "]"
+}
+
 fn expression_bytes(expression: &Expression) -> u64 {
     match expression {
         Expression::DeletedReference {} => r#"{"op":"deleted_reference","args":{}}"#.len() as u64,
-        Expression::Number(number) => total([
-            1,
-            compact_string("op", "number", true),
-            compact_number("args", *number, false),
-            1,
-        ]),
-        Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
-            reference_bytes(
-                reference,
-                matches!(expression, Expression::AnchoredReference(_)),
-            )
+        Expression::Number(number) => expression_envelope_bytes("number", number_bytes(*number)),
+        Expression::Reference(reference) => reference_bytes(reference, false),
+        Expression::AnchoredReference(reference) => reference_bytes(reference, true),
+        Expression::SameRowReference(field) => same_row_reference_bytes(field.as_str(), false),
+        Expression::AnchoredSameRowReference(field) => {
+            same_row_reference_bytes(field.as_str(), true)
         }
-        Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
-            same_row_reference_bytes(
-                field.as_str(),
-                matches!(expression, Expression::AnchoredSameRowReference(_)),
-            )
+        Expression::ColumnTotal(column) => {
+            expression_envelope_bytes("column_total", column_bytes(column))
         }
-        Expression::ColumnTotal(column) => total([
-            1,
-            compact_string("op", "column_total", true),
-            compact_prefix("args"),
-            column_bytes(column),
-            1,
-        ]),
-        Expression::ColumnAggregate { function, column } => total([
-            1,
-            compact_string("op", "column_aggregate", true),
-            compact_prefix("args"),
-            1, // "{"
-            compact_string("function", function.wire_name(), true),
-            compact_prefix("column"),
-            column_bytes(column),
-            2, // "}}"
-        ]),
+        Expression::ColumnAggregate { function, column } => {
+            column_aggregate_bytes(*function, column)
+        }
         Expression::Lookup { .. } => typed_expression::lookup_bytes(expression),
         Expression::ColumnConditional {
             aggregate,
             criteria,
-        } => {
-            let (aggregate, values) = match aggregate.as_ref() {
-                ConditionalAggregate::Sum(column) => ("sum", Some(column)),
-                ConditionalAggregate::Average(column) => ("average", Some(column)),
-                ConditionalAggregate::Count => ("count", None),
-            };
-            let count = criteria.len();
-            let criteria_bytes =
-                criteria
-                    .iter()
-                    .enumerate()
-                    .fold(0_u64, |sum, (index, criterion)| {
-                        let value = criterion.value.as_ref().map_or(0, |value| {
-                            total([
-                                1, // ","
-                                compact_prefix("value"),
-                                expression_bytes(value),
-                            ])
-                        });
-                        sum.saturating_add(total([
-                            1, // "{"
-                            compact_prefix("column"),
-                            column_bytes(&criterion.column),
-                            1, // ","
-                            compact_string("operator", criterion.operator.as_str(), false),
-                            value,
-                            1, // "}"
-                            flag(index + 1 != count),
-                        ]))
-                    });
-            total([
-                1, // "{"
-                compact_string("op", "column_conditional", true),
-                compact_prefix("args"),
-                1, // "{"
-                compact_string("aggregate", aggregate, true),
-                values.map_or(0, |column| {
-                    total([
-                        compact_prefix("values"),
-                        column_bytes(column),
-                        1, // ","
-                    ])
-                }),
-                compact_prefix("criteria"),
-                1, // "["
-                criteria_bytes,
-                1, // "]"
-                2, // "}}"
-            ])
-        }
+        } => column_conditional_bytes(aggregate, criteria),
         Expression::Add { left, right } => binary_bytes("add", left, right),
         Expression::Subtract { left, right } => binary_bytes("subtract", left, right),
         Expression::Multiply { left, right } => binary_bytes("multiply", left, right),
@@ -562,71 +583,12 @@ fn expression_bytes(expression: &Expression) -> u64 {
             condition,
             then_value,
             else_value,
-        } => total([
-            1, // "{"
-            compact_string("op", "if", true),
-            compact_prefix("args"),
-            1, // "{"
-            compact_prefix("condition"),
-            expression_bytes(condition),
-            1, // ","
-            compact_prefix("then_value"),
-            expression_bytes(then_value),
-            1, // ","
-            compact_prefix("else_value"),
-            expression_bytes(else_value),
-            2, // "}}"
-        ]),
-        Expression::IfError { value, fallback } => total([
-            1,
-            compact_string("op", "if_error", true),
-            compact_prefix("args"),
-            1,
-            compact_prefix("value"),
-            expression_bytes(value),
-            1,
-            compact_prefix("fallback"),
-            expression_bytes(fallback),
-            2,
-        ]),
-        Expression::And(expressions) | Expression::Or(expressions) => {
-            let operator = if matches!(expression, Expression::And(_)) {
-                "and"
-            } else {
-                "or"
-            };
-            let count = expressions.len();
-            total([
-                1, // "{"
-                compact_string("op", operator, true),
-                compact_prefix("args"),
-                1, // "["
-                expressions
-                    .iter()
-                    .enumerate()
-                    .fold(0_u64, |sum, (index, expression)| {
-                        sum.saturating_add(total([
-                            expression_bytes(expression),
-                            flag(index + 1 != count),
-                        ]))
-                    }),
-                2, // "]}"
-            ])
-        }
-        Expression::Not(value) => total([
-            1,
-            compact_string("op", "not", true),
-            compact_prefix("args"),
-            expression_bytes(value),
-            1,
-        ]),
-        Expression::Abs(value) => total([
-            1,
-            compact_string("op", "abs", true),
-            compact_prefix("args"),
-            expression_bytes(value),
-            1,
-        ]),
+        } => expression_envelope_bytes("if", if_args_bytes(condition, then_value, else_value)),
+        Expression::IfError { value, fallback } => if_error_bytes(value, fallback),
+        Expression::And(expressions) => logical_bytes("and", expressions),
+        Expression::Or(expressions) => logical_bytes("or", expressions),
+        Expression::Not(value) => expression_envelope_bytes("not", expression_bytes(value)),
+        Expression::Abs(value) => expression_envelope_bytes("abs", expression_bytes(value)),
         Expression::Round { value, digits } => round_expression_bytes("round", value, *digits),
         Expression::RoundUp { value, digits } => round_expression_bytes("round_up", value, *digits),
         Expression::RoundDown { value, digits } => {
