@@ -16,6 +16,9 @@ jobs:
   validate:
     name: Validate release contract
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -35,6 +38,24 @@ jobs:
             exit 1
           fi
           printf 'version=%s\n' "${workspace_version}" >>"${GITHUB_OUTPUT}"
+
+      - name: Require exact main CI for the tagged commit
+        id: admit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/admit-core-kit-ci.sh "$(git rev-parse 'HEAD^{commit}')"
+
+      - name: Download receipt from the admitted CI run
+        if: ${{ steps.admit.outputs.receipt_id != '' }}
+        id: receipt
+        continue-on-error: true
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          artifact-ids: ${{ steps.admit.outputs.receipt_id }}
+          run-id: ${{ steps.admit.outputs.ci_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/main-ci-receipt
+          digest-mismatch: error
 
       - name: Pin Rust for the exporter
         run: bash .github/scripts/pin-core-kit-rust.sh
@@ -70,11 +91,16 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
 
       - name: Run the full release check
+        env:
+          TACHIKO_CORE_KIT_SMOKE_DIGEST: ${{ runner.temp }}/core-kit-smoke.sha256
         run: bash scripts/release-check.sh
 
-      - name: Build and verify the core-kit twice
+      - name: Compare two exports and qualify the versioned core-kit
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          CI_RUN_ID: ${{ steps.admit.outputs.ci_run }}
+          CI_ATTEMPT: ${{ steps.admit.outputs.ci_attempt }}
+          RECEIPT_OUTCOME: ${{ steps.receipt.outcome }}
         shell: bash
         run: |
           sha="$(git rev-parse 'HEAD^{commit}')"
@@ -83,10 +109,17 @@ jobs:
           git worktree add --detach "$source_dir" "$sha"
           mkdir "$output"
           bash .github/scripts/build-core-kit-snapshot.sh "$source_dir" "$output"
+          receipt=""
+          if [[ "$RECEIPT_OUTCOME" == success ]]; then
+            receipt="${RUNNER_TEMP}/main-ci-receipt/receipt.json"
+          fi
+          bash .github/scripts/qualify-core-kit-snapshot.sh "$source_dir" "$output" "$receipt"
           cd "$output"
           archive="tachiko-core-kit-${VERSION}.tar.gz"
           mv "tachiko-core-kit-${sha}.tar.gz" "$archive"
           sha256sum "$archive" > "$archive.sha256"
+          smoke_digest="$(cat "${RUNNER_TEMP}/core-kit-smoke.sha256")"
+          python3 "${GITHUB_WORKSPACE}/.github/scripts/core-kit-archive.py" verify "$archive" "$sha" "$smoke_digest"
 
       - name: Upload versioned core-kit
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

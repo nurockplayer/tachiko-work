@@ -55,7 +55,7 @@ def pack(root):
                     tar.addfile(member, content)
 
 
-def verify(archive, sha):
+def verify(archive, sha, smoke_digest=None):
     archive_digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     sidecar = archive.with_name(archive.name + ".sha256").read_bytes()
     prefix = f"{archive_digest}  {archive.name}\n".encode("ascii")
@@ -79,6 +79,8 @@ def verify(archive, sha):
         manifest_digest = hashlib.sha256((Path(scratch) / MANIFEST).read_bytes()).hexdigest()
         require(versioned or manifest_digest.encode("ascii") == manifest_line[1],
                 "manifest digest mismatch")
+        require(smoke_digest is None or manifest_digest == smoke_digest,
+                f"release smoke manifest digest mismatch: smoked {smoke_digest}, archive {manifest_digest}")
         verifier = Path(__file__).resolve().parents[2] / "tests/consumer-kit/seed/tests/kit.mjs"
         subprocess.run(["node", verifier], check=True, env={
             **os.environ, "WORK_CLIENT_KIT": str(Path(scratch) / "core-kit"),
@@ -90,4 +92,4 @@ if __name__ == "__main__":
     if sys.argv[1] == "pack":
         pack(Path("core-kit"))
     else:
-        verify(Path(sys.argv[2]), sys.argv[3])
+        verify(Path(sys.argv[2]), *sys.argv[3:])
