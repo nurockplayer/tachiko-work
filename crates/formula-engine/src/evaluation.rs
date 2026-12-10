@@ -667,7 +667,10 @@ fn shift_date(date: Date, offset: f64) -> Result<Date, CalculationFailure> {
     if !(-719_162.0..=2_932_896.0).contains(&day) {
         return Err(CalculationFailure::NonFiniteResult);
     }
-    #[allow(clippy::cast_possible_truncation)] // Integral and bounded above.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "The whole-day offset keeps the day integral, and the civil-day bounds fit in i32"
+    )]
     let day = day as i32 + 719_468;
     let era = day.div_euclid(146_097);
     let day_of_era = day - era * 146_097;
