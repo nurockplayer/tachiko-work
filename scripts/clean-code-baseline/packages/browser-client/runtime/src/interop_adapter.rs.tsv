@@ -82,7 +82,6 @@ file	packages/browser-client/runtime/src/interop_adapter.rs		5992
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	capacity_proof_tests[cfg(test)]	309
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	future_ooxml_tests[cfg(test)]	43
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_output_tests[cfg(test)]	988
-inline-test	packages/browser-client/runtime/src/interop_adapter.rs	xstring_tests[cfg(test)]	233
 pub	packages/browser-client/runtime/src/interop_adapter.rs		81
 reason	packages/browser-client/runtime/src/interop_adapter.rs	CellStyle allow(clippy::struct_excessive_bools)	1
 reason	packages/browser-client/runtime/src/interop_adapter.rs	date_from_serial allow(clippy::cast_possible_truncation,clippy::float_cmp)	1
