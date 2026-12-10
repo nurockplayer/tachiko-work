@@ -5138,6 +5138,7 @@ struct HostOpenSampleContext<'a> {
     source_sha256: &'a str,
 }
 
+#[derive(Clone, Copy)]
 struct HostOpenSampleTimings {
     source_known: Option<Duration>,
     first_source_preview: Option<Duration>,
