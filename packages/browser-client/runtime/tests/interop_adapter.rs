@@ -131,6 +131,147 @@ fn corpus23_unrepresentable_name_keeps_the_cached_value_with_a_cell_finding() {
     }));
 }
 
+fn reviewed_names_fixture(
+    sheets: &[(&str, &[u8])],
+    formulas: &[(usize, usize, usize, &str)],
+    name: &str,
+) -> Vec<u8> {
+    let mut book = SourceWorkbook {
+        sheets: sheets
+            .iter()
+            .map(|(name, csv)| {
+                let mut sheet = import_csv(csv, &ImportOptions::default())
+                    .unwrap()
+                    .sheets
+                    .remove(0);
+                sheet.name = (*name).into();
+                for row in &mut sheet.rows {
+                    number_cells(&mut row[1..]);
+                }
+                sheet
+            })
+            .collect(),
+        ledger: Vec::new(),
+    };
+    for &(sheet, row, column, formula) in formulas {
+        book.sheets[sheet].rows[row][column].formula = Some(formula.into());
+    }
+    mutate(&export_xlsx(&book).unwrap(), "xl/workbook.xml", |xml| {
+        xml.replace(
+            "</workbook>",
+            &format!("<definedNames>{name}</definedNames></workbook>"),
+        )
+    })
+}
+
+#[test]
+fn corpus23_qualified_worksheet_name_opens_as_a_live_formula() {
+    let bytes = reviewed_names_fixture(
+        &[
+            ("Quote", b"Service,Subtotal,Tax\nSupport,15000,1500\n"),
+            ("Rates", b"Rate plan,Value\nStandard,0.10\n"),
+        ],
+        &[(0, 0, 2, "B2*Rates!TaxRate")],
+        r#"<definedName name="TaxRate" localSheetId="1">Rates!$B$2</definedName>"#,
+    );
+    let source = import_xlsx(&bytes).unwrap();
+    let (runtime, imported) = import_workbook(
+        &source,
+        &corpus23_selection(),
+        "00000000-0000-4000-8000-000000000023",
+    )
+    .unwrap();
+    let projected = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    let tax = &projected.sheets[0].rows[0][2];
+    assert!(tax.formula.is_some());
+    assert_eq!(tax.value, SourceValue::Number { value: 1500.0 });
+}
+
+#[test]
+fn corpus23_name_for_recognized_total_recalculates() {
+    use ImportFieldType::{Number, Text};
+    use tachiko_designer_runtime::{CellEdit, DesignerRequest, FieldTarget, ScalarEditInput};
+
+    let bytes = reviewed_names_fixture(
+        &[
+            ("Sales", b"Item,Amount\nA,100\nB,200\nTotal,300\n"),
+            ("Report", b"Item,Commission\nCommission,30\n"),
+        ],
+        &[(0, 2, 1, "SUM(B2:B3)"), (1, 0, 1, "SalesTotal*0.1")],
+        r#"<definedName name="SalesTotal">Sales!$B$4</definedName>"#,
+    );
+    let source = import_xlsx(&bytes).unwrap();
+    assert!(source.sheets[0].layout.summary_row.is_some());
+    let (mut runtime, imported) = import_workbook(
+        &source,
+        &ImportSelection {
+            column_types: vec![vec![Text, Number]; 2],
+            extra_columns: vec![vec![]; 2],
+        },
+        "00000000-0000-4000-8000-000000000023",
+    )
+    .unwrap();
+    let sales = &imported.metadata.sheets[0];
+    runtime
+        .handle(DesignerRequest::EditCells {
+            expected_revision: "resident/0".into(),
+            edits: vec![CellEdit {
+                target: FieldTarget {
+                    entity: sales.rows[0].entity_id.clone(),
+                    field: sales.columns[1].field_id.clone(),
+                },
+                input: ScalarEditInput::Number {
+                    input: "150".into(),
+                },
+            }],
+        })
+        .unwrap();
+    let projected = runtime
+        .export_workbook("resident/1", &imported.metadata)
+        .unwrap();
+    let commission = &projected.sheets[1].rows[0][1];
+    assert!(commission.formula.is_some());
+    assert_eq!(commission.value, SourceValue::Number { value: 35.0 });
+}
+
+#[test]
+fn corpus23_named_range_in_scalar_arithmetic_keeps_the_cache() {
+    use ImportFieldType::{Number, Text};
+
+    let bytes = reviewed_names_fixture(
+        &[(
+            "Quote",
+            b"Service,Subtotal,Rate,Tax\nSupport,15000,0.10,1500\nTraining,10000,0.08,800\n",
+        )],
+        &[(0, 0, 3, "B2*TaxRates")],
+        r#"<definedName name="TaxRates">Quote!$C$2:$C$3</definedName>"#,
+    );
+    let source = import_xlsx(&bytes).unwrap();
+    let (runtime, imported) = import_workbook(
+        &source,
+        &ImportSelection {
+            column_types: vec![vec![Text, Number, Number, Number]],
+            extra_columns: vec![vec![]],
+        },
+        "00000000-0000-4000-8000-000000000023",
+    )
+    .unwrap();
+    let projected = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    let tax = &projected.sheets[0].rows[0][3];
+    assert_eq!(tax.formula, None);
+    assert_eq!(tax.value, SourceValue::Number { value: 1500.0 });
+    assert!(source.ledger.iter().any(|f| {
+        f.code == "defined_name_unrepresentable"
+            && f.category == FidelityCategory::LossyOnExport
+            && !f.blocking
+            && f.location == "Quote!D2"
+    }));
+}
+
 fn timesheet_xlsx() -> Vec<u8> {
     let mut book = import_csv(
         b"Employee,Date,Start,Finish,Break,Hours,Decimal hours\nSato,,0.375,0.7291666666666666,0.04166666666666666,0.3125,7.5\nLin,,0.3541666666666667,0.75,0.03125,0.3645833333333333,8.75\n",
