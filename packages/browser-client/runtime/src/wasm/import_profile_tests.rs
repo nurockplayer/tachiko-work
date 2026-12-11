@@ -128,6 +128,28 @@ fn csv_worksheet_name_is_xlsx_safe_and_optional() {
     tachiko_designer_project_close();
 }
 
+#[test]
+fn csv_worksheet_name_sanitizes_forbidden_display_name_scalars() {
+    tachiko_designer_project_close();
+    let mut host = DesignerHost::new();
+    for (field, input, expected) in [
+        ("source_filename", "sales\u{2028}draft.csv", "sales_draft"),
+        ("worksheet_name", "sales\u{0085}draft\u{007f}", "sales_draft_"),
+        ("worksheet_name", " '\u{2029}' ", "Imported table"),
+    ] {
+        let mut request = import_request(&["text"], "csv");
+        request[field] = json!(input);
+        let (imported, _) = spreadsheet(&mut host, &request, b"Name\nAda\n");
+        assert_ok(&imported);
+        let payload = &imported["response"]["payload"];
+        let name = payload["metadata"]["sheets"][0]["name"].as_str().unwrap();
+        assert_eq!(name, expected);
+        assert!(tachiko_semantic_core::display_name_failures(name).is_empty());
+        assert_eq!(payload["opened"]["bootstrap"]["collections"][0]["display_name"], expected);
+    }
+    tachiko_designer_project_close();
+}
+
 fn lifecycle(source: &[u8], source_format: &str, types: &[&str], output: &str) {
     tachiko_designer_project_close();
     let mut host = DesignerHost::new();
