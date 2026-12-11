@@ -216,8 +216,8 @@ fn xlsx_reference_error_probe_keeps_uncached_number_lookup_importable() {
                 r#"<c r="C2" s="0" t="e"><f>#REF!+1</f><v>#REF!</v></c>"#,
             );
             let uncached = error.replace(
-                r#"<f>VLOOKUP(D2,A2:B3,2,FALSE)</f><v>10</v>"#,
-                r#"<f>VLOOKUP(D2,A2:B3,2,FALSE)</f><v/>"#,
+                r"<f>VLOOKUP(D2,A2:B3,2,FALSE)</f><v>10</v>",
+                r"<f>VLOOKUP(D2,A2:B3,2,FALSE)</f><v/>",
             );
             assert_ne!(error, xml, "C2 carries a cached #REF!");
             assert_ne!(uncached, error, "E2 has no cached value");
