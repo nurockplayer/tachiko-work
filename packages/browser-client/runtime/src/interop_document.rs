@@ -22,7 +22,6 @@ pub(super) use formula_cells::{
 };
 use serde::{Deserialize, Serialize};
 use source_cells::{import_formula_placeholder, import_scalar, source_value};
-use std::borrow::Cow;
 use tachiko_formula_engine::{
     CanonicalAuthoringProjectionError, ExpressionComplexityError, FormulaBindError,
     UnboundExpression, bind_expression_with_index, parse_expression, project_expression_with_index,
@@ -980,12 +979,13 @@ pub fn import_workbook(
     selection: &ImportSelection,
     occurrence_id: &str,
 ) -> Result<(DesignerRuntime, ImportedProjection), DesignerError> {
-    import_workbook_candidate(workbook, selection, occurrence_id).map_err(import_capacity_refusal)
+    import_workbook_candidate(workbook, selection, occurrence_id, None)
+        .map_err(import_capacity_refusal)
 }
 
 /// Name the ordinary projection bound as an import capacity refusal, so the
 /// host can say why the workbook did not open.
-fn import_capacity_refusal(error: DesignerError) -> DesignerError {
+pub(crate) fn import_capacity_refusal(error: DesignerError) -> DesignerError {
     let (actual, maximum) = match error {
         DesignerError::ProjectionTooLarge { actual, maximum }
         | DesignerError::PostEditRefreshTooLarge { actual, maximum } => (actual, maximum),
@@ -1002,19 +1002,21 @@ fn import_capacity_refusal(error: DesignerError) -> DesignerError {
     }
 }
 
-fn import_workbook_candidate(
+pub(crate) fn import_workbook_candidate(
     workbook: &SourceWorkbook,
     selection: &ImportSelection,
     occurrence_id: &str,
+    worksheet_name: Option<&str>,
 ) -> Result<(DesignerRuntime, ImportedProjection), DesignerError> {
     let (runtime, mut metadata, ledger, export_maps) = import_workbook_document(
         workbook,
         selection,
         occurrence_id,
         DesignerRuntime::from_document,
-        ImportAdmission {
+        &ImportAdmission {
             working: false,
             source_admitted: false,
+            worksheet_name,
         },
     )?;
     match runtime.profile {
@@ -1066,13 +1068,13 @@ pub fn import_workbook_working_size(
     selection: &ImportSelection,
     occurrence_id: &str,
 ) -> Result<(DesignerRuntime, ImportedWindowProjection), DesignerError> {
-    working_import::candidate(Cow::Borrowed(workbook), selection, occurrence_id, false)
-        .map_err(import_capacity_refusal)
+    working_import::unadmitted(workbook, selection, occurrence_id).map_err(import_capacity_refusal)
 }
 
-struct ImportAdmission {
+struct ImportAdmission<'a> {
     working: bool,
     source_admitted: bool,
+    worksheet_name: Option<&'a str>,
 }
 
 /// Build the imported document and bind every source formula, admitting both
@@ -1083,10 +1085,7 @@ fn import_workbook_document(
     selection: &ImportSelection,
     occurrence_id: &str,
     admit: fn(Document, &str) -> Result<DesignerRuntime, DesignerError>,
-    ImportAdmission {
-        working,
-        source_admitted,
-    }: ImportAdmission,
+    admission: &ImportAdmission<'_>,
 ) -> Result<
     (
         DesignerRuntime,
@@ -1096,12 +1095,12 @@ fn import_workbook_document(
     ),
     DesignerError,
 > {
-    validate_selection(workbook, selection, working, source_admitted)?;
-    let total_ids = import_id_count(workbook, selection);
+    let working = admission.working;
+    validate_selection(workbook, selection, working, admission.source_admitted)?;
     let mut ids = ImportIds {
         namespace: occurrence_id,
         serial: 0,
-        width: import_id_width(total_ids),
+        width: import_id_width(import_id_count(workbook, selection)),
     };
     let mut document = Document::empty(ids.generate(SemanticIdKind::Document), "Imported workbook");
     let mut metadata = InteropMetadata {
@@ -1131,7 +1130,7 @@ fn import_workbook_document(
             sheet_index,
             sheet,
             selection,
-            working && !sheet.has_header,
+            (working && !sheet.has_header, admission.worksheet_name),
             !working
                 && super::interop_adapter::output_profile(workbook) == OutputProfile::TextCapacity,
             &mut ids,
@@ -1778,7 +1777,7 @@ fn build_import_sheet<'src>(
     index: usize,
     source: &'src SourceSheet,
     selection: &ImportSelection,
-    headerless: bool,
+    (headerless, worksheet_name): (bool, Option<&str>),
     text_capacity: bool,
     ids: &mut ImportIds<'_>,
     document: &mut Document,
@@ -1792,7 +1791,8 @@ fn build_import_sheet<'src>(
         field_order: None,
         id: schema_id.clone(),
         key: SchemaKey::from(format!("sheet_{}", index + 1)),
-        display_name: None,
+        // Named CSV imports commit the visible label alongside the source mapping.
+        display_name: worksheet_name.map(str::to_owned),
         fields: BTreeMap::new(),
     };
     let mut sheet = InteropSheetMetadata {

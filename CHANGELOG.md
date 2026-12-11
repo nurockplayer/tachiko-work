@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Name imported CSV worksheets from an explicit name or the source filename
+  when the caller supplies one (#1154).
 - Save added worksheets in place in an opened XLSX while preserving untouched
   package parts (#1152).
 - Open XLSX formulas that use static workbook names as live references and
