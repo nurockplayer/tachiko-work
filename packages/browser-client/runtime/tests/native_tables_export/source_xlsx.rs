@@ -1221,6 +1221,173 @@ fn xlsx_overwrite_extends_table_on_append() {
 }
 
 #[test]
+fn xlsx_overwrite_table_append_and_other_sheet_edit_recalculate_workbook() {
+    check_multisheet_table_append(false);
+}
+
+#[test]
+fn xlsx_overwrite_two_table_appends_recalculate_workbook() {
+    check_multisheet_table_append(true);
+}
+
+fn check_multisheet_table_append(second_table: bool) {
+    let original = workbook_with_second_sheet(second_table);
+    let source = import_xlsx(&original).unwrap();
+    let (mut host, opened, _) = open(&original, &source.sheets, false);
+    let second = &opened["metadata"]["sheets"][1];
+    let field = &second["columns"][1]["field_id"];
+    let request = if second_table {
+        json!({"type":"insert_row", "expected_revision":"resident/0", "collection":"sheet_2",
+            "initializers":[{"field":field, "input":{"kind":"number","input":"789"}}]})
+    } else {
+        json!({"type":"edit_cells", "expected_revision":"resident/0", "edits":[
+            {"target":{"entity":second["rows"][0]["entity_id"],"field":field},
+             "input":{"kind":"number","input":"789"}}
+        ]})
+    };
+    let changed = ok(&host.request(&serde_json::to_vec(&request).unwrap()));
+    let first_field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+    let saved = append_and_save(&mut host, first_field, &changed["resulting_revision"]);
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+    let reopened = import_xlsx(&bytes).unwrap();
+    assert_eq!(
+        reopened.sheets[0].rows[3][1].value,
+        SourceValue::Number { value: 456.0 }
+    );
+    let second_row = if second_table { 3 } else { 0 };
+    assert_eq!(
+        reopened.sheets[1].rows[second_row][1].value,
+        SourceValue::Number { value: 789.0 }
+    );
+    let saved_parts = parts(&bytes);
+    let workbook = std::str::from_utf8(&saved_parts["xl/workbook.xml"]).unwrap();
+    assert!(
+        workbook.contains(r#"<calcPr calcId="124519" fullCalcOnLoad="1""#),
+        "{workbook}"
+    );
+    let first_table = std::str::from_utf8(&saved_parts[TABLE_PART]).unwrap();
+    assert_eq!(first_table.matches(r#"ref="A1:E5""#).count(), 2);
+    if second_table {
+        let table = std::str::from_utf8(&saved_parts["xl/tables/table2.xml"]).unwrap();
+        assert_eq!(table.matches(r#"ref="A1:E5""#).count(), 2);
+    }
+}
+
+fn workbook_with_second_sheet(second_table: bool) -> Vec<u8> {
+    let mut members = parts(&budget_with_table_without_totals());
+    let workbook = std::str::from_utf8(&members["xl/workbook.xml"])
+        .unwrap()
+        .replace(r#" fullCalcOnLoad="1""#, "")
+        .replace(
+            "</sheets>",
+            r#"<sheet name="Forecast" sheetId="2" r:id="rId4"/></sheets>"#,
+        );
+    members.insert("xl/workbook.xml".into(), workbook.into_bytes());
+    let rels = std::str::from_utf8(&members["xl/_rels/workbook.xml.rels"]).unwrap().replace(
+        "</Relationships>",
+        r#"<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>"#,
+    );
+    members.insert("xl/_rels/workbook.xml.rels".into(), rels.into_bytes());
+    let mut worksheet = std::str::from_utf8(&members[FIRST_SHEET]).unwrap().replace(
+        "<v>0.7164700000000001</v>",
+        "<f>C2/B2</f><v>0.7164700000000001</v>",
+    );
+    let mut types = std::str::from_utf8(&members["[Content_Types].xml"]).unwrap().replace(
+        "</Types>",
+        r#"<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#,
+    );
+    if second_table {
+        let table = std::str::from_utf8(&members[TABLE_PART])
+            .unwrap()
+            .replacen(r#"id="1""#, r#"id="2""#, 1)
+            .replace("BudgetTable", "ForecastTable");
+        members.insert("xl/tables/table2.xml".into(), table.into_bytes());
+        let rels = std::str::from_utf8(&members["xl/worksheets/_rels/sheet1.xml.rels"])
+            .unwrap()
+            .replace("table1.xml", "table2.xml");
+        members.insert(
+            "xl/worksheets/_rels/sheet2.xml.rels".into(),
+            rels.into_bytes(),
+        );
+        types = types.replace(
+            "</Types>",
+            r#"<Override PartName="/xl/tables/table2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/></Types>"#,
+        );
+    } else {
+        worksheet.truncate(worksheet.find("<tableParts").unwrap());
+        worksheet.push_str("</worksheet>");
+    }
+    members.insert("xl/worksheets/sheet2.xml".into(), worksheet.into_bytes());
+    members.insert("[Content_Types].xml".into(), types.into_bytes());
+    pack(members)
+}
+
+#[test]
+fn xlsx_overwrite_refuses_append_after_manual_table_summary() {
+    check_table_append_refused(
+        FIRST_SHEET,
+        "<v>80000</v>",
+        "<f>SUM(B2:B3)</f><v>740000</v>",
+        "xlsx_source_summary_append",
+    );
+}
+
+#[test]
+fn xlsx_overwrite_refuses_append_to_calculated_table_column() {
+    check_table_append_refused(
+        TABLE_PART,
+        r#"<tableColumn id="4" name="Used"/>"#,
+        r#"<tableColumn id="4" name="Used"><calculatedColumnFormula>[@Spent]/[@Budget]</calculatedColumnFormula></tableColumn>"#,
+        "xlsx_source_table_append",
+    );
+}
+
+#[test]
+fn xlsx_overwrite_refuses_append_to_sorted_table() {
+    check_table_append_refused(
+        TABLE_PART,
+        "<tableColumns",
+        r#"<sortState ref="A2:E4"><sortCondition ref="B2:B4"/></sortState><tableColumns"#,
+        "xlsx_source_table_append",
+    );
+}
+
+#[test]
+fn xlsx_overwrite_refuses_append_with_invalid_merge_range() {
+    check_table_append_refused(
+        FIRST_SHEET,
+        "<pageMargins",
+        r#"<mergeCells count="1"><mergeCell ref="F4:broken"/></mergeCells><pageMargins"#,
+        "xlsx_source_table_append",
+    );
+}
+
+fn check_table_append_refused(part: &str, from: &str, to: &str, code: &str) {
+    let mut members = parts(&budget_with_table_without_totals());
+    let xml = std::str::from_utf8(&members[part]).unwrap();
+    let changed = xml.replace(from, to);
+    assert_ne!(changed, xml);
+    members.insert(part.into(), changed.into_bytes());
+    let original = pack(members);
+    let source = import_xlsx_with(
+        &original,
+        &ImportOptions {
+            keep_summary_rows: true,
+            ..ImportOptions::default()
+        },
+    )
+    .unwrap();
+    let (mut host, opened, _) = open(&original, &source.sheets, true);
+    let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+    let saved = append_and_save(&mut host, field, &json!("resident/0"));
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    assert!(saved.bytes.is_none(), "{wire}");
+    assert_eq!(wire["error"]["diagnostics"][0]["code"], code, "{wire}");
+}
+
+#[test]
 fn xlsx_overwrite_refuses_table_append_after_gap() {
     let mut members = parts(&budget_with_table_without_totals());
     let worksheet = std::str::from_utf8(&members[FIRST_SHEET])
