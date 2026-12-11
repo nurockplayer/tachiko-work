@@ -2,6 +2,5 @@ rule	path	item	ceiling
 reason	crates/storage/src/roproj/v1/issue_175_research.rs	admit_one_pass_host allow(clippy::too_many_lines)	1
 reason	crates/storage/src/roproj/v1/issue_175_research.rs	issue_175_progressive_background_interference_and_cancellation allow(clippy::too_many_lines)	1
 reason	crates/storage/src/roproj/v1/issue_175_research.rs	issue_175_sidecar_child allow(clippy::too_many_lines)	1
-reason	crates/storage/src/roproj/v1/issue_175_research.rs	late_invalid_pressure_document allow(clippy::too_many_lines)	1
 reason	crates/storage/src/roproj/v1/issue_175_research.rs	require_release_profile allow(clippy::assertions_on_constants)	1
 reason	crates/storage/src/roproj/v1/issue_175_research.rs	scan_spine_host allow(clippy::too_many_lines)	1
