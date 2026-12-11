@@ -92,6 +92,12 @@ pub(super) fn positional_expression(
         &copy.fixed_references,
         (copy.relative_rows, copy.relative_columns),
     )?;
+    if column.field_type != FieldType::Number {
+        // Like copyFormula, only Number destinations check shifted dependencies;
+        // Auto destinations accept what the binder accepts (#1353 tracks copyFormula).
+        let copied = shift.translate(expression, &target, position, |_, _| Ok(()))?;
+        return Ok((target, copied));
+    }
     let check_reference = |reference: &FieldRef, numeric| {
         let Some(&row) = shift.rows.get(&reference.entity) else {
             return require_copy_reference(document, reference, numeric);

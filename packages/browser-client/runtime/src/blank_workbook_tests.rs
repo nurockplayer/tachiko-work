@@ -708,6 +708,19 @@ fn copy_at(
 }
 
 #[test]
+fn copy_formula_at_keeps_text_references_into_auto_destinations() {
+    let mut runtime = blank();
+    paste(
+        &mut runtime,
+        1,
+        1,
+        &[vec!["North", "", ""], vec!["South", "", "=A1"]],
+    );
+    // C2 =A1 copied to the unallocated C3 reads the Text cell A2, as typing =A2 would.
+    copy_at(&mut runtime, 3, 3).expect("an Auto destination accepts a shifted Text reference");
+}
+
+#[test]
 fn copy_formula_at_refuses_the_same_nonnumeric_reference_as_copy_formula() {
     let mut runtime = DesignerRuntime::new_working_size_table(
         "00000000-0000-4000-8000-000000000899",
