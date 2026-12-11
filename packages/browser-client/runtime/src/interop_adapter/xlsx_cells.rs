@@ -8,7 +8,7 @@ use super::{
     OutputProfile, REL, Result, SourceCell, SourceSheet, SourceValue, SourceWorkbook, Xml,
     cell_reference, column_name, escape, escape_xstring, fail, finding, future_ooxml_formula,
     grid_visibility, keep_cached_value, lookup_call, named_call, native_tables_compatibility,
-    output_style, unsupported_formula_function, worksheet_path, xml_part,
+    output_style, top_level_colon, unsupported_formula_function, worksheet_path, xml_part,
 };
 use crate::interop_document::{qualified_a1_range, vertical_a1_range};
 
@@ -103,7 +103,13 @@ fn scalar_xlookup(cell: &Xml, formula: &Xml) -> Option<()> {
     }
     let argument = named_call(&formula.text, "_xlfn.XLOOKUP")?;
     let lookup = lookup_call("XLOOKUP", argument)?;
-    if lookup.if_missing.is_some() {
+    if lookup.if_missing.is_some_and(|fallback| {
+        fallback.is_empty()
+            || fallback.starts_with('{')
+            || fallback.ends_with('#')
+            || top_level_colon(fallback)
+            || unsupported_formula_function(fallback, true)
+    }) {
         return None;
     }
     cell_reference(qualified_a1_range(lookup.key).1)?;

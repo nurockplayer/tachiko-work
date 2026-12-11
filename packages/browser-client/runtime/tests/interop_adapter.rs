@@ -83,6 +83,47 @@ fn sales_formulas_xlsx() -> Vec<u8> {
 }
 
 #[test]
+fn scalar_xlookup_with_fallback_imports_live_formula() {
+    use ImportFieldType::{Number, Text};
+
+    let bytes = mutate(&sales_formulas_xlsx(), "xl/worksheets/sheet1.xml", |_| {
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheetData>
+            <row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1" t="inlineStr"><is><t>Price</t></is></c><c r="C1" t="inlineStr"><is><t>Lookup</t></is></c></row>
+            <row r="2"><c r="A2" t="inlineStr"><is><t>Paper</t></is></c><c r="B2"><v>35.7</v></c><c r="C2" cm="1"><f t="array" ref="C2">_xlfn.XLOOKUP(A2,A$2:A$4,B$2:B$4,0)</f><v>35.7</v></c></row>
+            <row r="3"><c r="A3" t="inlineStr"><is><t>Pens</t></is></c><c r="B3"><v>42.5</v></c></row>
+            <row r="4"><c r="A4" t="inlineStr"><is><t>Folders</t></is></c><c r="B4"><v>50.5</v></c></row>
+          </sheetData>
+        </worksheet>"#.into()
+    });
+    let source = import_xlsx(&bytes).unwrap();
+    let selection = ImportSelection {
+        column_types: vec![vec![Text, Number, Number]],
+        extra_columns: vec![vec![]],
+    };
+    let (runtime, imported) =
+        import_workbook(&source, &selection, "00000000-0000-4000-8000-000000000000")
+            .unwrap_or_else(|error| panic!("{error:?}\n{:?}", source.ledger));
+    let projected = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    let cell = &projected.sheets[0].rows[0][2];
+    assert!(cell.formula.is_some());
+    assert_eq!(cell.value, SourceValue::Number { value: 35.7 });
+
+    let unsupported = mutate(&bytes, "xl/worksheets/sheet1.xml", |xml| {
+        xml.replace("B$2:B$4,0)", "B$2:B$4,_xlfn.SINGLE(B2))")
+    });
+    let source = import_xlsx(&unsupported).unwrap();
+    assert!(source.ledger.iter().any(|finding| {
+        finding.location == "Sales!C2"
+            && finding.code == "shared_array_dynamic_formula"
+            && finding.blocking
+    }));
+    assert_eq!(source.sheets[0].rows[0][2].value, SourceValue::Empty);
+}
+
+#[test]
 fn corpus_13_sales_formulas_open_with_typed_values() {
     use ImportFieldType::{Date, Number, Text};
 
