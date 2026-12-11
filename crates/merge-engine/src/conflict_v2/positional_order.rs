@@ -56,13 +56,22 @@ fn changes_range_in(
     prior: Option<&Value>,
     changed: &BTreeSet<&SchemaId>,
 ) -> bool {
-    let prior = match prior {
+    let mut prior = match prior {
         Some(Value::Formula(expression)) => positional_uses(expression),
         _ => Vec::new(),
     };
-    positional_uses(expression)
-        .into_iter()
-        .any(|usage| changed.contains(usage.0) && !prior.contains(&usage))
+    positional_uses(expression).into_iter().any(|usage| {
+        if !changed.contains(usage.0) {
+            return false;
+        }
+        let Some(index) = prior.iter().position(|previous| *previous == usage) else {
+            return true;
+        };
+        if matches!(usage.1, Expression::Lookup { .. }) {
+            prior.swap_remove(index);
+        }
+        false
+    })
 }
 
 fn positional_uses(expression: &Expression) -> Vec<(&SchemaId, &Expression)> {
