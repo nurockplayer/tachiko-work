@@ -422,8 +422,14 @@ fn xlsx_overwrite_added_sheet_skips_a_styled_general_format() {
     for attribute in ["numFmtId", "fontId", "fillId", "borderId"] {
         assert_eq!(plain[attribute], "0");
     }
-    assert!(xml_entries(appended.as_bytes(), b"alignment").is_empty());
-    assert!(xml_entries(appended.as_bytes(), b"protection").is_empty());
+    assert_eq!(
+        xml_entries(appended.as_bytes(), b"alignment"),
+        [] as [BTreeMap<String, String>; 0]
+    );
+    assert_eq!(
+        xml_entries(appended.as_bytes(), b"protection"),
+        [] as [BTreeMap<String, String>; 0]
+    );
     let (_, sheet) = after
         .iter()
         .find(|(path, _)| !source.contains_key(*path))
