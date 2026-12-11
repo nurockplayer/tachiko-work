@@ -19,15 +19,32 @@ pub(crate) fn import_admitted_workbook_working_size(
     workbook: Cow<'_, SourceWorkbook>,
     selection: &ImportSelection,
     occurrence_id: &str,
+    worksheet_name: Option<&str>,
 ) -> Result<(DesignerRuntime, ImportedWindowProjection), DesignerError> {
-    candidate(workbook, selection, occurrence_id, true).map_err(import_capacity_refusal)
+    candidate(workbook, selection, occurrence_id, true, worksheet_name)
+        .map_err(import_capacity_refusal)
 }
 
-pub(super) fn candidate(
+pub(super) fn unadmitted(
+    workbook: &SourceWorkbook,
+    selection: &ImportSelection,
+    occurrence_id: &str,
+) -> Result<(DesignerRuntime, ImportedWindowProjection), DesignerError> {
+    candidate(
+        Cow::Borrowed(workbook),
+        selection,
+        occurrence_id,
+        false,
+        None,
+    )
+}
+
+fn candidate(
     workbook: Cow<'_, SourceWorkbook>,
     selection: &ImportSelection,
     occurrence_id: &str,
     source_admitted: bool,
+    worksheet_name: Option<&str>,
 ) -> Result<(DesignerRuntime, ImportedWindowProjection), DesignerError> {
     let (mut runtime, mut metadata, mut ledger, export_maps) = import_workbook_document(
         &workbook,
@@ -37,6 +54,7 @@ pub(super) fn candidate(
         ImportAdmission {
             working: true,
             source_admitted,
+            worksheet_name,
         },
     )?;
     normalize_import_date_styles(&workbook, &mut metadata, runtime.profile);

@@ -11,8 +11,10 @@ use crate::source_reuse::InspectedSource;
 use crate::{
     DesignerError, DesignerProfile, DesignerResponse, DesignerRuntime, ImportFieldType,
     ImportSelection, InteropMetadata, NativeBudgetExportPresentation,
-    NativeTrackerExportPresentation, import_workbook,
-    interop_document::import_admitted_workbook_working_size,
+    NativeTrackerExportPresentation,
+    interop_document::{
+        import_admitted_workbook_working_size, import_capacity_refusal, import_workbook_candidate,
+    },
 };
 
 mod mixed_xlsx;
@@ -112,7 +114,7 @@ pub(super) struct SpreadsheetImport {
 impl SpreadsheetImport {
     pub(super) fn candidate(
         &self,
-        workbook: SourceWorkbook,
+        mut workbook: SourceWorkbook,
     ) -> Result<(DesignerRuntime, DesignerResponse), DesignerError> {
         if self
             .selection
@@ -139,18 +141,35 @@ impl SpreadsheetImport {
             }
             return mixed_xlsx::admit(self, &workbook);
         }
-        self.admit(Cow::Owned(workbook), &self.selection)
+        let worksheet_name = match self.format {
+            SpreadsheetFormat::Csv => self.csv_worksheet_name(),
+            SpreadsheetFormat::Xlsx => None,
+        };
+        if let Some(name) = &worksheet_name {
+            workbook.sheets[0].name.clone_from(name);
+        }
+        self.admit(
+            Cow::Owned(workbook),
+            &self.selection,
+            worksheet_name.as_deref(),
+        )
     }
 
     fn admit(
         &self,
         workbook: Cow<'_, SourceWorkbook>,
         selection: &ImportSelection,
+        worksheet_name: Option<&str>,
     ) -> Result<(DesignerRuntime, DesignerResponse), DesignerError> {
         match self.profile {
             None => {
-                let (candidate, opened) =
-                    import_workbook(&workbook, selection, &self.occurrence_id)?;
+                let (candidate, opened) = import_workbook_candidate(
+                    &workbook,
+                    selection,
+                    &self.occurrence_id,
+                    worksheet_name,
+                )
+                .map_err(import_capacity_refusal)?;
                 Ok((candidate, DesignerResponse::Imported(Box::new(opened))))
             }
             Some(DesignerProfile::WorkingSize) => {
@@ -158,6 +177,7 @@ impl SpreadsheetImport {
                     workbook,
                     selection,
                     &self.occurrence_id,
+                    worksheet_name,
                 )?;
                 Ok((
                     candidate,
@@ -204,14 +224,10 @@ impl SpreadsheetImport {
                 self.original(bytes).is_some(),
             )
         });
-        let mut workbook = workbook.map_or_else(
+        workbook.map_or_else(
             || read(self.format, &self.csv_options, working),
             |workbook| Ok(*workbook),
-        )?;
-        if let (SpreadsheetFormat::Csv, Some(name)) = (self.format, self.csv_worksheet_name()) {
-            workbook.sheets[0].name = name;
-        }
-        Ok(workbook)
+        )
     }
 
     fn csv_worksheet_name(&self) -> Option<String> {

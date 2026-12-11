@@ -82,13 +82,13 @@ fn csv_worksheet_name_is_published_and_survives_xlsx_reopen() {
     reopen["selection"] = json!({"column_types": [["text"], ["text"]], "extra_columns": [[], []]});
     let (reopened, _) = spreadsheet(&mut host, &reopen, &bytes);
     assert_ok(&reopened);
-    let collections = reopened["response"]["payload"]["opened"]["bootstrap"]["collections"]
+    let sheets = reopened["response"]["payload"]["metadata"]["sheets"]
         .as_array()
         .unwrap();
     assert_eq!(
-        collections
+        sheets
             .iter()
-            .map(|table| table["display_name"].as_str().unwrap())
+            .map(|sheet| sheet["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
         ["shift-jis", "Summary"]
     );
