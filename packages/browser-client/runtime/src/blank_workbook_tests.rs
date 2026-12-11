@@ -171,7 +171,7 @@ fn positional_block_paste_refuses_shape_capacity_stale_and_bad_last_cell_atomica
             1,
             1,
             "resident/1",
-            vec![vec!["1", "$2.00"], vec!["3", "=A1"]],
+            vec![vec!["1", "$2.00"], vec!["3", "=X99"]],
         ),
         (1, 1, "resident/1", vec![vec!["1"], vec!["2", "3"]]),
         (0, 1, "resident/1", vec![vec!["1"]]),
@@ -638,6 +638,163 @@ fn blank_workbook_formulas_publish_tagged_values_and_errors_after_reopen() {
         }
         assert_eq!(window(&mut reopened.unwrap()).rows, table.rows);
     }
+}
+
+fn assert_live_formula(field: &crate::FieldProjection, expected: f64) {
+    assert!(field.formula.is_some());
+    assert_eq!(
+        field
+            .calculated
+            .as_ref()
+            .and_then(CalculationProjection::number),
+        Some(expected)
+    );
+}
+
+#[test]
+fn blank_a1_formula_write_undoes_the_cell_and_its_allocation() {
+    let mut runtime = blank();
+    let before = runtime.session.document().clone();
+    write(&mut runtime, 1, 1, "=1+2");
+    assert_live_formula(&window(&mut runtime).rows[0].fields[0], 3.0);
+    assert_eq!(runtime.current_revision(), "resident/1");
+    runtime
+        .handle(DesignerRequest::Undo {
+            expected_revision: "resident/1".into(),
+        })
+        .unwrap();
+    assert_eq!(runtime.session.document(), &before);
+    assert!(runtime.undo.is_empty());
+}
+
+fn grid_field(
+    table: &crate::TableWindowProjection,
+    row: usize,
+    column: usize,
+) -> &crate::FieldProjection {
+    table.rows[row - 1]
+        .fields
+        .iter()
+        .find(|field| field.target.field == table.columns[column - 1].id)
+        .unwrap()
+}
+
+#[test]
+fn blank_a1_formula_writes_into_unallocated_c3_and_renders() {
+    let mut runtime = blank();
+    write(&mut runtime, 2, 2, "5");
+    write(&mut runtime, 3, 3, "=B2*2");
+    assert_live_formula(grid_field(&window(&mut runtime), 3, 3), 10.0);
+    write(&mut runtime, 2, 2, "7");
+    let table = window(&mut runtime);
+    let cell = grid_field(&table, 3, 3);
+    assert_live_formula(cell, 14.0);
+    let DesignerResponse::A1Translation(rendered) = runtime
+        .handle(DesignerRequest::RenderA1Formula {
+            input: crate::RenderA1FormulaInput {
+                expected_revision: runtime.current_revision().into(),
+                collection_id: table.collection.id.clone(),
+                row_entity_id: cell.target.entity.clone(),
+                target_field_id: cell.target.field.clone(),
+                geometry: crate::A1GeometryInput {
+                    header_row: 0,
+                    rows: table.rows.into_iter().map(|row| row.id).collect(),
+                    columns: table.columns.into_iter().map(|column| column.id).collect(),
+                    sheets: std::collections::BTreeMap::new(),
+                },
+            },
+        })
+        .unwrap()
+    else {
+        panic!("expected rendered A1 formula")
+    };
+    assert_eq!(format!("={}", rendered.source), "=B2*2");
+}
+
+#[test]
+fn blank_a1_formula_paste_survives_native_and_xlsx_reopen() {
+    let mut runtime = blank();
+    paste(
+        &mut runtime,
+        1,
+        1,
+        &[
+            vec!["=1+2", "", ""],
+            vec!["", "5", ""],
+            vec!["", "", "=B2*2"],
+        ],
+    );
+    let table = window(&mut runtime);
+    assert_live_formula(grid_field(&table, 1, 1), 3.0);
+    assert_live_formula(grid_field(&table, 3, 3), 10.0);
+    let revision = runtime.current_revision();
+    assert_eq!(revision, "resident/1");
+    let occurrence = "00000000-0000-4000-8000-000000000900";
+    let native = runtime.export_project_v3(revision).unwrap();
+    let mut native_reopened = None;
+    open_project_working_size(&mut native_reopened, &native.bytes, occurrence).unwrap();
+    let (_, xlsx) = crate::native_tables_export::encode_native_tables_spreadsheet(
+        &runtime, revision, "sheet", false,
+    )
+    .unwrap();
+    let (source, _) = crate::interop_adapter::import_xlsx_profile(
+        &xlsx,
+        &crate::interop_adapter::ImportOptions {
+            header: false,
+            ..crate::interop_adapter::ImportOptions::default()
+        },
+        true,
+    )
+    .unwrap();
+    assert!(!source.sheets[0].has_header);
+    let selection = crate::ImportSelection {
+        column_types: vec![vec![crate::ImportFieldType::Auto; 3]],
+        extra_columns: vec![vec![]],
+    };
+    let (xlsx_reopened, imported) =
+        crate::import_workbook_working_size(&source, &selection, occurrence).unwrap();
+    for (mut reopened, collection) in [
+        (native_reopened.unwrap(), "sheet"),
+        (
+            xlsx_reopened,
+            imported.metadata.sheets[0].schema_id.as_str(),
+        ),
+    ] {
+        let revision = reopened.current_revision().to_owned();
+        let table = reopened
+            .query_table_window(&revision, collection, &TableView::default(), 0, 10, true)
+            .unwrap();
+        assert_live_formula(grid_field(&table, 1, 1), 3.0);
+        assert_live_formula(grid_field(&table, 3, 3), 10.0);
+    }
+}
+
+#[test]
+fn blank_a1_formula_refusal_leaves_the_workbook_unchanged() {
+    let mut runtime = blank();
+    let before = runtime.session.document().clone();
+    let error = runtime
+        .handle(DesignerRequest::PasteCellsAt {
+            expected_revision: "resident/0".into(),
+            collection: "sheet".into(),
+            row: 1,
+            column: 1,
+            rows: vec![vec!["7".into(), "=X99*2".into()]],
+        })
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            crate::DesignerError::A1Translation {
+                code: crate::A1RefusalCode::OutOfBounds,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(runtime.current_revision(), "resident/0");
+    assert_eq!(runtime.session.document(), &before);
+    assert!(runtime.undo.is_empty());
 }
 
 #[test]
