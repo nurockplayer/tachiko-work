@@ -708,6 +708,89 @@ fn copy_at(
 }
 
 #[test]
+fn copy_formula_at_refuses_the_same_nonnumeric_reference_as_copy_formula() {
+    let mut runtime = DesignerRuntime::new_working_size_table(
+        "00000000-0000-4000-8000-000000000899",
+        "Copy",
+        &[
+            ("A", "number"),
+            ("B", "text"),
+            ("C", "number"),
+            ("D", "number"),
+        ]
+        .map(|(name, field_type)| crate::NewTableColumnInput {
+            name: name.into(),
+            field_type: field_type.into(),
+            required: false,
+        }),
+    )
+    .unwrap();
+    let collection = runtime.collection_specs.keys().next().unwrap().clone();
+    let revision = runtime.current_revision().to_owned();
+    runtime
+        .paste_cells_at(
+            &revision,
+            &collection,
+            1,
+            1,
+            &[vec!["2".into(), "text".into()], vec!["1".into(), "".into()]],
+        )
+        .unwrap();
+    let revision = runtime.current_revision().to_owned();
+    let spec = runtime.collection_spec(&collection).unwrap();
+    let target = |column: usize| crate::FieldTarget {
+        entity: spec.entities[1].to_string(),
+        field: spec.columns[column].id.to_string(),
+    };
+    let source = target(2);
+    let destination = target(3);
+    let dependency = crate::FieldRef::new(spec.entities[0].clone(), spec.columns[0].id.clone());
+    let publication = runtime
+        .publish_commands(
+            &revision,
+            &[crate::SemanticCommand::formula_restore(
+                source.as_field_ref(),
+                crate::Expression::Reference(dependency),
+            )],
+        )
+        .unwrap();
+    let expected = runtime
+        .copy_formula(
+            &publication.resulting_revision,
+            &source,
+            &[destination],
+            &[],
+            false,
+            true,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&expected, crate::DesignerError::InvalidTrackerOperation { message }
+        if message == "formula copy requires declared, supported references")
+    );
+
+    let actual = runtime
+        .copy_formula_at(
+            &publication.resulting_revision,
+            &crate::PositionalFormulaCopy {
+                collection,
+                source,
+                row: 3,
+                column: 4,
+                fixed_references: vec![],
+                relative_rows: false,
+                relative_columns: true,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(
+        actual,
+        crate::DesignerError::InvalidTrackerOperation { .. }
+    ));
+    assert_eq!(actual.to_string(), expected.to_string());
+}
+
+#[test]
 fn positional_formula_copy_allocates_and_undoes_one_step() {
     for (row, column, input_row, input_column) in [(3, 3, 3, 1), (2, 4, 2, 2), (3, 4, 3, 2)] {
         let mut runtime = copy_fixture();
