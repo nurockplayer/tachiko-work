@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     CollectionSpec, ColumnSpec, DesignerError, DesignerRequest, DesignerResponse, DesignerRuntime,
     Document, Entity, EntityId, Expression, FieldDefinition, FieldRef, FieldTarget, FieldType,
-    Value, copy_index, copy_position, map_copy_references, tracker_error,
+    Value, copy_index, copy_position, map_copy_references, require_copy_expression_numbers,
+    require_copy_reference, tracker_error,
 };
 
 /// Copy one formula to a 1-based data position in its collection.
@@ -72,6 +73,7 @@ pub(super) fn positional_expression(
 ) -> Result<(FieldRef, Expression), DesignerError> {
     let source = copy.source.as_field_ref();
     let expression = source_expression(document, &source)?;
+    let existing_rows = spec.entities.len();
     let mut spec = spec.clone();
     spec.entities.extend(rows.iter().map(|row| row.id.clone()));
     spec.columns.extend(added.iter().map(ColumnSpec::from));
@@ -90,8 +92,53 @@ pub(super) fn positional_expression(
         &copy.fixed_references,
         (copy.relative_rows, copy.relative_columns),
     )?;
-    let copied = shift.translate(expression, &target, position, |_, _| Ok(()))?;
+    if column.field_type != FieldType::Number {
+        // Like copyFormula, only Number destinations check shifted dependencies;
+        // Auto destinations accept what the binder accepts (#1353 tracks copyFormula).
+        let copied = shift.translate(expression, &target, position, |_, _| Ok(()))?;
+        return Ok((target, copied));
+    }
+    let check_reference = |reference: &FieldRef, numeric| {
+        let Some(&row) = shift.rows.get(&reference.entity) else {
+            return require_copy_reference(document, reference, numeric);
+        };
+        let entity = if row < existing_rows {
+            &document.entities[&reference.entity]
+        } else {
+            &rows[row - existing_rows]
+        };
+        let field_type = spec
+            .columns
+            .iter()
+            .find(|column| column.id == reference.field)
+            .map(|column| &column.field_type);
+        require_reference_value(
+            field_type,
+            entity.fields.get(&reference.field),
+            numeric,
+            true,
+        )
+    };
+    let copied = shift.translate(expression, &target, position, check_reference)?;
+    require_copy_expression_numbers(document, &target, &copied, check_reference)?;
     Ok((target, copied))
+}
+
+pub(super) fn require_reference_value(
+    field_type: Option<&FieldType>,
+    value: Option<&Value>,
+    numeric: bool,
+    allow_auto: bool,
+) -> Result<(), DesignerError> {
+    let numeric_field = field_type
+        .is_some_and(|kind| *kind == FieldType::Number || (allow_auto && *kind == FieldType::Auto));
+    let supported_value = matches!(value, None | Some(Value::Number(_) | Value::Formula(_)));
+    if field_type.is_none() || (numeric && (!numeric_field || !supported_value)) {
+        return Err(tracker_error(
+            "formula copy requires declared, supported references",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) struct CopyShift<'a> {

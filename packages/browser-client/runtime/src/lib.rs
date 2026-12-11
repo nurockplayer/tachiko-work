@@ -7273,15 +7273,15 @@ impl DesignerRuntime {
             }
             let position = shift.position(&target)?;
             require_copy_target_number(document, &target)?;
-            let old = document.entities[&target.entity].fields.get(&target.field);
-            let copied = shift.translate(expression, &target, position, |reference, numeric| {
+            let check_reference = |reference: &FieldRef, numeric| {
                 require_copy_reference(document, reference, numeric)
-            })?;
+            };
+            let copied = shift.translate(expression, &target, position, check_reference)?;
             // `[.field]` resolves against the destination's own row, so the
             // copied formula must prove that row can supply the field now
             // rather than on the first evaluation.
-            require_copy_expression_numbers(document, &target, &copied)?;
-            let Some(old) = old else {
+            require_copy_expression_numbers(document, &target, &copied, check_reference)?;
+            let Some(old) = document.entities[&target.entity].fields.get(&target.field) else {
                 // A blank target takes the formula through the restore install
                 // and undoes back to the blank cell.
                 forward.push(SemanticCommand::formula_restore(target.clone(), copied));
@@ -10461,6 +10461,9 @@ fn copy_index(
         .ok_or_else(|| tracker_error("relative reference is outside the collection"))
 }
 
+/// Validate an ID-based copy reference against the stored schema and value.
+/// The declared type must be Number for numeric dependencies on this path.
+/// A blank cell in a Number field is a supported numeric dependency.
 fn require_copy_reference(
     document: &Document,
     field: &FieldRef,
@@ -10475,15 +10478,12 @@ fn require_copy_reference(
         .get(&entity.schema)
         .and_then(|schema| schema.fields.get(&field.field));
     let value = entity.fields.get(&field.field);
-    let numeric_field =
-        definition.is_some_and(|definition| definition.field_type == FieldType::Number);
-    let supported_value = matches!(value, None | Some(Value::Number(_) | Value::Formula(_)));
-    if definition.is_none() || (numeric && (!numeric_field || !supported_value)) {
-        return Err(tracker_error(
-            "formula copy requires declared, supported references",
-        ));
-    }
-    Ok(())
+    copy_formula::require_reference_value(
+        definition.map(|definition| &definition.field_type),
+        value,
+        numeric,
+        false,
+    )
 }
 
 fn require_copy_target_number(document: &Document, field: &FieldRef) -> Result<(), DesignerError> {
@@ -10498,17 +10498,17 @@ fn require_copy_target_number(document: &Document, field: &FieldRef) -> Result<(
     }
 }
 
-/// Prove the numeric targets that `map_copy_references` does not visit:
-/// `[.field]` resolves against the destination row, and a column total names a
-/// schema column. Either must be valid now rather
-/// than on the first evaluation.
+/// Validate dependencies that shifting does not visit, including
+/// `[.field]` in the destination row and schema-wide numeric columns.
+/// Check them before publishing the copied formula.
 fn require_copy_expression_numbers(
     document: &Document,
     owner: &FieldRef,
     expression: &Expression,
+    check_reference: impl Fn(&FieldRef, bool) -> Result<(), DesignerError>,
 ) -> Result<(), DesignerError> {
     for (reference, numeric) in expression.reference_uses(owner) {
-        require_copy_reference(document, &reference, numeric)?;
+        check_reference(&reference, numeric)?;
     }
     for column in expression.numeric_columns() {
         require_copy_column_number(document, column)?;
