@@ -6887,14 +6887,12 @@ impl DesignerRuntime {
         candidate.schemas.remove(&schema.id);
         for entity in &entities {
             candidate.entities.remove(&entity.id);
+            candidate.authored_formulas.remove(&entity.id);
         }
         let mut diagnostics = Vec::new();
-        let mut validation_candidate = candidate.clone();
-        validation_candidate.keyed_grouped_sum_definitions.clear();
-        if let PreparedVerdict::InvalidDocument { report } = self
-            .session
-            .prepare_evaluation(validation_candidate)
-            .verdict()
+        candidate.keyed_grouped_sum_definitions.clear();
+        if let PreparedVerdict::InvalidDocument { report } =
+            self.session.prepare_evaluation(candidate).verdict()
         {
             diagnostics.extend(report.diagnostics().iter().map(diagnostic_projection));
         }
@@ -6930,9 +6928,11 @@ impl DesignerRuntime {
             schema: schema.id.clone(),
             entities: entities.iter().map(|entity| entity.id.clone()).collect(),
         }];
-        let inverse = vec![SemanticCommand::AppendCollection { schema, entities }];
+        let mut inverse = vec![SemanticCommand::AppendCollection { schema, entities }];
         let imported_before = self.imported.clone();
-        let publication = self.publish_commands(expected, &forward)?;
+        let publication = self.publish_with_authored_undo(&mut inverse, |runtime| {
+            runtime.publish_commands(expected, &forward)
+        })?;
         self.default_collection.clone_from(&new_default);
         self.record_history_entry(
             HistoryEntry::new(
