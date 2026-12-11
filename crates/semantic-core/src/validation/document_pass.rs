@@ -91,7 +91,7 @@ fn duplicate_names(names: BTreeMap<&str, Vec<SemanticSubject>>, diagnostics: &mu
     }
 }
 
-fn validate_names(document: &Document, diagnostics: &mut Vec<Diagnostic>) {
+pub(super) fn validate_names(document: &Document, diagnostics: &mut Vec<Diagnostic>) {
     let mut tables: BTreeMap<&str, Vec<SemanticSubject>> = BTreeMap::new();
     for (schema_id, schema) in &document.schemas {
         let subject = SemanticSubject::Schema(schema_id.clone());
