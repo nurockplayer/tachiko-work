@@ -6,6 +6,10 @@ All notable changes to Tachiko Work are documented in this file.
 
 - Replace forbidden characters in imported CSV worksheet names with underscores
   so filenames and explicit names no longer prevent those CSV files from opening (#1338).
+- Request workbook-wide recalculation after appending to an Excel table in
+  a multi-sheet workbook. Save in place offers Save a copy when a trailing
+  summary, calculated table column, table sort state, or invalid merged range
+  makes the append unsafe (#1340).
 - Extend Excel tables and their filters when rows are appended directly below
   a table without totals and the XLSX is saved in place (#1158).
 - Report a positional-order conflict when one branch changes row order and the
@@ -14,6 +18,8 @@ All notable changes to Tachiko Work are documented in this file.
   when the caller supplies one (#1154).
 - Save added worksheets in place in an opened XLSX while preserving untouched
   package parts (#1152).
+- Keep plain numbers on added worksheets when saving into an XLSX whose
+  default cell format is a date or another non-General format (#1331).
 - Open XLSX formulas that use static workbook names as live references and
   disclose unused or unrepresentable names (#1318).
 - Open XLSX formulas with sheet-qualified defined names as live references when

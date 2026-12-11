@@ -14,8 +14,10 @@ use crate::{
 use super::{SheetEdits, WORKBOOK, column_name, contents, finding, package_error, refusal};
 
 mod added;
+mod styles;
 pub(super) mod table;
 pub(super) use added::register_sheets;
+pub(super) use styles::{STYLES, append_general_style, uses_cell_style};
 
 const MAIN: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 

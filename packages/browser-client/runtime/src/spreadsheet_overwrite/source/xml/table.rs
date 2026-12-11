@@ -20,7 +20,7 @@ pub(in crate::spreadsheet_overwrite::source) fn append<'a>(
 ) -> Result<(&'a str, Vec<u8>), DesignerError> {
     let refused = || append_refusal(name);
     let worksheet = &parts[path];
-    let geometry = worksheet_geometry(worksheet)?;
+    let geometry = worksheet_geometry(worksheet, name)?;
     let id = geometry.table_id.ok_or_else(refused)?;
     let target = worksheet_table_target(parts, path, &id, working)
         .map_err(|_| refused())?
@@ -47,7 +47,7 @@ struct WorksheetGeometry {
     merges: Vec<CellRange>,
 }
 
-fn worksheet_geometry(bytes: &[u8]) -> Result<WorksheetGeometry, DesignerError> {
+fn worksheet_geometry(bytes: &[u8], name: &str) -> Result<WorksheetGeometry, DesignerError> {
     let mut scan = Tags::new(bytes);
     let mut table_links = Vec::new();
     let mut last_row = None;
@@ -57,8 +57,11 @@ fn worksheet_geometry(bytes: &[u8]) -> Result<WorksheetGeometry, DesignerError> 
             2 if tag.is(b"row") => last_row = last_row.max(Some(index(&tag, b"r")?)),
             2 if tag.is(b"tablePart") => table_links.push(table_id(&scan, &tag)?),
             2 if tag.is(b"mergeCell") => {
-                let reference = decoded_attr(&tag.node, b"ref")?.expect("admitted merge range");
-                merges.push(parse_range(&reference).expect("admitted merge coordinates"));
+                let range = decoded_attr(&tag.node, b"ref")?
+                    .as_deref()
+                    .and_then(parse_range)
+                    .ok_or_else(|| append_refusal(name))?;
+                merges.push(range);
             }
             _ => {}
         }
@@ -142,8 +145,20 @@ fn table_patches(
     let Some((range, replacement)) = append_range(&root, edits, last_row, merges)? else {
         return Ok(None);
     };
-    let mut patches = vec![(root.reference_span()?, replacement.as_bytes().to_vec())];
+    let patches = vec![(root.reference_span()?, replacement.as_bytes().to_vec())];
+    table_child_patches(&mut scan, range, &replacement, patches)
+}
+
+fn table_child_patches(
+    scan: &mut Tags<'_>,
+    range: CellRange,
+    replacement: &str,
+    mut patches: Patches,
+) -> Result<Option<Patches>, DesignerError> {
     while let Some(tag) = scan.next_within(1)? {
+        if tag.is(b"calculatedColumnFormula") || tag.is(b"sortState") {
+            return Ok(None);
+        }
         if tag.depth != 1 || !tag.is(b"autoFilter") {
             continue;
         }

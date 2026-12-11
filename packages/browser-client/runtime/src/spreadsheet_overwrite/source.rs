@@ -10,7 +10,7 @@ use crate::{
         FidelityCategory, FidelityFinding, SourceValue, archive, column_name,
         xlsx_cells::{nonplain_shared_strings, overwrite_scalar, source_sheet_paths},
     },
-    interop_document::InteropSheetMetadata,
+    interop_document::{InteropMetadata, InteropSheetMetadata},
 };
 
 use super::{finding, package_error, refusal};
@@ -128,8 +128,7 @@ impl Original {
         if edits.iter().all(SheetEdits::is_empty) {
             return Ok(None);
         }
-        self.write(runtime.profile, sheets, edits, Vec::new())
-            .map(Some)
+        self.write(runtime.profile, sheets, edits, None).map(Some)
     }
 
     fn plan_edits<'a>(
@@ -147,7 +146,7 @@ impl Original {
             ) else {
                 return Ok(None);
             };
-            if !changes.appended.is_empty() && !self.table_sheets[index] {
+            if !changes.appended.is_empty() {
                 self.check_summary_append(index, &sheet.name)?;
             }
             if changes.has_unsupported_values() {
@@ -177,20 +176,27 @@ impl Original {
         profile: SessionProfile,
         sheets: &[InteropSheetMetadata],
         edits: Vec<SheetEdits<'_>>,
-        added: Vec<(String, Vec<u8>)>,
+        added: Option<(&DesignerRuntime, &InteropMetadata)>,
     ) -> Result<(Vec<u8>, Vec<FidelityFinding>), DesignerError> {
         let working = profile == SessionProfile::WorkingSize;
         let parts = archive(&self.bytes, working).map_err(package_error)?;
         let (mut replacements, mut ledger) =
             self.scalar_replacements(&parts, working, sheets, edits)?;
-        let additions = if added.is_empty() {
-            Vec::new()
-        } else {
+        let additions = if let Some((runtime, metadata)) = added {
+            let additions = self.add_sheets(runtime, metadata, &parts, &mut replacements)?;
             ledger.push(conversion(
                 WORKBOOK,
                 "Appended worksheets to the original XLSX package.",
             ));
-            xml::register_sheets(&parts, &mut replacements, added)?
+            if replacements.contains_key(xml::STYLES) {
+                ledger.push(conversion(
+                    xml::STYLES,
+                    "Appended a General cell format for added worksheets.",
+                ));
+            }
+            additions
+        } else {
+            Vec::new()
         };
         let bytes = replace_parts(&self.bytes, replacements, additions)?;
         archive(&bytes, working).map_err(package_error)?;
@@ -228,7 +234,7 @@ impl Original {
                 let (target, bytes) =
                     xml::table::append(parts, path, &sheet.name, &edits, working)?;
                 replacements.insert(target, bytes);
-                table_sheet = Some(path.as_str());
+                table_sheet = (self.paths.len() == 1).then_some(path.as_str());
             }
             let (bytes, replaced_shared) =
                 xml::worksheet(&parts[path], &sheet.name, edits, &strings)?;
