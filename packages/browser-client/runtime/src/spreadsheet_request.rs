@@ -2,7 +2,7 @@
 use std::borrow::Cow;
 
 use serde::Deserialize;
-use tachiko_semantic_core::{DisplayNameFailure, display_name_failures};
+use tachiko_workspace_engine::{DisplayNameFailure, display_name_failures};
 
 use crate::interop_adapter::{
     ImportOptions, SourceWorkbook, native_tables_caseless_key, native_tables_trim_worksheet_name,

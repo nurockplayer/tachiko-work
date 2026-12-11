@@ -6,6 +6,7 @@ use super::{
 use crate::host_bridge::DesignerHost;
 use crate::interop_adapter::{ImportOptions, SourceValue, export_xlsx, import_csv, import_xlsx};
 use serde_json::{Value, json};
+use tachiko_workspace_engine::{DisplayNameFailure, display_name_failures};
 
 fn spreadsheet(host: &mut DesignerHost, request: &Value, source: &[u8]) -> (Value, Vec<u8>) {
     let request = serde_json::to_vec(request).unwrap();
@@ -148,7 +149,7 @@ fn csv_worksheet_name_sanitizes_forbidden_display_name_scalars() {
         let payload = &imported["response"]["payload"];
         let name = payload["metadata"]["sheets"][0]["name"].as_str().unwrap();
         assert_eq!(name, expected);
-        assert!(tachiko_semantic_core::display_name_failures(name).is_empty());
+        assert_eq!(display_name_failures(name), [] as [DisplayNameFailure; 0]);
     }
     tachiko_designer_project_close();
 }
