@@ -147,7 +147,7 @@ impl Original {
             ) else {
                 return Ok(None);
             };
-            if !changes.appended.is_empty() && !self.table_sheets[index] {
+            if !changes.appended.is_empty() {
                 self.check_summary_append(index, &sheet.name)?;
             }
             if changes.has_unsupported_values() {
@@ -228,7 +228,7 @@ impl Original {
                 let (target, bytes) =
                     xml::table::append(parts, path, &sheet.name, &edits, working)?;
                 replacements.insert(target, bytes);
-                table_sheet = Some(path.as_str());
+                table_sheet = (self.paths.len() == 1).then_some(path.as_str());
             }
             let (bytes, replaced_shared) =
                 xml::worksheet(&parts[path], &sheet.name, edits, &strings)?;
