@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use tachiko_semantic_core::{
     ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate, CriterionCell,
@@ -16,6 +17,9 @@ use super::conditional::{ConditionalCriteria, reduce};
 use super::{
     Evaluation, bypass_caches, criterion_cell, lookup_key, merge_ids, record_row, record_walk,
 };
+
+#[cfg(test)]
+mod tests;
 
 /// One pass's read of one column, in entity order.
 pub(super) struct ColumnValues {
@@ -59,9 +63,39 @@ type LookupScope = (ColumnRef, Option<(u32, u32)>);
 
 #[derive(Default)]
 struct LookupColumn {
-    index: Option<BTreeMap<CriterionKey, EntityId>>,
+    index: Option<LookupIndex>,
     first_error: Option<Result<(), FieldRef>>,
     first_failed: Option<Result<(), FieldRef>>,
+}
+
+#[derive(Default)]
+pub(super) struct LookupIndex {
+    text: BTreeMap<Rc<str>, EntityId>,
+    other: BTreeMap<CriterionKey, EntityId>,
+}
+
+impl LookupIndex {
+    fn insert(&mut self, key: CriterionKey, id: &EntityId, text_keys: &mut BTreeSet<Rc<str>>) {
+        if let CriterionKey::Text(text) = key {
+            let shared = if let Some(shared) = text_keys.get(text.as_str()) {
+                Rc::clone(shared)
+            } else {
+                let shared = Rc::from(text);
+                text_keys.insert(Rc::clone(&shared));
+                shared
+            };
+            self.text.entry(shared).or_insert_with(|| id.clone());
+        } else {
+            self.other.entry(key).or_insert_with(|| id.clone());
+        }
+    }
+
+    pub(super) fn get(&self, key: &CriterionKey) -> Option<&EntityId> {
+        match key {
+            CriterionKey::Text(text) => self.text.get(text.as_str()),
+            _ => self.other.get(key),
+        }
+    }
 }
 
 impl AggregateKey {
@@ -87,6 +121,7 @@ pub(crate) struct ColumnCache {
     indexes: BTreeMap<ColumnRef, CriterionIndex>,
     conditionals: BTreeMap<ConditionalKey, Result<Number, CalculationFailure>>,
     lookup_columns: BTreeMap<LookupScope, LookupColumn>,
+    lookup_text_keys: BTreeMap<ColumnRef, BTreeSet<Rc<str>>>,
 }
 
 impl ColumnCache {
@@ -133,16 +168,17 @@ impl ColumnCache {
         values: &impl ValueStore,
         column: &ColumnRef,
         rows: Option<(u32, u32)>,
-    ) -> (&BTreeMap<CriterionKey, EntityId>, Option<&FieldRef>) {
+    ) -> (&LookupIndex, Option<&FieldRef>) {
         let entry = self
             .lookup_columns
             .entry((column.clone(), rows))
             .or_default();
         let index = entry.index.get_or_insert_with(|| {
-            let mut index = BTreeMap::new();
+            let mut index = LookupIndex::default();
+            let text_keys = self.lookup_text_keys.entry(column.clone()).or_default();
             let add = |(id, entity): (&EntityId, &Entity)| {
                 if let Some(key) = lookup_key::cell_key(id, entity, column, values)? {
-                    index.entry(key).or_insert_with(|| id.clone());
+                    index.insert(key, id, text_keys);
                 }
                 Ok(())
             };
