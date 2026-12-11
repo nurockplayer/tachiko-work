@@ -51,7 +51,7 @@ fn candidate(
         selection,
         occurrence_id,
         DesignerRuntime::from_document_working_size,
-        ImportAdmission {
+        &ImportAdmission {
             working: true,
             source_admitted,
             worksheet_name,

@@ -1013,7 +1013,7 @@ pub(crate) fn import_workbook_candidate(
         selection,
         occurrence_id,
         DesignerRuntime::from_document,
-        ImportAdmission {
+        &ImportAdmission {
             working: false,
             source_admitted: false,
             worksheet_name,
@@ -1085,7 +1085,7 @@ fn import_workbook_document(
     selection: &ImportSelection,
     occurrence_id: &str,
     admit: fn(Document, &str) -> Result<DesignerRuntime, DesignerError>,
-    admission: ImportAdmission<'_>,
+    admission: &ImportAdmission<'_>,
 ) -> Result<
     (
         DesignerRuntime,
