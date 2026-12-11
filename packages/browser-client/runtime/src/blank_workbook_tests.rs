@@ -696,17 +696,13 @@ fn copy_at(
     column: usize,
 ) -> Result<DesignerResponse, crate::DesignerError> {
     let table = window(runtime);
-    let request = serde_json::from_value(serde_json::json!({
-        "type": "copy_formula_at",
-        "expected_revision": runtime.current_revision(),
-        "collection": "sheet",
-        "source": grid_field(&table, 2, 3).target,
-        "row": row,
-        "column": column,
-        "fixed_references": [],
-        "relative_rows": true,
-        "relative_columns": true,
-    }))
+    let request = serde_json::from_str(&format!(
+        r#"{{"type":"copy_formula_at","expected_revision":{},"collection":"sheet",
+        "source":{},"row":{row},"column":{column},"fixed_references":[],
+        "relative_rows":true,"relative_columns":true}}"#,
+        serde_json::to_string(runtime.current_revision()).unwrap(),
+        serde_json::to_string(&grid_field(&table, 2, 3).target).unwrap(),
+    ))
     .expect("positional copy request is supported");
     runtime.handle(request)
 }
