@@ -6,6 +6,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 - Extend Excel tables and their filters when rows are appended directly below
   a table without totals and the XLSX is saved in place (#1158).
+- Reject shifted nonnumeric dependencies when copying formulas into
+  unallocated cells (#1333).
 - Report a positional-order conflict when one branch changes row order and the
   other adds or edits a finite lookup against that order (#1258).
 - Name imported CSV worksheets from an explicit name or the source filename
