@@ -71,7 +71,7 @@ impl Original {
     ) -> Result<Vec<(String, Vec<u8>)>, DesignerError> {
         let working = runtime.profile == SessionProfile::WorkingSize;
         let (style, append) = added_worksheet_style(parts, working).map_err(style_refusal)?;
-        if append {
+        if let Some(normal) = append {
             for path in &self.paths {
                 if xml::uses_cell_style(&parts[path], style).map_err(style_refusal)? {
                     return Err(style_refusal(
@@ -79,8 +79,8 @@ impl Original {
                     ));
                 }
             }
-            let updated =
-                xml::append_general_style(&parts[xml::STYLES], style).map_err(style_refusal)?;
+            let updated = xml::append_general_style(&parts[xml::STYLES], style, normal)
+                .map_err(style_refusal)?;
             replacements.insert(xml::STYLES, updated);
         }
         let sheets = runtime
