@@ -176,32 +176,51 @@ fn split_currency_locale(content: &str) -> (&str, Option<&str>) {
         .map_or((content, None), |(symbol, lcid)| (symbol, Some(lcid)))
 }
 
-/// The Issue's symbol table, then the closed ISO-code list.
+/// The Issue's symbol tables, then the closed ISO-code list.
 fn currency_code(symbol: &str, lcid: Option<&str>) -> Option<&'static str> {
-    let matches_lcid = |value: &str| lcid.is_some_and(|lcid| lcid.eq_ignore_ascii_case(value));
+    const LCID_CURRENCIES: [(&str, &str, &str); 8] = [
+        ("$", "409", "USD"),
+        ("$", "404", "TWD"),
+        ("$", "C04", "HKD"),
+        ("$", "1004", "SGD"),
+        ("$", "C09", "AUD"),
+        ("$", "1009", "CAD"),
+        ("¥", "411", "JPY"),
+        ("¥", "804", "CNY"),
+    ];
+    const LITERAL_CURRENCIES: [(&str, &str); 9] = [
+        ("US$", "USD"),
+        ("NT$", "TWD"),
+        ("HK$", "HKD"),
+        ("A$", "AUD"),
+        ("C$", "CAD"),
+        ("€", "EUR"),
+        ("£", "GBP"),
+        ("₩", "KRW"),
+        ("₹", "INR"),
+    ];
+
     match symbol {
         "$" if lcid.is_none() => Some("USD"),
-        "$" if matches_lcid("409") => Some("USD"),
-        "$" if matches_lcid("404") => Some("TWD"),
-        "$" if matches_lcid("C04") => Some("HKD"),
-        "$" if matches_lcid("1004") => Some("SGD"),
-        "$" if matches_lcid("C09") => Some("AUD"),
-        "$" if matches_lcid("1009") => Some("CAD"),
-        "¥" | "￥" if matches_lcid("411") => Some("JPY"),
-        "¥" | "￥" if matches_lcid("804") => Some("CNY"),
-        "$" | "¥" | "￥" => None,
-        "US$" => Some("USD"),
-        "NT$" => Some("TWD"),
-        "HK$" => Some("HKD"),
-        "A$" => Some("AUD"),
-        "C$" => Some("CAD"),
-        "€" => Some("EUR"),
-        "£" => Some("GBP"),
-        "₩" => Some("KRW"),
-        "₹" => Some("INR"),
-        code => crate::CURRENCY_CODES
+        "$" | "¥" | "￥" => {
+            let lcid = lcid?;
+            let symbol = if symbol == "￥" { "¥" } else { symbol };
+            LCID_CURRENCIES
+                .into_iter()
+                .find(|(currency_symbol, currency_lcid, _)| {
+                    *currency_symbol == symbol && lcid.eq_ignore_ascii_case(currency_lcid)
+                })
+                .map(|(_, _, code)| code)
+        }
+        _ => LITERAL_CURRENCIES
             .into_iter()
-            .find(|known| *known == code),
+            .find(|(literal, _)| *literal == symbol)
+            .map(|(_, code)| code)
+            .or_else(|| {
+                crate::CURRENCY_CODES
+                    .into_iter()
+                    .find(|known| *known == symbol)
+            }),
     }
 }
 
