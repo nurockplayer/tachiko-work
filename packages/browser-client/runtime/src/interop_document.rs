@@ -14,7 +14,7 @@ mod working_import;
 pub(crate) use formula_cells::render_expression;
 use formula_cells::{
     FormulaOutput, copy_non_reference_token, direct_reference, export_column_aggregate,
-    export_formula_cell, guarded_present, prepare_import_formulas,
+    export_formula_cell, guarded_present, prepare_import,
 };
 pub(crate) use formula_cells::{export_calculated_scalar, formula_string_length};
 pub(super) use formula_cells::{
@@ -1199,7 +1199,7 @@ fn import_workbook_document(
         };
         pending.insert(target, (source, references, (sheet_index, row, column)));
     }
-    let (maps, order) = prepare_import_formulas(&mut document, &metadata, &pending, &mut ledger)?;
+    let (maps, order) = prepare_import(&mut document, workbook, &metadata, &pending, &mut ledger)?;
     // Binding only replaces field values, so one index serves every formula.
     let index = AddressIndex::build(&document)
         .map_err(|error| tracker_error(&format!("workbook addresses do not resolve: {error}")))?;

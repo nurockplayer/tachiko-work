@@ -125,6 +125,74 @@ fn xlsx_reexports_typed_reference_errors_through_number_formula_dependencies() {
 }
 
 #[test]
+fn xlsx_untaken_reference_error_branch_preserves_live_number_lookup() {
+    use tachiko_designer_runtime::{
+        DesignerRequest, DesignerResponse, FieldTarget, ScalarEditInput,
+    };
+
+    let mut source = import_csv(
+        b"A,B,C,D,E\n1,10,0,1,10\n2,20,,,\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let sheet = &mut source.sheets[0];
+    sheet.name = "Sheet1".into();
+    let rows = &mut sheet.rows;
+    number_cells(&mut rows[0]);
+    number_cells(&mut rows[1][..2]);
+    rows[0][2].formula = Some("=#REF!+1".into());
+    rows[0][3].formula = Some("=IF(A2>0,A2,C2)".into());
+    rows[0][4].formula = Some("=VLOOKUP(D2,A2:B3,2,FALSE)".into());
+    let bytes = mutate(
+        &export_xlsx(&source).unwrap(),
+        "xl/worksheets/sheet1.xml",
+        |xml| {
+            xml.replace(
+                r#"<c r="C2" s="0" t="n"><f>#REF!+1</f><v>0</v></c>"#,
+                r#"<c r="C2" s="0" t="e"><f>#REF!+1</f><v>#REF!</v></c>"#,
+            )
+        },
+    );
+    let workbook = import_xlsx(&bytes).unwrap();
+    let selection = ImportSelection {
+        column_types: vec![vec![ImportFieldType::Number; 5]],
+        extra_columns: vec![vec![]],
+    };
+    let (mut runtime, imported) = import_workbook(
+        &workbook,
+        &selection,
+        "00000000-0000-4000-8000-000000001088",
+    )
+    .unwrap();
+    assert_eq!(imported.opened.table.columns[3].field_type, "number");
+
+    let sheet = &imported.metadata.sheets[0];
+    let DesignerResponse::Published(published) = runtime
+        .handle(DesignerRequest::EditScalar {
+            expected_revision: "resident/0".into(),
+            target: FieldTarget {
+                entity: sheet.rows[0].entity_id.clone(),
+                field: sheet.columns[1].field_id.clone(),
+            },
+            input: ScalarEditInput::Number { input: "15".into() },
+        })
+        .unwrap()
+    else {
+        panic!("numeric edit publishes");
+    };
+    let exported = runtime
+        .export_workbook(&published.resulting_revision, &imported.metadata)
+        .unwrap();
+    let reopened = import_xlsx(&export_xlsx(&exported).unwrap()).unwrap();
+    let cell = &reopened.sheets[0].rows[0][4];
+    assert_eq!(cell.value, SourceValue::Number { value: 15.0 });
+    assert_eq!(
+        cell.formula.as_deref(),
+        Some("INDEX('Sheet1'!$B$2:$B$3,MATCH(IF(ISBLANK(D2),1/0,D2),'Sheet1'!$A$2:$A$3,0))")
+    );
+}
+
+#[test]
 fn timesheet_import_keeps_elapsed_format_and_binds_excel_arithmetic() {
     let source = import_xlsx(&timesheet_xlsx()).unwrap();
     assert!(
