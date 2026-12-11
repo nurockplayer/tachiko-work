@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Replace forbidden characters in imported CSV worksheet names with underscores
+  so filenames and explicit names no longer prevent those CSV files from opening (#1338).
 - Name imported CSV worksheets from an explicit name or the source filename
   when the caller supplies one (#1154).
 - Save added worksheets in place in an opened XLSX while preserving untouched
