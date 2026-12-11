@@ -79,7 +79,6 @@ depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_output_for
 depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_text_capacity	5
 depth	packages/browser-client/runtime/src/interop_adapter.rs	validate_xlsx_compatibility	4
 file	packages/browser-client/runtime/src/interop_adapter.rs		5992
-inline-test	packages/browser-client/runtime/src/interop_adapter.rs	capacity_proof_tests[cfg(test)]	309
 inline-test	packages/browser-client/runtime/src/interop_adapter.rs	native_tables_output_tests[cfg(test)]	988
 pub	packages/browser-client/runtime/src/interop_adapter.rs		81
 reason	packages/browser-client/runtime/src/interop_adapter.rs	CellStyle allow(clippy::struct_excessive_bools)	1
