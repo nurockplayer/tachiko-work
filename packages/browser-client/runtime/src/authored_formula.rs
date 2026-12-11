@@ -386,6 +386,9 @@ impl DesignerRuntime {
             .ok_or_else(|| refusal(A1RefusalCode::InvalidGeometry))?
             .schema;
         let text = input.text.strip_prefix('=').unwrap_or(&input.text);
+        if text.len() > 4096 {
+            return Err(mismatch());
+        }
         let expression = bound_grid_expression(
             document,
             (collection.as_str(), &target),
