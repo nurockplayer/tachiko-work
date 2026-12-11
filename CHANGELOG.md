@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Open XLSX formulas that use static workbook names as live references and
+  disclose unused or unrepresentable names (#1318).
 - Restore stored authored formula text when undoing a cell clear, row
   insertion, or table deletion. Document merge preserves the stored text for
   the selected formula (#1259).
