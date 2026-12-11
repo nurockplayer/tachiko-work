@@ -6,6 +6,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 - Extend Excel tables and their filters when rows are appended directly below
   a table without totals and the XLSX is saved in place (#1158).
+- Name imported CSV worksheets from an explicit name or the source filename
+  when the caller supplies one (#1154).
 - Save added worksheets in place in an opened XLSX while preserving untouched
   package parts (#1152).
 - Open XLSX formulas that use static workbook names as live references and

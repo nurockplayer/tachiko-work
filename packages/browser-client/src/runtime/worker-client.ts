@@ -132,24 +132,32 @@ export class WorkerDesignerClient implements DesignerClient {
 
   async importSpreadsheet(bytes: ArrayBuffer, format: SpreadsheetFormat, csvOptions: ImportOptions, selection: ImportSelection, validate?: (candidate: ImportedProjection) => void): Promise<ImportedProjection> {
     const occurrence_id = freshOccurrenceId();
-    const operation = {type: "import" as const, format, csv_options: csvOptions, selection, occurrence_id, install: false};
-    const preview = await this.#spreadsheet(operation, bytes);
+    // Read the selection at each phase: validate may change it before install.
+    const operation = (install: boolean) => {
+      const {worksheet_name, source_filename, ...columns} = selection;
+      return {type: "import" as const, format, csv_options: csvOptions, selection: columns, worksheet_name, source_filename, occurrence_id, install};
+    };
+    const preview = await this.#spreadsheet(operation(false), bytes);
     if (preview.status !== "ok") throw new Error("Expected spreadsheet import preview.");
     const candidate = expectResponse("imported", preview.response);
     validate?.(candidate);
-    const reply = await this.#spreadsheet({...operation, install: true}, bytes);
+    const reply = await this.#spreadsheet(operation(true), bytes);
     if (reply.status !== "ok") throw new Error("Expected spreadsheet import.");
     return expectResponse("imported", reply.response);
   }
 
   async importSpreadsheetWorkingSize(bytes: ArrayBuffer, format: SpreadsheetFormat, csvOptions: ImportOptions, selection: ImportSelection, validate?: (candidate: ImportedWindowProjection) => void): Promise<ImportedWindowProjection> {
     const occurrence_id = freshOccurrenceId();
-    const operation = {type: "import" as const, format, csv_options: csvOptions, selection, occurrence_id, install: false, profile: "working_size" as const};
-    const preview = await this.#spreadsheet(operation, bytes);
+    // Read the selection at each phase: validate may change it before install.
+    const operation = (install: boolean) => {
+      const {worksheet_name, source_filename, ...columns} = selection;
+      return {type: "import" as const, format, csv_options: csvOptions, selection: columns, worksheet_name, source_filename, occurrence_id, install, profile: "working_size" as const};
+    };
+    const preview = await this.#spreadsheet(operation(false), bytes);
     if (preview.status !== "ok") throw new Error("Expected spreadsheet import preview.");
     const candidate = expectResponse("imported_window", preview.response);
     validate?.(candidate);
-    const reply = await this.#spreadsheet({...operation, install: true}, bytes);
+    const reply = await this.#spreadsheet(operation(true), bytes);
     if (reply.status !== "ok") throw new Error("Expected spreadsheet import.");
     return expectResponse("imported_window", reply.response);
   }
