@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
-use tachiko_semantic_core::{ColumnRef, Document, Expression, FieldRef, SchemaId, Value};
+use tachiko_semantic_core::{
+    ColumnRef, Document, EntityId, Expression, FieldRef, SchemaId, Value, compare_row_order,
+};
 
 use super::{ConflictFacetV2, MergeConflictV2, MergeValueV2};
 use crate::{ConflictKind, ConflictTarget};
@@ -43,7 +45,13 @@ fn conflicting_fields(
                 continue;
             };
             let target = FieldRef::new(row.id.clone(), field.clone());
-            if changes_range_in(expression, value_at(base, &target), &changed) {
+            let prior = match value_at(base, &target) {
+                Some(Value::Formula(prior)) => Some(prior),
+                _ => None,
+            };
+            if adds_range_aggregate(expression, prior, &changed)
+                || edits_reordered_lookup(expression, prior, [base, order, formula])
+            {
                 fields.insert((target, row.schema.clone()));
             }
         }
@@ -51,86 +59,85 @@ fn conflicting_fields(
     fields
 }
 
-fn changes_range_in(
+fn adds_range_aggregate(
     expression: &Expression,
-    prior: Option<&Value>,
+    prior: Option<&Expression>,
     changed: &BTreeSet<&SchemaId>,
 ) -> bool {
-    let prior = match prior {
-        Some(Value::Formula(expression)) => positional_uses(expression),
-        _ => Vec::new(),
-    };
-    positional_uses(expression)
+    let prior = prior.map(range_aggregates).unwrap_or_default();
+    range_aggregates(expression)
         .into_iter()
         .any(|usage| changed.contains(usage.0) && !prior.contains(&usage))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Argument<'a> {
-    Operand(usize),
-    Criterion(usize, &'a ColumnRef),
-}
-
-type PositionalUse<'a> = (&'a SchemaId, &'a Expression, Option<Vec<Argument<'a>>>);
-
-fn positional_uses(expression: &Expression) -> Vec<PositionalUse<'_>> {
-    let mut uses = Vec::new();
-    let mut pending = vec![(expression, Vec::new())];
-    while let Some((node, path)) = pending.pop() {
-        if let Some(operand) = arithmetic_operand(node) {
-            pending.push((operand, path));
-            continue;
-        }
-        pending.extend(arguments(node).into_iter().map(|(argument, child)| {
-            let mut child_path = path.clone();
-            child_path.push(argument);
-            (child, child_path)
-        }));
-        match node {
-            Expression::RangeAggregate { column, .. } => uses.push((&column.schema, node, None)),
-            Expression::Lookup {
-                key_column: column,
-                rows: Some(_),
-                ..
-            } => uses.push((&column.schema, node, Some(path))),
-            _ => {}
-        }
-    }
-    uses
-}
-
-fn arithmetic_operand(node: &Expression) -> Option<&Expression> {
-    // An arithmetic wrapper with a literal has only one operand that can contain lookups.
-    match node {
-        Expression::Add { left, right }
-        | Expression::Subtract { left, right }
-        | Expression::Multiply { left, right }
-        | Expression::Divide { left, right } => match (left.as_ref(), right.as_ref()) {
-            (Expression::Number(_), operand) | (operand, Expression::Number(_)) => Some(operand),
+fn range_aggregates(expression: &Expression) -> Vec<(&SchemaId, &Expression)> {
+    nodes(expression)
+        .filter_map(|node| match node {
+            Expression::RangeAggregate { column, .. } => Some((&column.schema, node)),
             _ => None,
-        },
-        _ => None,
-    }
+        })
+        .collect()
 }
 
-fn arguments(node: &Expression) -> Vec<(Argument<'_>, &Expression)> {
-    if let Expression::ColumnConditional { criteria, .. } = node {
-        return criteria
-            .iter()
-            .enumerate()
-            .filter_map(|(index, criterion)| {
-                criterion
-                    .value
-                    .as_deref()
-                    .map(|value| (Argument::Criterion(index, &criterion.column), value))
-            })
-            .collect();
+/// An edited formula reads a finite lookup span whose rows the other branch reordered.
+///
+/// Lookup identity across a formula edit is not tracked: any edit to a formula that reads a
+/// finite span conflicts with a concurrent order change inside that span, so a merge never
+/// combines the edit with rows the edit was not written against.
+fn edits_reordered_lookup(
+    expression: &Expression,
+    prior: Option<&Expression>,
+    [base, order, formula]: [&Document; 3],
+) -> bool {
+    if prior == Some(expression) {
+        return false;
     }
-    node.children()
-        .into_iter()
-        .enumerate()
-        .map(|(index, child)| (Argument::Operand(index), child))
+    finite_lookups(expression).any(|(column, first, last)| {
+        let after = span_rows(order, column, first, last);
+        after != span_rows(base, column, first, last)
+            && after != span_rows(formula, column, first, last)
+    })
+}
+
+fn finite_lookups(expression: &Expression) -> impl Iterator<Item = (&ColumnRef, u32, u32)> {
+    nodes(expression).filter_map(|node| match node {
+        Expression::Lookup {
+            key_column,
+            rows: Some((first, last)),
+            ..
+        } => Some((key_column, *first, *last)),
+        _ => None,
+    })
+}
+
+fn span_rows<'a>(
+    document: &'a Document,
+    column: &ColumnRef,
+    first: u32,
+    last: u32,
+) -> Vec<&'a EntityId> {
+    let mut rows = document
+        .entities
+        .values()
+        .filter(|row| row.schema == column.schema)
+        .collect::<Vec<_>>();
+    rows.sort_unstable_by(|left, right| compare_row_order(left, right));
+    let first = usize::try_from(first.saturating_sub(1)).unwrap_or(usize::MAX);
+    let last = usize::try_from(last).unwrap_or(usize::MAX);
+    rows.into_iter()
+        .take(last)
+        .skip(first)
+        .map(|row| &row.id)
         .collect()
+}
+
+fn nodes(expression: &Expression) -> impl Iterator<Item = &Expression> {
+    let mut pending = vec![expression];
+    std::iter::from_fn(move || {
+        let node = pending.pop()?;
+        pending.extend(node.children());
+        Some(node)
+    })
 }
 
 fn changed_row_facts<'a>(
