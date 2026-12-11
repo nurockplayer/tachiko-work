@@ -67,8 +67,8 @@ impl FormulaUpdateCommand {
 }
 
 impl SemanticCommand {
-    /// Host-history only: append after the commands that restore the original
-    /// formula and layout. The expression and A1 text come from that revision.
+    /// Attach host-verified A1 text after the commands that establish the
+    /// formula and its layout. The expression must match the final cell.
     #[must_use]
     pub fn restore_authored_formula(field: FieldRef, expression: Expression, text: String) -> Self {
         Self::FormulaRestore(FormulaRestoreCommand {
