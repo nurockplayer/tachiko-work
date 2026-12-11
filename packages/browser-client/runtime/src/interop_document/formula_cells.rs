@@ -272,7 +272,9 @@ fn reference_error_cells<'a>(
             super::super::interop_adapter::column_name(*column),
             sheet.layout.rows_above_header as usize + usize::from(sheet.has_header) + row + 1
         );
-        bind_import_formula(
+        // Only the real import may refuse a workbook: a bind that fails here
+        // can be caused by the probe's temporary Auto types alone.
+        let _ = bind_import_formula(
             &mut probe,
             &index,
             target,
@@ -281,7 +283,7 @@ fn reference_error_cells<'a>(
             &location,
             &maps,
             &mut ledger,
-        )?;
+        );
     }
     let (calculation, _) = RetainedCalculationState::rebuild(&probe);
     Ok(candidates
