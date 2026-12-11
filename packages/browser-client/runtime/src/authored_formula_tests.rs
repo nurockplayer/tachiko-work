@@ -111,7 +111,9 @@ fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
         CellStyle, SourceCell, SourceColumn, SourceLayout, SourceSheet, SourceValue,
         SourceWorkbook, export_xlsx, import_xlsx,
     };
-    use crate::{ImportFieldType, ImportSelection, import_workbook};
+    use crate::{
+        CalculationProjection, ImportFieldType, ImportSelection, RowInitializer, import_workbook,
+    };
     use tachiko_workspace_engine::{Expression, FieldRef, Value};
 
     let number = |value, formula: Option<&str>| SourceCell {
@@ -136,7 +138,7 @@ fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
                 vec![
                     number(3.0, None),
                     number(30.0, None),
-                    number(20.0, Some("=VLOOKUP(2,A2:B4,2,FALSE)")),
+                    number(42.0, Some("=XLOOKUP(999,A2:A4,B2:B4,42)")),
                 ],
             ],
             layout: SourceLayout::default(),
@@ -177,6 +179,39 @@ fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
         document.authored_formula(&target),
         displayed.strip_prefix('=')
     );
+
+    let revision = grid.runtime.current_revision().to_owned();
+    grid.runtime
+        .insert_row(
+            (None, 1),
+            &revision,
+            &grid.collection,
+            &[
+                RowInitializer {
+                    field: input.geometry.columns[0].clone(),
+                    input: ScalarEditInput::Number {
+                        input: "999".into(),
+                    },
+                },
+                RowInitializer {
+                    field: input.geometry.columns[1].clone(),
+                    input: ScalarEditInput::Number { input: "47".into() },
+                },
+            ],
+        )
+        .unwrap();
+    let field = FieldTarget {
+        entity: target.entity.to_string(),
+        field: target.field.to_string(),
+    };
+    let query = grid
+        .runtime
+        .query_fields(grid.runtime.current_revision(), &[field])
+        .unwrap();
+    assert!(matches!(
+        query.fields[0].calculated,
+        Some(CalculationProjection::Value { value: 42.0, .. })
+    ));
 }
 
 #[test]
