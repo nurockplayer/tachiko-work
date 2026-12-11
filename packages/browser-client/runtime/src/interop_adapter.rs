@@ -1985,7 +1985,7 @@ pub(crate) fn import_csv_profile(
 }
 
 pub(crate) mod xlsx_cells;
-mod xlsx_source_parts;
+pub(crate) mod xlsx_source_parts;
 mod xml_tree;
 use xml_tree::{Xml, attach_xml, restore_xml_bindings};
 
@@ -3741,7 +3741,7 @@ pub(crate) fn import_xlsx_profile(
                             "TRUE()/FALSE() converted to Boolean",
                             false,
                         ));
-                    } else if f.text.contains('[')
+                    } else if xlsx_cells::external_reference(&f.text)
                         || f.text
                             .as_bytes()
                             .windows(4)
@@ -3755,9 +3755,9 @@ pub(crate) fn import_xlsx_profile(
                             true,
                         ));
                         value = SourceValue::Empty;
-                    } else if unsupported_formula_function(
+                    } else if xlsx_cells::formula_needs_cache(
+                        &f.text,
                         source.as_deref().unwrap_or(&f.text),
-                        true,
                     ) {
                         keep_cached_value(&mut value, &mut source, &location(), &mut ledger, None);
                     }

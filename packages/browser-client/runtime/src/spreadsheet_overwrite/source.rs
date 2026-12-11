@@ -147,10 +147,13 @@ impl Original {
             ) else {
                 return Ok(None);
             };
-            if !changes.appended.is_empty() {
-                self.check_append(index, &sheet.name)?;
+            if !changes.appended.is_empty() && !self.table_sheets[index] {
+                self.check_summary_append(index, &sheet.name)?;
             }
             if changes.has_unsupported_values() {
+                if self.table_sheets[index] && !changes.appended.is_empty() {
+                    return Err(xml::table::append_refusal(&sheet.name));
+                }
                 return Ok(None);
             }
             edits.push(changes);
@@ -158,14 +161,7 @@ impl Original {
         Ok(Some(edits))
     }
 
-    fn check_append(&self, index: usize, sheet_name: &str) -> Result<(), DesignerError> {
-        if self.table_sheets[index] {
-            return Err(refusal(vec![finding(
-                "xlsx_source_table_append",
-                sheet_name,
-                "Appending rows here would leave the original Excel table range unchanged. Use Save a copy to keep the new rows.",
-            )]));
-        }
+    fn check_summary_append(&self, index: usize, sheet_name: &str) -> Result<(), DesignerError> {
         if let Some(row) = self.summary_rows[index] {
             return Err(refusal(vec![finding(
                 "xlsx_source_summary_append",
@@ -203,7 +199,7 @@ impl Original {
 
     fn scalar_replacements<'a>(
         &'a self,
-        parts: &BTreeMap<String, Vec<u8>>,
+        parts: &'a BTreeMap<String, Vec<u8>>,
         working: bool,
         sheets: &[InteropSheetMetadata],
         edits: Vec<SheetEdits<'_>>,
@@ -214,40 +210,72 @@ impl Original {
             return Ok((replacements, ledger));
         }
         let mut changed_strings = false;
+        let mut table_sheet = None;
         let strings = parts
             .get(STRINGS)
             .map(|bytes| nonplain_shared_strings(bytes, working))
             .transpose()
             .map_err(package_error)?
             .unwrap_or_default();
-        for ((sheet, path), edits) in sheets
+        for (index, ((sheet, path), edits)) in sheets
             .iter()
             .zip(&self.paths)
             .zip(edits)
-            .filter(|(_, edits)| !edits.is_empty())
+            .enumerate()
+            .filter(|(_, (_, edits))| !edits.is_empty())
         {
+            if self.table_sheets[index] && !edits.appended.is_empty() {
+                let (target, bytes) =
+                    xml::table::append(parts, path, &sheet.name, &edits, working)?;
+                replacements.insert(target, bytes);
+                table_sheet = Some(path.as_str());
+            }
             let (bytes, replaced_shared) =
                 xml::worksheet(&parts[path], &sheet.name, edits, &strings)?;
             replacements.insert(path.as_str(), bytes);
             changed_strings |= replaced_shared;
         }
         if changed_strings {
-            if let Some(bytes) = xml::remove_string_counts(&parts[STRINGS])? {
-                replacements.insert(STRINGS, bytes);
-                ledger.push(conversion(STRINGS, "Removed optional shared-string counts after editing a shared-string cell. Existing string entries were preserved."));
-            }
+            replace_string_counts(parts, &mut replacements, &mut ledger)?;
         }
         if self.has_formulas {
-            if let Some(bytes) = xml::recalculate(&parts[WORKBOOK])? {
-                replacements.insert(WORKBOOK, bytes);
-                ledger.push(conversion(
-                    WORKBOOK,
-                    "Enabled full calculation on open so formula results can reflect the edits.",
-                ));
-            }
+            update_calculation(parts, &mut replacements, &mut ledger, table_sheet)?;
         }
         Ok((replacements, ledger))
     }
+}
+
+fn replace_string_counts(
+    parts: &BTreeMap<String, Vec<u8>>,
+    replacements: &mut Replacements<'_>,
+    ledger: &mut Vec<FidelityFinding>,
+) -> Result<(), DesignerError> {
+    if let Some(bytes) = xml::remove_string_counts(&parts[STRINGS])? {
+        replacements.insert(STRINGS, bytes);
+        ledger.push(conversion(STRINGS, "Removed optional shared-string counts after editing a shared-string cell. Existing string entries were preserved."));
+    }
+    Ok(())
+}
+
+fn update_calculation<'a>(
+    parts: &BTreeMap<String, Vec<u8>>,
+    replacements: &mut Replacements<'a>,
+    ledger: &mut Vec<FidelityFinding>,
+    table_sheet: Option<&'a str>,
+) -> Result<(), DesignerError> {
+    let Some(workbook) = xml::recalculate(&parts[WORKBOOK])? else {
+        return Ok(());
+    };
+    let (path, bytes) = match table_sheet {
+        Some(path) => (path, xml::recalculate_from_sheet(&replacements[path])?),
+        None => (WORKBOOK, workbook),
+    };
+    replacements.insert(path, bytes);
+    ledger.push(conversion(
+        path,
+        "Enabled full calculation on open so formula results can reflect the edits.",
+    ));
+    Ok(())
 }
 
 fn same_structure(before: &Document, after: &Document) -> bool {

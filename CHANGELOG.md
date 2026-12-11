@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Extend Excel tables and their filters when rows are appended directly below
+  a table without totals and the XLSX is saved in place (#1158).
 - Save added worksheets in place in an opened XLSX while preserving untouched
   package parts (#1152).
 - Open XLSX formulas that use static workbook names as live references and
