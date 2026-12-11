@@ -1,4 +1,6 @@
 //! Headerless grid creation and atomic positional writes.
+mod formula_copy;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::translate_a1::{bound_grid_expression, refusal};
@@ -78,28 +80,15 @@ impl DesignerRuntime {
         let last_row = row.saturating_add(rows.len() - 1);
         let last_column = column.saturating_add(rows[0].len() - 1);
         check_dimensions(self.profile, collection, last_row, last_column)?;
-        if self.row_serial > usize::MAX - self.row_identity_reserve() {
-            return Err(table_error("row identity allocation is exhausted"));
-        }
         let snapshot = self.session.export_snapshot();
         let document = snapshot.document();
         let schema_id = SchemaId::from(spec.summary.id.clone());
         let schema = &document.schemas[&schema_id];
-        let added = added_columns(
-            schema,
-            spec.columns.len(),
-            last_column,
-            self.proposal_serial,
-            &self.row_namespace,
-        )?;
-        let fields = paste_fields(&spec, schema, &added);
+        let mut allocation =
+            self.allocate_paste_positions(&spec, document, last_row, last_column)?;
+        let fields = paste_fields(&spec, schema, &allocation.columns);
         let mut plan = PasteCellPlan::default();
-        let mut row_ids = RowIds::new(&self.row_namespace, self.row_serial, "native_table_row");
-        let mut allocated = BTreeSet::new();
         let row_count = spec.entities.len();
-        let mut new_rows = (row_count..last_row)
-            .map(|_| native_table_row(document, &spec, &mut row_ids, &mut allocated))
-            .collect::<Result<Vec<_>, _>>()?;
         let command_context = PasteCommandContext {
             document,
             schema,
@@ -111,16 +100,56 @@ impl DesignerRuntime {
             fields: &fields,
             presentation: &self.presentation,
         };
-        plan.cells(context, CellPosition { row, column }, rows, &mut new_rows)?;
-        let commands = plan.into_commands(command_context, &added, new_rows, row_count)?;
+        plan.cells(
+            context,
+            CellPosition { row, column },
+            rows,
+            &mut allocation.rows,
+        )?;
+        let commands = plan.into_commands(
+            command_context,
+            &allocation.columns,
+            allocation.rows,
+            row_count,
+        )?;
         let publication = self.record_input_edit(
             expected,
             commands.forward,
             commands.inverse,
             commands.displays,
         )?;
-        self.row_serial = row_ids.serial();
+        self.row_serial = allocation.row_serial;
         Ok(publication)
+    }
+
+    fn allocate_paste_positions(
+        &self,
+        spec: &crate::CollectionSpec,
+        document: &crate::Document,
+        row: usize,
+        column: usize,
+    ) -> Result<PasteAllocation, DesignerError> {
+        if self.row_serial > usize::MAX - self.row_identity_reserve() {
+            return Err(table_error("row identity allocation is exhausted"));
+        }
+        let schema = &document.schemas[&SchemaId::from(spec.summary.id.clone())];
+        let columns = added_columns(
+            schema,
+            spec.columns.len(),
+            column,
+            self.proposal_serial,
+            &self.row_namespace,
+        )?;
+        let mut ids = RowIds::new(&self.row_namespace, self.row_serial, "native_table_row");
+        let mut allocated = BTreeSet::new();
+        let rows = (spec.entities.len()..row)
+            .map(|_| native_table_row(document, spec, &mut ids, &mut allocated))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(PasteAllocation {
+            columns,
+            rows,
+            row_serial: ids.serial(),
+        })
     }
 
     pub(super) fn write_cell_at(
@@ -223,6 +252,12 @@ fn paste_fields<'a>(
         .map(|column| &schema.fields[&column.id])
         .chain(added)
         .collect()
+}
+
+struct PasteAllocation {
+    columns: Vec<FieldDefinition>,
+    rows: Vec<crate::Entity>,
+    row_serial: usize,
 }
 
 #[derive(Clone, Copy)]
