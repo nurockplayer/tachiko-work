@@ -1,14 +1,50 @@
 use super::{
-    CellStyle, InteropError, MAX_DETECTED_ROWS_ABOVE_HEADER, MAX_NATIVE_TABLES_COLUMNS, Result,
-    SourceCell, SourceValue, Xml, cell_value, column_aggregate, coordinate, fail, numeric_column,
-    present, summary_cells, title_or_blank,
+    CellStyle, ImportOptions, InteropError, MAX_DETECTED_ROWS_ABOVE_HEADER,
+    MAX_NATIVE_TABLES_COLUMNS, Result, SourceCell, SourceSheet, SourceValue, Xml, cell_value,
+    column_aggregate, coordinate, fail, numeric_column, present, summary_cells, title_or_blank,
 };
 
-pub(super) fn rows_above_header(
+pub(super) fn detect_header(
+    options: &ImportOptions,
     rows: &[Vec<SourceCell>],
     width: usize,
-    merges: Option<&Xml>,
+    worksheet: &Xml,
 ) -> usize {
+    if options.header {
+        rows_above_header(rows, width, worksheet.child("mergeCells"))
+    } else {
+        0
+    }
+}
+
+pub(super) fn take_header(
+    options: &ImportOptions,
+    rows: &mut Vec<Vec<SourceCell>>,
+    width: usize,
+) -> Vec<SourceCell> {
+    if options.header {
+        rows.remove(0)
+    } else {
+        (1..=width)
+            .map(|column| SourceCell {
+                value: SourceValue::Text {
+                    value: format!("Column {column}"),
+                },
+                ..SourceCell::default()
+            })
+            .collect()
+    }
+}
+
+pub(super) fn detect_summary(options: &ImportOptions) -> bool {
+    options.header && !options.keep_summary_rows
+}
+
+pub(super) fn last_header_row(sheet: &SourceSheet) -> Option<usize> {
+    Some(usize::try_from(sheet.layout.rows_above_header).ok()? + usize::from(sheet.has_header))
+}
+
+fn rows_above_header(rows: &[Vec<SourceCell>], width: usize, merges: Option<&Xml>) -> usize {
     if width < 2 {
         return 0;
     }
@@ -26,7 +62,7 @@ pub(super) fn xlsx_attempted_data_rows(
     (data, merges): (&Xml, Option<&Xml>),
     header: Option<u32>,
     cell_format: (&[CellStyle], &[Result<String>], bool),
-    keep_summary: bool,
+    options: &ImportOptions,
 ) -> Result<usize> {
     let mut last = 0;
     let mut tail = None;
@@ -51,11 +87,17 @@ pub(super) fn xlsx_attempted_data_rows(
         return fail("Worksheet exceeds the bounded column count");
     }
     let above = header.map_or_else(
-        || refusal_rows_above_header(prefix, width, merges, cell_format),
+        || {
+            if options.header {
+                refusal_rows_above_header(prefix, width, merges, cell_format)
+            } else {
+                Ok(0)
+            }
+        },
         |row| Ok(usize::try_from(row).unwrap_or(usize::MAX).saturating_sub(1)),
     )?;
-    let attempted = last.saturating_sub(above + 1);
-    if keep_summary || attempted < 2 {
+    let attempted = last.saturating_sub(above + usize::from(options.header));
+    if !detect_summary(options) || attempted < 2 {
         return Ok(attempted);
     }
     let tail = tail.expect("the bounded refusal path has an excess row");

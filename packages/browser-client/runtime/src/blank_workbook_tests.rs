@@ -700,7 +700,7 @@ fn blank_a1_formula_writes_into_unallocated_c3_and_renders() {
                     header_row: 0,
                     rows: table.rows.into_iter().map(|row| row.id).collect(),
                     columns: table.columns.into_iter().map(|column| column.id).collect(),
-                    sheets: Default::default(),
+                    sheets: std::collections::BTreeMap::new(),
                 },
             },
         })
@@ -737,14 +737,16 @@ fn blank_a1_formula_paste_survives_native_and_xlsx_reopen() {
         &runtime, revision, "sheet", false,
     )
     .unwrap();
-    let source = crate::interop_adapter::import_xlsx_with(
+    let (source, _) = crate::interop_adapter::import_xlsx_profile(
         &xlsx,
         &crate::interop_adapter::ImportOptions {
             header: false,
             ..crate::interop_adapter::ImportOptions::default()
         },
+        true,
     )
     .unwrap();
+    assert!(!source.sheets[0].has_header);
     let selection = crate::ImportSelection {
         column_types: vec![vec![crate::ImportFieldType::Auto; 3]],
         extra_columns: vec![vec![]],
