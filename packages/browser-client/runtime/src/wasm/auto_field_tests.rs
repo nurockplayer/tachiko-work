@@ -22,6 +22,88 @@ fn ok(host: &mut DesignerHost, request: &Value) -> Value {
     reply["response"]["payload"].clone()
 }
 
+#[test]
+fn authored_formula_undo_round_trips_through_the_kit_abi() {
+    tachiko_designer_project_close();
+    let mut host = DesignerHost::new();
+    let opened = ok(
+        &mut host,
+        &json!({"type":"new_table", "occurrence_id":"00000000-0000-4000-8000-000000001259",
+            "name":"Grid", "columns":[{"name":"Input","field_type":"number","required":false},
+                {"name":"Result","field_type":"auto","required":false}]}),
+    );
+    let collection = &opened["table"]["collection"]["id"];
+    ok(
+        &mut host,
+        &json!({"type":"paste_cells_at", "expected_revision":"resident/0",
+            "collection":collection, "row":1, "column":1, "rows":[["2"],["3"]]}),
+    );
+    ok(
+        &mut host,
+        &json!({"type":"add_table", "expected_revision":"resident/1", "name":"Other",
+            "columns":[{"name":"Value","field_type":"number"}]}),
+    );
+    let table = ok(
+        &mut host,
+        &json!({"type":"query_table","collection":collection}),
+    );
+    let rows: Vec<_> = table["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["id"])
+        .collect();
+    let columns: Vec<_> = table["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|column| &column["id"])
+        .collect();
+    let geometry = json!({"header_row":1, "rows":rows, "columns":columns});
+    let authored = "A2  *  2";
+    let translated = ok(
+        &mut host,
+        &json!({"type":"translate_a1_formula", "expected_revision":"resident/2",
+            "collection_id":collection, "row_entity_id":rows[1], "target_field_id":columns[1],
+            "text":authored, "geometry":geometry}),
+    );
+    ok(
+        &mut host,
+        &json!({"type":"formula_update", "expected_revision":"resident/2",
+            "target":{"entity":rows[1], "field":columns[1]}, "source":translated["source"],
+            "authored":{"text":authored, "geometry":geometry}}),
+    );
+    for (revision, mut edit) in [
+        (
+            3,
+            json!({"type":"write_cell_at", "collection":collection, "row":2, "column":2, "input":{"kind":"clear"}}),
+        ),
+        (
+            5,
+            json!({"type":"insert_row", "collection":collection, "position":{"before":rows[0]}, "initializers":[]}),
+        ),
+        (
+            7,
+            json!({"type":"delete_table", "collection":opened["table"]["collection"]["key"]}),
+        ),
+    ] {
+        edit["expected_revision"] = json!(format!("resident/{revision}"));
+        let publication = ok(&mut host, &edit);
+        let undone = ok(
+            &mut host,
+            &json!({"type":"undo", "expected_revision":publication["resulting_revision"]}),
+        );
+        let rendered = ok(
+            &mut host,
+            &json!({"type":"render_a1_formula", "expected_revision":undone["resulting_revision"],
+                "collection_id":collection, "row_entity_id":rows[1], "target_field_id":columns[1],
+                "geometry":geometry}),
+        );
+        assert_eq!(rendered["source"], authored, "{edit}");
+    }
+    tachiko_designer_project_close();
+}
+
 fn save_reopen(host: &mut DesignerHost, revision: &str, collection: &Value, before: &Value) {
     REQUEST.with(|slot| *slot.borrow_mut() = revision.as_bytes().to_vec());
     tachiko_designer_portable_ro_export();

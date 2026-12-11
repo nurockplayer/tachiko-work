@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use tachiko_formula_engine::calculate;
 use tachiko_merge_engine::{
-    ConflictFacet, ConflictFact, ConflictKind, ConflictTarget, MergeOutcome, MergeValue,
-    SchemaFieldSubject, merge,
+    ConflictFacet, ConflictFact, ConflictKind, ConflictTarget, MergeOutcome, MergeOutcomeV2,
+    MergeValue, SchemaFieldSubject, merge, merge_v2,
 };
 use tachiko_semantic_core::{
     Date, Document, DocumentId, Entity, EntityId, Expression, FieldDefinition, FieldId, FieldKey,
@@ -61,6 +61,21 @@ fn balance_document(damage: f64, attack_interval: f64) -> Document {
         authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
+}
+
+#[test]
+fn identical_merge_preserves_authored_formula_text() {
+    let mut document = balance_document(12.0, 2.0);
+    document.set_authored_formula(&FieldRef::new("iron_sword", "dps"), Some("B2 / A2".into()));
+
+    let MergeOutcome::Merged(candidate) = merge(&document, &document, &document) else {
+        panic!("identical documents must merge");
+    };
+    assert_eq!(*candidate, document);
+    let MergeOutcomeV2::Merged(candidate) = merge_v2(&document, &document, &document) else {
+        panic!("identical documents must merge in v2");
+    };
+    assert_eq!(*candidate, document);
 }
 
 fn field(id: &str, field_type: FieldType, required: bool) -> FieldDefinition {

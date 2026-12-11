@@ -494,17 +494,63 @@ fn merge_supported(base: &Document, ours: &Document, theirs: &Document) -> Merge
     let (Some(title), Some(schemas), Some(entities)) = (title, schemas, entities) else {
         unreachable!("missing merge selection must have produced a conflict")
     };
+    let authored_formulas = merge_authored_formulas(ThreeWay::new(base, ours, theirs), &entities);
     MergeOutcome::Merged(MergeCandidate {
         document: Document {
             id: base.id.clone(),
             title,
             schemas,
             entities,
-            authored_formulas: BTreeMap::new(),
+            authored_formulas,
             keyed_grouped_sum_definitions: base.keyed_grouped_sum_definitions.clone(),
         },
         unmaterialized_fields,
     })
+}
+
+fn merge_authored_formulas(
+    inputs: ThreeWay<&Document>,
+    entities: &BTreeMap<EntityId, Entity>,
+) -> BTreeMap<EntityId, BTreeMap<FieldId, String>> {
+    let ThreeWay { base, ours, theirs } = inputs;
+    let targets: BTreeSet<_> = [base, ours, theirs]
+        .into_iter()
+        .flat_map(|document| &document.authored_formulas)
+        .flat_map(|(entity, texts)| texts.keys().map(move |field| (entity, field)))
+        .collect();
+    let mut merged = BTreeMap::<_, BTreeMap<_, _>>::new();
+    for (entity_id, field) in targets {
+        let Some(entity) = entities.get(entity_id) else {
+            continue;
+        };
+        let Some(value @ Value::Formula(_)) = entity.fields.get(field) else {
+            continue;
+        };
+        let original = matching_authored_text(base, entity, field, value);
+        let left = matching_authored_text(ours, entity, field, value);
+        let right = matching_authored_text(theirs, entity, field, value);
+        // Concurrent presentation edits keep a spelling independently of side order.
+        if let Some(text) =
+            choose(&original, &left, &right).unwrap_or_else(|| left.into_iter().chain(right).min())
+        {
+            merged
+                .entry(entity_id.clone())
+                .or_default()
+                .insert(field.clone(), text.clone());
+        }
+    }
+    merged
+}
+
+fn matching_authored_text<'a>(
+    document: &'a Document,
+    entity: &Entity,
+    field: &FieldId,
+    value: &Value,
+) -> Option<&'a String> {
+    let source = document.entities.get(&entity.id)?;
+    let text = document.authored_formulas.get(&entity.id)?.get(field)?;
+    (source.schema == entity.schema && source.fields.get(field) == Some(value)).then_some(text)
 }
 
 struct FieldMergeEvidence<'evidence> {

@@ -186,7 +186,7 @@ fn authored_formula_edit_and_reopen() {
         ("=C2+D2", "=C2+D2"),
         ("=SUM(B2:B4)", "=SUM(B2:B4)"),
         ("=A2*2", "=A2*2"),
-        ("=sum( B2:B4 )", "=SUM(B2:B4)"),
+        ("=sum( B2:B4 )", "=sum( B2:B4 )"),
     ] {
         let mut grid = Grid::new(if typed.starts_with("=VLOOKUP") { 3 } else { 4 });
         grid.update(typed, typed).unwrap();
@@ -250,7 +250,9 @@ fn authored_formula_drops_on_row_insert() {
 #[test]
 fn authored_formula_clear_undo_and_redo() {
     let mut grid = Grid::new(4);
-    grid.update("=A2*2", "=A2  *  2").unwrap();
+    let authored = "=sum( B2:B4 )";
+    grid.update(authored, authored).unwrap();
+    let before = grid.runtime.session.document().clone();
     let revision = grid.runtime.current_revision().to_owned();
     grid.runtime
         .write_cell_at(&revision, &grid.collection, 4, 5, &ScalarEditInput::Clear)
@@ -258,7 +260,8 @@ fn authored_formula_clear_undo_and_redo() {
     let cleared = grid.runtime.session.document().clone();
     assert!(cleared.authored_formulas.is_empty());
     grid.history("undo");
-    assert_eq!(grid.editable(), "=A2  *  2");
+    assert_eq!(grid.runtime.session.document(), &before);
+    assert_eq!(grid.editable(), authored);
     grid.history("redo");
     assert_eq!(grid.runtime.session.document(), &cleared);
 }
@@ -266,7 +269,9 @@ fn authored_formula_clear_undo_and_redo() {
 #[test]
 fn authored_formula_row_insert_undo_and_redo() {
     let mut grid = Grid::new(4);
-    grid.update("=A2*2", "=A2  *  2").unwrap();
+    let authored = "=sum( B2:B4 )";
+    grid.update(authored, authored).unwrap();
+    let document = grid.runtime.session.document().clone();
     let input = grid.input("");
     let before = RowPosition::Before(input.geometry.rows[0].as_str().into());
     grid.runtime
@@ -279,9 +284,41 @@ fn authored_formula_row_insert_undo_and_redo() {
         .unwrap();
     assert!(grid.runtime.session.document().authored_formulas.is_empty());
     grid.history("undo");
-    assert_eq!(grid.editable(), "=A2  *  2");
+    assert_eq!(grid.runtime.session.document(), &document);
+    assert_eq!(grid.editable(), authored);
     grid.history("redo");
     assert!(grid.runtime.session.document().authored_formulas.is_empty());
+}
+
+#[test]
+fn authored_formula_table_delete_undo_and_redo() {
+    let mut grid = Grid::new(4);
+    let revision = grid.runtime.current_revision().to_owned();
+    grid.runtime
+        .add_table(
+            &revision,
+            "Other",
+            &[NewTableColumnInput {
+                name: "Value".into(),
+                field_type: "number".into(),
+                required: false,
+            }],
+        )
+        .unwrap();
+    let authored = "=sum( B2:B4 )";
+    grid.update(authored, authored).unwrap();
+    let before = grid.runtime.session.document().clone();
+    let revision = grid.runtime.current_revision().to_owned();
+    grid.runtime
+        .delete_table(&revision, &grid.collection)
+        .unwrap();
+    let deleted = grid.runtime.session.document().clone();
+    assert!(deleted.authored_formulas.is_empty());
+    grid.history("undo");
+    assert_eq!(grid.editable(), authored);
+    assert_eq!(grid.runtime.session.document(), &before);
+    grid.history("redo");
+    assert_eq!(grid.runtime.session.document(), &deleted);
 }
 
 #[test]
