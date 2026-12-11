@@ -382,6 +382,66 @@ fn xlsx_overwrite_added_sheet_keeps_numbers_with_a_date_default() {
 }
 
 #[test]
+fn xlsx_overwrite_added_sheet_skips_a_styled_general_format() {
+    let mut source = parts(BUDGET);
+    let styles = source.get_mut("xl/styles.xml").unwrap();
+    let xml = std::str::from_utf8(styles).unwrap();
+    let (before, table) = xml.split_once("<cellXfs").unwrap();
+    *styles = format!(
+        "{before}<cellXfs{}",
+        table.replacen("numFmtId=\"0\"", "numFmtId=\"164\"", 1)
+    )
+    .into_bytes();
+    let bytes = pack(source.clone());
+    let original = import_xlsx(&bytes).unwrap();
+    let (mut host, _, _) = open(&bytes, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    insert_total(&mut host, &added);
+    let saved = overwrite(&mut host);
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+    let reopened = import_xlsx(&bytes).unwrap();
+    let (summary, originals) = reopened.sheets.split_last().unwrap();
+    assert_eq!(originals, original.sheets);
+    assert_eq!(
+        summary.rows[0][0].value,
+        SourceValue::Number { value: 42.0 }
+    );
+
+    let after = parts(&bytes);
+    let original_xfs = table_for_cell_formats(&source["xl/styles.xml"]);
+    let saved_xfs = table_for_cell_formats(&after["xl/styles.xml"]);
+    let appended = saved_xfs.strip_prefix(original_xfs).unwrap();
+    let appended_formats = xml_entries(appended.as_bytes(), b"xf");
+    assert_eq!(
+        appended_formats.len(),
+        1,
+        "expected one new plain General xf"
+    );
+    let plain = &appended_formats[0];
+    for attribute in ["numFmtId", "fontId", "fillId", "borderId"] {
+        assert_eq!(plain[attribute], "0");
+    }
+    assert!(xml_entries(appended.as_bytes(), b"alignment").is_empty());
+    assert!(xml_entries(appended.as_bytes(), b"protection").is_empty());
+    let (_, sheet) = after
+        .iter()
+        .find(|(path, _)| !source.contains_key(*path))
+        .unwrap();
+    let appended_index = xml_entries(original_xfs.as_bytes(), b"xf").len();
+    for cell in xml_entries(sheet, b"c") {
+        assert_eq!(cell["s"].parse::<usize>().unwrap(), appended_index);
+    }
+}
+
+fn table_for_cell_formats(styles: &[u8]) -> &str {
+    let xml = std::str::from_utf8(styles).unwrap();
+    let (_, table) = xml.split_once("<cellXfs").unwrap();
+    let (_, entries) = table.split_once('>').unwrap();
+    entries.split_once("</cellXfs>").unwrap().0
+}
+
+#[test]
 fn xlsx_overwrite_added_sheet_refuses_when_the_style_table_is_full() {
     let bytes = date_default_source(65_430);
     let original = import_xlsx(&bytes).unwrap();
