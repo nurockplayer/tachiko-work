@@ -1,11 +1,11 @@
 //! Exercise the public host and browser arenas through the same complete lifecycle.
 use super::{
     PROJECT, REQUEST, RESPONSE, tachiko_designer_project_close, tachiko_designer_project_export_v3,
-    tachiko_designer_spreadsheet_run,
+    tachiko_designer_request_run, tachiko_designer_spreadsheet_run,
 };
 use crate::host_bridge::DesignerHost;
 use crate::interop_adapter::{ImportOptions, SourceValue, export_xlsx, import_csv, import_xlsx};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn spreadsheet(host: &mut DesignerHost, request: &Value, source: &[u8]) -> (Value, Vec<u8>) {
     let request = serde_json::to_vec(request).unwrap();
@@ -43,6 +43,89 @@ fn export_request(metadata: &Value, format: &str) -> Value {
 
 fn assert_ok(reply: &Value) {
     assert_eq!(reply["status"], "ok", "{reply}");
+}
+
+#[test]
+fn csv_worksheet_name_is_published_and_survives_xlsx_reopen() {
+    tachiko_designer_project_close();
+    let mut host = DesignerHost::new();
+    let mut request = import_request(&["text"], "csv");
+    request["source_filename"] = json!("shift-jis.csv");
+    let (imported, _) = spreadsheet(&mut host, &request, "Name\n青木\n".as_bytes());
+    assert_ok(&imported);
+    let payload = &imported["response"]["payload"];
+    assert_eq!(payload["metadata"]["sheets"][0]["name"], "shift-jis");
+    let bootstrap = &payload["opened"]["bootstrap"];
+    assert_eq!(bootstrap["collections"][0]["display_name"], "shift-jis");
+    assert_eq!(bootstrap["revision"], "resident/0");
+
+    let add = serde_json::to_vec(&json!({
+        "type": "add_table",
+        "expected_revision": bootstrap["revision"],
+        "name": "Summary",
+        "columns": [{"name": "Value", "field_type": "text", "required": false}]
+    }))
+    .unwrap();
+    REQUEST.with(|slot| slot.borrow_mut().clone_from(&add));
+    tachiko_designer_request_run();
+    let added = host.request(&add);
+    assert_eq!(RESPONSE.with(|slot| slot.borrow().clone()), added);
+    let added: Value = serde_json::from_slice(&added).unwrap();
+    assert_ok(&added);
+    let publication = &added["response"]["payload"]["publication"];
+    let mut export = export_request(&publication["import_metadata"], "xlsx");
+    export["expected_revision"] = publication["resulting_revision"].clone();
+    let (exported, bytes) = spreadsheet(&mut host, &export, &[]);
+    assert_ok(&exported);
+
+    let mut reopen = import_request(&["text"], "xlsx");
+    reopen["selection"] = json!({"column_types": [["text"], ["text"]], "extra_columns": [[], []]});
+    let (reopened, _) = spreadsheet(&mut host, &reopen, &bytes);
+    assert_ok(&reopened);
+    let sheets = reopened["response"]["payload"]["metadata"]["sheets"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        sheets
+            .iter()
+            .map(|sheet| sheet["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["shift-jis", "Summary"]
+    );
+    tachiko_designer_project_close();
+}
+
+#[test]
+fn csv_worksheet_name_is_xlsx_safe_and_optional() {
+    tachiko_designer_project_close();
+    let mut host = DesignerHost::new();
+    let long_filename = format!("{}😀{}.csv", "a".repeat(30), "b".repeat(9));
+    let truncated = "a".repeat(30);
+    let ascii_filename = format!("{}.csv", "a".repeat(40));
+    for (filename, explicit, expected) in [
+        (None, None, "Imported table"),
+        (Some("q1:sales/[draft].csv"), None, "q1_sales__draft_"),
+        (Some(long_filename.as_str()), None, truncated.as_str()),
+        (Some(ascii_filename.as_str()), None, &ascii_filename[..31]),
+        (Some("source.csv"), Some("Chosen"), "Chosen"),
+        (Some("hIsToRy.csv"), None, "Imported table"),
+        (Some(".csv"), None, "Imported table"),
+    ] {
+        let mut request = import_request(&["text"], "csv");
+        if let Some(filename) = filename {
+            request["source_filename"] = json!(filename);
+        }
+        if let Some(name) = explicit {
+            request["worksheet_name"] = json!(name);
+        }
+        let (imported, _) = spreadsheet(&mut host, &request, b"Name\nAda\n");
+        assert_ok(&imported);
+        assert_eq!(
+            imported["response"]["payload"]["metadata"]["sheets"][0]["name"],
+            expected
+        );
+    }
+    tachiko_designer_project_close();
 }
 
 fn lifecycle(source: &[u8], source_format: &str, types: &[&str], output: &str) {
@@ -153,7 +236,6 @@ fn csv_escape_text_survives_host_and_wasm_xlsx_export_reimport_save_reopen() {
 #[test]
 fn xlsx_inspect_reuse_and_close_match_native() {
     use super::RETAINED_SOURCE;
-    use serde_json::json;
 
     tachiko_designer_project_close();
     let mut host = DesignerHost::new();

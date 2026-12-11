@@ -23,13 +23,13 @@ pub(super) fn admit(
         }
     }
     let promoted = promote_selection(workbook, &request.selection, &legacy);
-    let legacy_result = request.admit(Cow::Borrowed(workbook), &legacy);
+    let legacy_result = request.admit(Cow::Borrowed(workbook), &legacy, None);
     if promoted == legacy {
         return legacy_result;
     }
     // Both candidates remain private until the whole workbook passes the
     // legacy liveness check and the XLSX round trip.
-    let Ok(candidate) = request.admit(Cow::Borrowed(workbook), &promoted) else {
+    let Ok(candidate) = request.admit(Cow::Borrowed(workbook), &promoted, None) else {
         return legacy_result;
     };
     if legacy_result
