@@ -8,6 +8,8 @@ All notable changes to Tachiko Work are documented in this file.
   when the caller supplies one (#1154).
 - Save added worksheets in place in an opened XLSX while preserving untouched
   package parts (#1152).
+- Keep plain numbers on added worksheets when saving into an XLSX whose
+  default cell format is a date or another non-General format (#1331).
 - Open XLSX formulas that use static workbook names as live references and
   disclose unused or unrepresentable names (#1318).
 - Restore stored authored formula text when undoing a cell clear, row

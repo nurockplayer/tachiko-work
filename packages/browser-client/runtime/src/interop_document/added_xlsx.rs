@@ -14,6 +14,7 @@ impl DesignerRuntime {
         &self,
         metadata: &InteropMetadata,
         original_count: usize,
+        general_style: usize,
     ) -> Result<Vec<(String, Vec<u8>)>, DesignerError> {
         let document = self.session.document();
         let output = ImportedOutput::Xlsx;
@@ -51,7 +52,7 @@ impl DesignerRuntime {
             .sheets
             .into_iter()
             .zip(errors)
-            .map(|(sheet, errors)| encode_sheet(sheet, profile, &errors))
+            .map(|(sheet, errors)| encode_sheet(sheet, profile, &errors, general_style))
             .collect()
     }
 }
@@ -60,6 +61,7 @@ fn encode_sheet(
     sheet: SourceSheet,
     profile: OutputProfile,
     errors: &CachedErrors,
+    general_style: usize,
 ) -> Result<(String, Vec<u8>), DesignerError> {
     if !sheet.has_header {
         return Err(imported_export_error(
@@ -82,7 +84,7 @@ fn encode_sheet(
             "Adding this worksheet would require modifying the original styles.",
         ));
     }
-    let bytes = added_worksheet_xml(&sheet, profile, errors)
+    let bytes = added_worksheet_xml(&sheet, profile, errors, general_style)
         .map_err(|error| imported_export_error(&sheet.name, &error.to_string()))?;
     Ok((sheet.name, bytes))
 }

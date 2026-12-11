@@ -277,7 +277,12 @@ fn check_libreoffice(bytes: &[u8]) {
         Err(error) if error.kind() == ErrorKind::NotFound => return,
         output => assert!(output.unwrap().status.success()),
     }
-    let dir = std::env::temp_dir().join(format!("tachiko-1152-{}", std::process::id()));
+    let thread = std::thread::current();
+    let dir = std::env::temp_dir().join(format!(
+        "tachiko-{}-{}",
+        std::process::id(),
+        thread.name().unwrap()
+    ));
     fs::create_dir_all(dir.join("converted")).unwrap();
     let source = dir.join("saved.xlsx");
     fs::write(&source, bytes).unwrap();
@@ -295,6 +300,103 @@ fn check_libreoffice(bytes: &[u8]) {
     fs::remove_dir_all(dir).unwrap();
     assert!(result.status.success(), "{result:?}");
     assert!(!converted.unwrap().is_empty(), "{result:?}");
+}
+
+fn date_default_source(count: usize) -> Vec<u8> {
+    let mut source = parts(BUDGET);
+    let styles = source.get_mut("xl/styles.xml").unwrap();
+    let xml = std::str::from_utf8(styles).unwrap();
+    let (before, cells) = xml.split_once("<cellXfs count=\"5\">").unwrap();
+    let (xfs, after) = cells.split_once("</cellXfs>").unwrap();
+    *styles = format!(
+        "{before}<cellXfs count=\"{count}\">{}{}</cellXfs>{after}",
+        xfs.replacen("numFmtId=\"0\"", "numFmtId=\"164\"", 2),
+        "<xf numFmtId=\"164\"/>".repeat(count - 5)
+    )
+    .into_bytes();
+    pack(source)
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_keeps_numbers_with_a_date_default() {
+    let bytes = date_default_source(5);
+    let original = import_xlsx(&bytes).unwrap();
+    let (mut host, _, _) = open(&bytes, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    let inserted = insert_total(&mut host, &added);
+    let sheet = added["publication"]["import_metadata"]["sheets"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"insert_row", "expected_revision":inserted["resulting_revision"],
+            "collection":added["collection"]["id"],
+            "initializers":[{"field":sheet["columns"][0]["field_id"],
+                "input":{"kind":"number","input":"3.5"}}]
+        }))
+        .unwrap(),
+    ));
+    let saved = overwrite(&mut host);
+    ok(&saved.reply);
+    let bytes_saved = saved.bytes.unwrap();
+    let reopened = import_xlsx(&bytes_saved).unwrap();
+    let (summary, originals) = reopened.sheets.split_last().unwrap();
+    assert_eq!(originals, original.sheets);
+    let values: Vec<_> = summary
+        .rows
+        .iter()
+        .map(|row| row[0].value.clone())
+        .collect();
+    assert_eq!(values.len(), 2);
+    assert!(
+        values.contains(&SourceValue::Number { value: 42.0 }),
+        "{values:?}"
+    );
+    assert!(
+        values.contains(&SourceValue::Number { value: 3.5 }),
+        "{values:?}"
+    );
+    let before = parts(&bytes);
+    let after = parts(&bytes_saved);
+    for (path, original) in &before {
+        if ![
+            "[Content_Types].xml",
+            "xl/workbook.xml",
+            "xl/_rels/workbook.xml.rels",
+            "xl/styles.xml",
+        ]
+        .contains(&path.as_str())
+        {
+            assert_eq!(&after[path], original, "{path}");
+        }
+    }
+    let styles = &after["xl/styles.xml"];
+    let xfs = xml_entries(styles, b"cellXfs");
+    let formats = xml_entries(styles, b"xf");
+    let original_formats = xml_entries(&before["xl/styles.xml"], b"xf");
+    assert_eq!(xfs[0]["count"].parse::<usize>().unwrap(), formats.len() - 1);
+    assert!(formats.starts_with(&original_formats));
+    check_libreoffice(&bytes_saved);
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_refuses_when_the_style_table_is_full() {
+    let bytes = date_default_source(65_430);
+    let original = import_xlsx(&bytes).unwrap();
+    let (mut host, _, _) = open(&bytes, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    insert_total(&mut host, &added);
+    let saved = overwrite(&mut host);
+    assert_added_sheet_refusal(&saved, "xlsx_source_added_sheet_styles");
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert!(
+        wire["error"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Save a copy")
+    );
 }
 
 #[test]
