@@ -4,8 +4,10 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
-- Report a merge v2 positional-order conflict when one branch swaps finite lookup
-  keys and the other changes the referenced table's row order (#1339).
+- Report a merge v2 positional-order conflict when one branch edits a formula
+  that reads a finite lookup span and the other reorders rows inside that span (#1339).
+- Replace forbidden characters in imported CSV worksheet names with underscores
+  so filenames and explicit names no longer prevent those CSV files from opening (#1338).
 - Request workbook-wide recalculation after appending to an Excel table in
   a multi-sheet workbook. Save in place offers Save a copy when a trailing
   summary, calculated table column, table sort state, or invalid merged range
