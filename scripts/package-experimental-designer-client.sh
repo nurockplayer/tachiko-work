@@ -252,6 +252,7 @@ fs.writeFileSync(path.join(kitDir, "artifact-manifest.json"), `${JSON.stringify(
     "previewCleanup",
     "commitCleanup",
     "copyFormula",
+    "copyFormulaAt",
     "newTracker",
     "newBudget",
     "newBlankWorkbook",

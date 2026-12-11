@@ -8,6 +8,7 @@ import {
 } from "./client.ts";
 import type {
   FormulaCopy,
+  PositionalFormulaCopy,
   TrackerCommand,
   ScalarEditInput,
   PasteCellInput,
@@ -891,6 +892,10 @@ export class WorkerDesignerClient implements DesignerClient {
 
   async copyFormula(expectedRevision: string, request: FormulaCopy): Promise<PublicationProjection> {
     return expectResponse("published", await this.#command({ ...request, type: "copy_formula", expected_revision: expectedRevision }));
+  }
+
+  async copyFormulaAt(expectedRevision: string, request: PositionalFormulaCopy): Promise<PublicationProjection> {
+    return expectResponse("published", await this.#command({ ...request, type: "copy_formula_at", expected_revision: expectedRevision }));
   }
 
   async updateFormula(

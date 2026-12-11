@@ -193,6 +193,213 @@ fn parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+fn add_sheet(host: &mut DesignerHost, name: &str) -> Value {
+    ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"add_table", "expected_revision":"resident/0", "name":name,
+            "columns":[{"name":"Total", "field_type":"number", "required":false}]
+        }))
+        .unwrap(),
+    ))
+}
+
+fn overwrite(host: &mut DesignerHost) -> HostReply {
+    let expected = ok(&host.observe_occurrence());
+    send(
+        host,
+        &json!({"type":"export_xlsx_overwrite", "expected":expected}),
+        &[],
+    )
+}
+
+fn insert_total(host: &mut DesignerHost, added: &Value) -> Value {
+    let sheet = added["publication"]["import_metadata"]["sheets"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"insert_row", "expected_revision":added["publication"]["resulting_revision"],
+            "collection":added["collection"]["id"],
+            "initializers":[{"field":sheet["columns"][0]["field_id"],
+                "input":{"kind":"number","input":"42"}}]
+        }))
+        .unwrap(),
+    ))
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_preserves_original_parts() {
+    let original = import_xlsx(BUDGET).unwrap();
+    let (mut host, _, _) = open(BUDGET, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    insert_total(&mut host, &added);
+    let saved = overwrite(&mut host);
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+    let reopened = import_xlsx(&bytes).unwrap();
+    let (summary, originals) = reopened.sheets.split_last().unwrap();
+    assert_eq!(originals, original.sheets);
+    assert_eq!(summary.name, "Summary");
+    assert_eq!(summary.columns[0].name, "Total");
+    assert_eq!(
+        summary.rows[0][0].value,
+        SourceValue::Number { value: 42.0 }
+    );
+    let before = parts(BUDGET);
+    let after = parts(&bytes);
+    let changed = [
+        "[Content_Types].xml",
+        "xl/_rels/workbook.xml.rels",
+        "xl/workbook.xml",
+    ];
+    for (path, source) in &before {
+        assert_eq!(
+            after[path] != *source,
+            changed.contains(&path.as_str()),
+            "{path}"
+        );
+    }
+    let added_parts: Vec<_> = after
+        .keys()
+        .filter(|path| !before.contains_key(*path))
+        .collect();
+    assert_eq!(added_parts.len(), 1);
+    assert_added_sheet_registration(&after, added_parts[0]);
+    check_libreoffice(&bytes);
+}
+
+fn check_libreoffice(bytes: &[u8]) {
+    use std::{fs, io::ErrorKind, process::Command};
+
+    match Command::new("soffice").arg("--version").output() {
+        Err(error) if error.kind() == ErrorKind::NotFound => return,
+        output => assert!(output.unwrap().status.success()),
+    }
+    let dir = std::env::temp_dir().join(format!("tachiko-1152-{}", std::process::id()));
+    fs::create_dir_all(dir.join("converted")).unwrap();
+    let source = dir.join("saved.xlsx");
+    fs::write(&source, bytes).unwrap();
+    let result = Command::new("soffice")
+        .arg(format!(
+            "-env:UserInstallation=file://{}/profile",
+            dir.display()
+        ))
+        .args(["--headless", "--convert-to", "xlsx", "--outdir"])
+        .arg(dir.join("converted"))
+        .arg(source)
+        .output()
+        .unwrap();
+    let converted = fs::read(dir.join("converted/saved.xlsx"));
+    fs::remove_dir_all(dir).unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(!converted.unwrap().is_empty(), "{result:?}");
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_refuses_caseless_collision() {
+    let mut source = parts(BUDGET);
+    let workbook = source.get_mut("xl/workbook.xml").unwrap();
+    *workbook = String::from_utf8_lossy(workbook)
+        .replace("Budget", "Budgetß")
+        .into_bytes();
+    let bytes = pack(source);
+    let original = import_xlsx(&bytes).unwrap();
+    let (mut host, _, _) = open(&bytes, &original.sheets, false);
+    add_sheet(&mut host, "BudgetSS");
+    assert_added_sheet_refusal(&overwrite(&mut host), "xlsx_source_added_sheet_name");
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_refuses_formula_into_unmapped_source_sheet() {
+    let original = import_xlsx(BUDGET).unwrap();
+    let (mut host, opened, _) = open(BUDGET, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    let inserted = insert_total(&mut host, &added);
+    let sheet = &added["publication"]["import_metadata"]["sheets"][1];
+    let source = &opened["opened"]["table"];
+    let schema = source["collection"]["key"].as_str().unwrap();
+    let column = source["columns"][1]["key"].as_str().unwrap();
+    ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"formula_update", "expected_revision":inserted["resulting_revision"],
+            "target":{"entity":inserted["entities"][0],"field":sheet["columns"][0]["field_id"]},
+            "source":format!("[{schema}.{column}:total]")
+        }))
+        .unwrap(),
+    ));
+    assert_added_sheet_refusal(
+        &overwrite(&mut host),
+        "xlsx_source_added_sheet_unrepresentable",
+    );
+}
+
+fn assert_added_sheet_refusal(saved: &HostReply, code: &str) {
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert_eq!(wire["status"], "error", "{wire}");
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    assert_eq!(wire["error"]["diagnostics"][0]["code"], code, "{wire}");
+    assert!(saved.bytes.is_none());
+}
+
+fn assert_added_sheet_registration(parts: &BTreeMap<String, Vec<u8>>, path: &str) {
+    let sheets = xml_entries(&parts["xl/workbook.xml"], b"sheet");
+    let relationships = xml_entries(&parts["xl/_rels/workbook.xml.rels"], b"Relationship");
+    let overrides = xml_entries(&parts["[Content_Types].xml"], b"Override");
+    for (entries, key) in [
+        (&sheets, "sheetId"),
+        (&sheets, "r:id"),
+        (&relationships, "Id"),
+    ] {
+        let ids: std::collections::BTreeSet<_> = entries.iter().map(|entry| &entry[key]).collect();
+        assert_eq!(ids.len(), entries.len(), "{key}");
+    }
+    let new_sheet = sheets.last().unwrap();
+    assert_eq!(new_sheet["name"], "Summary");
+    let relationship = relationships
+        .iter()
+        .find(|rel| rel["Id"] == new_sheet["r:id"])
+        .unwrap();
+    assert_eq!(relationship["Target"], path.strip_prefix("xl/").unwrap());
+    assert!(relationship["Type"].ends_with("/worksheet"));
+    assert!(overrides.iter().any(|entry| {
+        entry["PartName"] == format!("/{path}")
+            && entry["ContentType"]
+                == "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+    }));
+    assert!(
+        xml_entries(&parts[path], b"c")
+            .iter()
+            .any(|cell| cell["t"] == "inlineStr")
+    );
+}
+
+fn xml_entries(bytes: &[u8], local: &[u8]) -> Vec<BTreeMap<String, String>> {
+    use quick_xml::{Reader, events::Event};
+    let mut reader = Reader::from_reader(bytes);
+    let mut entries = Vec::new();
+    loop {
+        match reader.read_event().unwrap() {
+            Event::Start(tag) | Event::Empty(tag) if tag.local_name().as_ref() == local => {
+                entries.push(
+                    tag.attributes()
+                        .map(|attribute| {
+                            let attribute = attribute.unwrap();
+                            (
+                                String::from_utf8(attribute.key.as_ref().to_vec()).unwrap(),
+                                attribute.unescape_value().unwrap().into_owned(),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            Event::Eof => return entries,
+            _ => {}
+        }
+    }
+}
+
 fn check_saved(original: &[u8], column: usize, text: String, saved: HostReply) {
     let receipt = ok(&saved.reply);
     let output = saved.bytes.unwrap();

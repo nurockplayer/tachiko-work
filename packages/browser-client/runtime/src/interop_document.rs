@@ -7,7 +7,7 @@ use super::{
 };
 use crate::capacity::SessionProfile;
 use crate::interop_adapter::xlsx_cells::CachedErrors;
-
+mod added_xlsx;
 mod formula_cells;
 mod source_cells;
 mod working_import;

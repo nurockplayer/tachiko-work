@@ -13,6 +13,9 @@ use crate::{
 
 use super::{SheetEdits, WORKBOOK, column_name, contents, finding, package_error, refusal};
 
+mod added;
+pub(super) use added::register_sheets;
+
 const MAIN: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
 pub(super) fn has_formulas(bytes: &[u8]) -> bool {
@@ -661,15 +664,21 @@ struct Tags<'a> {
     reader: NsReader<&'a [u8]>,
     depth: usize,
     close: usize,
+    namespace: &'static [u8],
 }
 
 impl<'a> Tags<'a> {
     fn new(bytes: &'a [u8]) -> Self {
+        Self::in_namespace(bytes, MAIN)
+    }
+
+    fn in_namespace(bytes: &'a [u8], namespace: &'static [u8]) -> Self {
         Self {
             bytes,
             reader: NsReader::from_reader(bytes),
             depth: 0,
             close: 0,
+            namespace,
         }
     }
 
@@ -701,7 +710,7 @@ impl<'a> Tags<'a> {
                 _ => continue,
             };
             self.depth += usize::from(!empty);
-            let main = matches!(self.reader.resolve_element(node.name()).0, ResolveResult::Bound(ns) if ns.as_ref() == MAIN);
+            let main = matches!(self.reader.resolve_element(node.name()).0, ResolveResult::Bound(ns) if ns.as_ref() == self.namespace);
             return Ok(Some(Tag {
                 node,
                 span: start..self.offset(),

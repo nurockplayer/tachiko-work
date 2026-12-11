@@ -15,6 +15,7 @@ use crate::{
 
 use super::{finding, package_error, refusal};
 
+mod added;
 mod xml;
 
 const WORKBOOK: &str = "xl/workbook.xml";
@@ -25,6 +26,7 @@ pub(super) struct Original {
     baseline: Document,
     presentation: PresentationStore,
     paths: Vec<String>,
+    sheet_ids: Vec<String>,
     offsets: Vec<u32>,
     summary_rows: Vec<Option<usize>>,
     table_sheets: Vec<bool>,
@@ -79,11 +81,21 @@ impl Original {
             .iter()
             .map(|path| xml::has_table_parts(&parts[path]))
             .collect::<Result<Vec<_>, _>>()?;
+        let sheet_ids = runtime
+            .imported
+            .as_ref()
+            .expect("admitted source mapping")
+            .metadata
+            .sheets
+            .iter()
+            .map(|sheet| sheet.schema_id.clone())
+            .collect();
         Ok(Self {
             bytes: bytes.to_vec(),
             baseline: runtime.session.document().clone(),
             presentation: runtime.presentation.clone(),
             paths,
+            sheet_ids,
             offsets,
             summary_rows,
             table_sheets,
@@ -97,13 +109,34 @@ impl Original {
     ) -> Result<ExportedEdits, DesignerError> {
         let document = runtime.session.document();
         let imported = runtime.imported.as_ref().expect("admitted source mapping");
+        let sheets = &imported.metadata.sheets;
+        if sheets
+            .iter()
+            .any(|sheet| !self.baseline.schemas.contains_key(sheet.schema_id.as_str()))
+        {
+            return self.export_added(runtime, &imported.metadata).map(Some);
+        }
         if imported.lifecycle_changed
             || runtime.presentation != self.presentation
             || !same_structure(&self.baseline, document)
         {
             return Ok(None);
         }
-        let sheets = &imported.metadata.sheets;
+        let Some(edits) = self.plan_edits(document, sheets)? else {
+            return Ok(None);
+        };
+        if edits.iter().all(SheetEdits::is_empty) {
+            return Ok(None);
+        }
+        self.write(runtime.profile, sheets, edits, Vec::new())
+            .map(Some)
+    }
+
+    fn plan_edits<'a>(
+        &self,
+        document: &'a Document,
+        sheets: &[InteropSheetMetadata],
+    ) -> Result<Option<Vec<SheetEdits<'a>>>, DesignerError> {
         let mut edits = Vec::with_capacity(sheets.len());
         for (index, sheet) in sheets.iter().enumerate() {
             let Some(changes) = sheet_edits(
@@ -122,10 +155,7 @@ impl Original {
             }
             edits.push(changes);
         }
-        if edits.iter().all(SheetEdits::is_empty) {
-            return Ok(None);
-        }
-        self.write(runtime.profile, sheets, edits).map(Some)
+        Ok(Some(edits))
     }
 
     fn check_append(&self, index: usize, sheet_name: &str) -> Result<(), DesignerError> {
@@ -151,11 +181,38 @@ impl Original {
         profile: SessionProfile,
         sheets: &[InteropSheetMetadata],
         edits: Vec<SheetEdits<'_>>,
+        added: Vec<(String, Vec<u8>)>,
     ) -> Result<(Vec<u8>, Vec<FidelityFinding>), DesignerError> {
         let working = profile == SessionProfile::WorkingSize;
         let parts = archive(&self.bytes, working).map_err(package_error)?;
+        let (mut replacements, mut ledger) =
+            self.scalar_replacements(&parts, working, sheets, edits)?;
+        let additions = if added.is_empty() {
+            Vec::new()
+        } else {
+            ledger.push(conversion(
+                WORKBOOK,
+                "Appended worksheets to the original XLSX package.",
+            ));
+            xml::register_sheets(&parts, &mut replacements, added)?
+        };
+        let bytes = replace_parts(&self.bytes, replacements, additions)?;
+        archive(&bytes, working).map_err(package_error)?;
+        Ok((bytes, ledger))
+    }
+
+    fn scalar_replacements<'a>(
+        &'a self,
+        parts: &BTreeMap<String, Vec<u8>>,
+        working: bool,
+        sheets: &[InteropSheetMetadata],
+        edits: Vec<SheetEdits<'_>>,
+    ) -> Result<(Replacements<'a>, Vec<FidelityFinding>), DesignerError> {
         let mut replacements = BTreeMap::new();
         let mut ledger = Vec::new();
+        if edits.iter().all(SheetEdits::is_empty) {
+            return Ok((replacements, ledger));
+        }
         let mut changed_strings = false;
         let strings = parts
             .get(STRINGS)
@@ -189,15 +246,16 @@ impl Original {
                 ));
             }
         }
-        let bytes = replace_parts(&self.bytes, replacements)?;
-        archive(&bytes, working).map_err(package_error)?;
-        Ok((bytes, ledger))
+        Ok((replacements, ledger))
     }
 }
 
 fn same_structure(before: &Document, after: &Document) -> bool {
+    before.schemas == after.schemas && same_original_rows(before, after)
+}
+
+fn same_original_rows(before: &Document, after: &Document) -> bool {
     before.title == after.title
-        && before.schemas == after.schemas
         && before.keyed_grouped_sum_definitions == after.keyed_grouped_sum_definitions
         && before.entities.iter().all(|(id, row)| {
             after.entities.get(id).is_some_and(|current| {
@@ -293,9 +351,12 @@ fn contents(
     overwrite_scalar(value, location).map_err(|finding| refusal(vec![finding]))
 }
 
+type Replacements<'a> = BTreeMap<&'a str, Vec<u8>>;
+
 fn replace_parts(
     original: &[u8],
-    mut replacements: BTreeMap<&str, Vec<u8>>,
+    mut replacements: Replacements<'_>,
+    additions: Vec<(String, Vec<u8>)>,
 ) -> Result<Vec<u8>, DesignerError> {
     use std::io::Write;
 
@@ -317,6 +378,10 @@ fn replace_parts(
         replacements.is_empty(),
         "all edited parts must exist in the source"
     );
+    for (path, bytes) in additions {
+        output.start_file(path, options).map_err(package_error)?;
+        output.write_all(&bytes).map_err(package_error)?;
+    }
     Ok(output.finish().map_err(package_error)?.into_inner())
 }
 
