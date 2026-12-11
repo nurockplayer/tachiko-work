@@ -469,36 +469,37 @@ fn bracket(content: &str, conditions: &mut Vec<String>) -> Result<Option<Token>,
         .iter()
         .find_map(|op| lower.strip_prefix(op))
     {
-        if !value.is_empty()
-            && value
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e'))
-        {
-            if let Ok(number) = value.parse::<f64>() {
-                if number.is_finite() {
-                    conditions.push(value.to_owned());
-                    return Ok(None);
-                }
-            }
-        }
-    }
-    if let Some(currency) = content.strip_prefix('$') {
-        let (symbol, locale) = currency
-            .rsplit_once('-')
-            .map_or((currency, None), |(a, b)| (a, Some(b)));
-        // Currency text is retained presentation, not a currency identity.
-        // The enclosing style bound also bounds this uninterpreted component.
-        let literal_symbol = symbol.chars().all(|c| {
-            !c.is_control() && !matches!(c, '[' | ']' | '"' | '\\' | ';' | '_' | '*' | '-')
-        });
-        let known_locale = locale.is_none_or(|v| {
-            !v.is_empty() && v.len() <= 8 && v.bytes().all(|b| b.is_ascii_hexdigit())
-        });
-        if literal_symbol && known_locale && (!symbol.is_empty() || locale.is_some()) {
+        if valid_condition_operand(value) {
+            conditions.push(value.to_owned());
             return Ok(None);
         }
     }
+    if content.strip_prefix('$').is_some_and(is_literal_currency) {
+        return Ok(None);
+    }
     Err("Unknown number-format bracket".into())
+}
+
+fn valid_condition_operand(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e'))
+        && value.parse::<f64>().is_ok_and(f64::is_finite)
+}
+
+fn is_literal_currency(currency: &str) -> bool {
+    let (symbol, locale) = currency
+        .rsplit_once('-')
+        .map_or((currency, None), |(a, b)| (a, Some(b)));
+    // Currency text is retained presentation, not a currency identity.
+    // The enclosing style bound also bounds this uninterpreted component.
+    let literal_symbol = symbol
+        .chars()
+        .all(|c| !c.is_control() && !matches!(c, '[' | ']' | '"' | '\\' | ';' | '_' | '*' | '-'));
+    let known_locale = locale
+        .is_none_or(|v| !v.is_empty() && v.len() <= 8 && v.bytes().all(|b| b.is_ascii_hexdigit()));
+    literal_symbol && known_locale && (!symbol.is_empty() || locale.is_some())
 }
 
 #[cfg(test)]
