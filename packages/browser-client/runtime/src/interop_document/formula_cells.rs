@@ -255,8 +255,49 @@ fn reference_error_cells<'a>(
 
     // Auto allows the semantic evaluator to report a calculated cell error.
     // Only carry those evaluated #REF! results into the real import's column types.
+    // A probe bind can fail because of the probe's own Auto types and leave a
+    // stale value for its dependents, so re-probe with only the found #REF!
+    // columns as Auto until the result matches the types the import will use.
+    // A formula that names a deleted reference itself is never valid in a
+    // Number column, so it stays Auto in every probe.
+    let direct: BTreeSet<&FieldRef> = candidates
+        .iter()
+        .copied()
+        .filter(|target| pending[*target].1.deleted_reference)
+        .collect();
+    let mut auto = candidates.clone();
+    for _ in 0..=candidates.len() {
+        let found = probe_reference_errors(
+            document,
+            (workbook, metadata),
+            pending,
+            order,
+            referenced,
+            &auto,
+        )?;
+        let found: BTreeSet<&FieldRef> = candidates
+            .iter()
+            .copied()
+            .filter(|target| direct.contains(target) || found.contains(*target))
+            .collect();
+        if found == auto {
+            return Ok(found);
+        }
+        auto = found;
+    }
+    Ok(auto)
+}
+
+fn probe_reference_errors(
+    document: &Document,
+    (workbook, metadata): (&SourceWorkbook, &InteropMetadata),
+    pending: &BTreeMap<FieldRef, PendingImportFormula>,
+    order: &[FieldRef],
+    referenced: &BTreeMap<EntityId, BTreeSet<FieldId>>,
+    auto: &BTreeSet<&FieldRef>,
+) -> Result<BTreeSet<FieldRef>, DesignerError> {
     let mut probe = document.clone();
-    for target in &candidates {
+    for target in auto {
         number_column_to_auto(&mut probe, target);
     }
     let index = AddressIndex::build(&probe)
@@ -286,13 +327,14 @@ fn reference_error_cells<'a>(
         );
     }
     let (calculation, _) = RetainedCalculationState::rebuild(&probe);
-    Ok(candidates
-        .into_iter()
+    Ok(order
+        .iter()
         .filter(|target| {
             calculation
                 .cell_failure(target)
                 .is_some_and(|failure| failure.code == CellFailureCode::Reference)
         })
+        .cloned()
         .collect())
 }
 

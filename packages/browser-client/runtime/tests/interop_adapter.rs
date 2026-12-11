@@ -247,6 +247,66 @@ fn xlsx_reference_error_probe_keeps_uncached_number_lookup_importable() {
 }
 
 #[test]
+fn xlsx_reference_error_probe_types_dependents_of_uncached_lookup_like_the_import() {
+    let mut source = import_csv(
+        b"A,B,C,D,E,F\n1,10,0,1,10,0\n2,20,,,,\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let sheet = &mut source.sheets[0];
+    sheet.name = "Sheet1".into();
+    let rows = &mut sheet.rows;
+    number_cells(&mut rows[0]);
+    number_cells(&mut rows[1][..2]);
+    rows[0][2].formula = Some("=#REF!+1".into());
+    rows[0][3].formula = Some("=IF(A2>0,A2,C2)".into());
+    rows[0][4].formula = Some("=VLOOKUP(D2,A2:B3,2,FALSE)".into());
+    rows[0][5].formula = Some("=IF(E2>5,#REF!+1,0)".into());
+    let bytes = mutate(
+        &export_xlsx(&source).unwrap(),
+        "xl/worksheets/sheet1.xml",
+        |xml| {
+            let error = xml.replace(
+                r#"<c r="C2" s="0" t="n"><f>#REF!+1</f><v>0</v></c>"#,
+                r#"<c r="C2" s="0" t="e"><f>#REF!+1</f><v>#REF!</v></c>"#,
+            );
+            let uncached = error.replace(
+                r"<f>VLOOKUP(D2,A2:B3,2,FALSE)</f><v>10</v>",
+                r"<f>VLOOKUP(D2,A2:B3,2,FALSE)</f><v/>",
+            );
+            assert_ne!(error, xml, "C2 carries a cached #REF!");
+            assert_ne!(uncached, error, "E2 has no cached value");
+            uncached
+        },
+    );
+    let workbook = import_xlsx(&bytes).unwrap();
+    let selection = ImportSelection {
+        column_types: vec![vec![ImportFieldType::Number; 6]],
+        extra_columns: vec![vec![]],
+    };
+    let (runtime, imported) = import_workbook(
+        &workbook,
+        &selection,
+        "00000000-0000-4000-8000-000000001090",
+    )
+    .unwrap();
+    let types: Vec<&str> = imported
+        .opened
+        .table
+        .columns
+        .iter()
+        .map(|column| column.field_type.as_str())
+        .collect();
+    assert_eq!(types[3], "number", "D2 takes its live branch");
+    assert_eq!(types[4], "number", "E2 stays a live number lookup");
+    assert_ne!(types[5], "number", "F2 evaluates to #REF! once E2 binds");
+
+    runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .expect("the imported workbook exports");
+}
+
+#[test]
 fn timesheet_import_keeps_elapsed_format_and_binds_excel_arithmetic() {
     let source = import_xlsx(&timesheet_xlsx()).unwrap();
     assert!(
