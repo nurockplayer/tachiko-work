@@ -8,8 +8,7 @@ use crate::interop_adapter::xlsx_cells::CachedErrors;
 use crate::interop_adapter::{
     FidelityCategory, FidelityFinding, NativeTablesCheck, OutputProfile, SourceColumn, SourceSheet,
     SourceWorkbook, csv_formula_text, export_csv_for_profile, export_xlsx_for_profile,
-    native_tables_caseless_key, native_tables_compatibility, native_tables_trim_worksheet_name,
-    native_tables_xlsx_number_findings, st_xstring, validate_native_tables_csv,
+    native_tables_compatibility, native_tables_xlsx_number_findings, validate_native_tables_csv,
     validate_native_tables_xlsx, validate_output_for_profile,
 };
 use crate::interop_document::{ExportCell, ExportColumn, column_letters, criterion_type};
@@ -20,9 +19,11 @@ use crate::{
 
 mod formula_fidelity;
 mod projected_rows;
+mod sheet_name;
 pub(crate) use formula_fidelity::lookup_recalculates;
 use formula_fidelity::{export_formula, retain_unique_lookup_keys};
 use projected_rows::{ProjectedFormulas, ProjectionFormat, project_rows};
+use sheet_name::{mapped_name, project_sheet_name};
 
 fn finding(
     category: FidelityCategory,
@@ -276,61 +277,6 @@ fn write_formulas(
     }
 }
 
-fn safe_character(c: char) -> bool {
-    c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}')
-}
-
-fn mapped_base_name(source: &str, worksheet: bool) -> String {
-    let cleaned: String = source
-        .chars()
-        .map(|c| {
-            if !safe_character(c) || (worksheet && "[]:*?/\\".contains(c)) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let cleaned = if worksheet {
-        native_tables_trim_worksheet_name(&cleaned).to_owned()
-    } else {
-        cleaned
-    };
-    if cleaned.trim().is_empty() || (worksheet && st_xstring(&cleaned)) {
-        if worksheet { "Table" } else { "Column" }.to_owned()
-    } else {
-        cleaned
-    }
-}
-
-/// Reserve suffix space before truncating, and always test the complete name.
-/// `BTreeSet` membership is only a lookup; allocation follows canonical order.
-fn mapped_name(source: &str, worksheet: bool, used: &mut BTreeSet<String>) -> String {
-    let base = mapped_base_name(source, worksheet);
-    for serial in 1.. {
-        let suffix = if serial == 1 {
-            String::new()
-        } else {
-            format!(" ({serial})")
-        };
-        let prefix: String = if worksheet {
-            base.chars()
-                .take(31 - suffix.chars().count())
-                .collect::<String>()
-                .trim_end_matches('\'')
-                .to_owned()
-        } else {
-            base.clone()
-        };
-        let candidate = format!("{prefix}{suffix}");
-        if used.insert(native_tables_caseless_key(&candidate)) {
-            return candidate;
-        }
-    }
-    unreachable!("the finite export profile cannot exhaust name suffixes")
-}
-
-#[allow(clippy::too_many_lines)] // One sheet: names, columns with stored widths, and styled rows.
 fn project_sheet(
     runtime: &DesignerRuntime,
     document: &Document,
@@ -340,34 +286,7 @@ fn project_sheet(
     ledger: &mut Vec<FidelityFinding>,
 ) -> Result<(SourceSheet, ProjectedFormulas), DesignerError> {
     let csv = format == ProjectionFormat::Csv;
-    let name = if csv {
-        mapped_name(&spec.summary.display_name, true, names)
-    } else {
-        native_tables_compatibility(
-            NativeTablesCheck::Name {
-                value: &spec.summary.display_name,
-                worksheet: true,
-                used: names,
-                allocate: true,
-            },
-            &format!("collection {}/sheet-name", spec.summary.id),
-        )
-        .map_err(|finding| DesignerError::NativeTablesExport { finding })?
-        .name
-    };
-    // CSV has no worksheet name, but keeping this deterministic internal name
-    // lets the same rectangular validator check both projections.
-    if !csv {
-        ledger.push(finding(
-            FidelityCategory::Converted,
-            "native_tables_worksheet_name",
-            &spec.summary.id,
-            format!(
-                "Worksheet name {:?} mapped to {name:?}.",
-                spec.summary.display_name
-            ),
-        ));
-    }
+    let name = project_sheet_name(spec, csv, names, ledger)?;
     let mut headers = BTreeSet::new();
     let source_layout = runtime.xlsx_source_layout(&spec.summary.id);
     let columns = spec
