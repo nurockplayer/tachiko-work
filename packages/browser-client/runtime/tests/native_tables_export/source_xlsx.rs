@@ -492,6 +492,104 @@ fn xlsx_overwrite_added_sheet_uses_the_normal_style_font() {
     }
 }
 
+#[test]
+fn xlsx_overwrite_added_sheet_uses_normal_builtin_and_preserves_fallbacks() {
+    let source = parts(BUDGET);
+    let styles = std::str::from_utf8(&source["xl/styles.xml"]).unwrap();
+    let original_base = concat!(
+        r#"<cellStyleXfs count="1">"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" />"#,
+        "</cellStyleXfs>"
+    );
+    let original_named = r#"<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0" hidden="0" /></cellStyles>"#;
+    let base_formats = concat!(
+        r#"<cellStyleXfs count="2">"#,
+        r#"<xf numFmtId="0" fontId="1" fillId="2" borderId="0"/>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="1"/>"#,
+        "</cellStyleXfs>"
+    );
+    let heading = r#"<cellStyle name="Heading" xfId="0"/>"#;
+    let normal = r#"<cellStyle name="Normal" xfId="1" builtinId="0"/>"#;
+    let named = format!(r#"<cellStyles count="2">{heading}{normal}</cellStyles>"#);
+    let heading_only = format!(r#"<cellStyles count="1">{heading}</cellStyles>"#);
+    let template = styles
+        .replace(r#"<borders count="1">"#, r#"<borders count="2">"#)
+        .replace(
+            "</borders>",
+            r#"<border><bottom style="thin"/></border></borders>"#,
+        )
+        .replace(original_base, base_formats);
+    for (name, styles, expected) in [
+        (
+            "Normal at index 1",
+            template.replace(original_named, &named),
+            ["0", "0", "1"],
+        ),
+        (
+            "no named styles",
+            template.replace(original_named, ""),
+            ["1", "2", "0"],
+        ),
+        (
+            "no Normal builtin",
+            template.replace(original_named, &heading_only),
+            ["1", "2", "0"],
+        ),
+        (
+            "no base formats",
+            template
+                .replace(base_formats, "")
+                .replace(original_named, "")
+                .replace(r#" xfId="0""#, ""),
+            ["0", "0", "0"],
+        ),
+    ] {
+        assert_added_sheet_style(source.clone(), styles, expected, name);
+    }
+}
+
+fn assert_added_sheet_style(
+    mut source: BTreeMap<String, Vec<u8>>,
+    styles: String,
+    expected: [&str; 3],
+    case: &str,
+) {
+    source.insert("xl/styles.xml".into(), styles.into_bytes());
+    let bytes = pack(source.clone());
+    let original = import_xlsx(&bytes).unwrap();
+    let (mut host, _, _) = open(&bytes, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    insert_total(&mut host, &added);
+    let saved = overwrite(&mut host);
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+    let reopened = import_xlsx(&bytes).unwrap();
+    let summary = reopened.sheets.last().unwrap();
+    assert_eq!(
+        summary.rows[0][0].value,
+        SourceValue::Number { value: 42.0 }
+    );
+
+    let after = parts(&bytes);
+    let formats = xml_entries(
+        table_for_cell_formats(&after["xl/styles.xml"]).as_bytes(),
+        b"xf",
+    );
+    let (_, sheet) = after
+        .iter()
+        .find(|(path, _)| !source.contains_key(*path))
+        .unwrap();
+    for cell in xml_entries(sheet, b"c") {
+        let style = cell.get("s").map_or(0, |id| id.parse::<usize>().unwrap());
+        let xf = &formats[style];
+        assert_eq!(
+            ["fontId", "fillId", "borderId"].map(|attribute| xf[attribute].as_str()),
+            expected,
+            "{case}"
+        );
+    }
+}
+
 fn table_for_cell_formats(styles: &[u8]) -> &str {
     let xml = std::str::from_utf8(styles).unwrap();
     let (_, table) = xml.split_once("<cellXfs").unwrap();
