@@ -1989,8 +1989,8 @@ mod xlsx_source_parts;
 mod xml_tree;
 use xml_tree::{Xml, attach_xml, restore_xml_bindings};
 
-const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-const REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+pub(crate) const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+pub(crate) const REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
 fn xml_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
@@ -5507,7 +5507,7 @@ fn escape_xstring(value: &str) -> String {
     escape(&encoded)
 }
 
-fn capacity_attribute(value: &str) -> String {
+pub(crate) fn capacity_attribute(value: &str) -> String {
     escape(value).replace('\n', "&#10;").replace('\t', "&#9;")
 }
 pub(super) fn column_name(index: usize) -> String {

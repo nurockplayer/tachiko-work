@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Save added worksheets in place in an opened XLSX while preserving untouched
+  package parts (#1152).
 - Enter or paste A1 formulas into empty cells of a blank workbook, including
   positions that need new rows and columns. One Undo reverses the entire edit
   (#944).
