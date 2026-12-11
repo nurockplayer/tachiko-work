@@ -312,7 +312,7 @@ fn xlsx_overwrite_added_sheet_refuses_caseless_collision() {
 }
 
 #[test]
-fn xlsx_overwrite_added_sheet_refuses_untranslatable_formula() {
+fn xlsx_overwrite_added_sheet_refuses_formula_into_unmapped_source_sheet() {
     let original = import_xlsx(BUDGET).unwrap();
     let (mut host, opened, _) = open(BUDGET, &original.sheets, false);
     let added = add_sheet(&mut host, "Summary");
@@ -325,7 +325,7 @@ fn xlsx_overwrite_added_sheet_refuses_untranslatable_formula() {
         &serde_json::to_vec(&json!({
             "type":"formula_update", "expected_revision":inserted["resulting_revision"],
             "target":{"entity":inserted["entities"][0],"field":sheet["columns"][0]["field_id"]},
-            "source":format!("[{schema}.{column}:sum:1:2]")
+            "source":format!("[{schema}.{column}:total]")
         }))
         .unwrap(),
     ));
