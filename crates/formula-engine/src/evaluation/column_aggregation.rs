@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -70,31 +70,83 @@ struct LookupColumn {
 
 #[derive(Default)]
 pub(super) struct LookupIndex {
-    text: BTreeMap<Rc<str>, EntityId>,
+    text: LookupTextIndex,
     other: BTreeMap<CriterionKey, EntityId>,
 }
 
-impl LookupIndex {
-    fn insert(&mut self, key: CriterionKey, id: &EntityId, text_keys: &mut BTreeSet<Rc<str>>) {
-        if let CriterionKey::Text(text) = key {
-            let shared = if let Some(shared) = text_keys.get(text.as_str()) {
-                Rc::clone(shared)
-            } else {
-                let shared = Rc::from(text);
-                text_keys.insert(Rc::clone(&shared));
-                shared
-            };
-            self.text.entry(shared).or_insert_with(|| id.clone());
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+struct SharedText(Rc<String>);
+
+impl Borrow<str> for SharedText {
+    fn borrow(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+#[derive(Default)]
+struct LookupTextIndex {
+    owned: BTreeMap<String, EntityId>,
+    shared: BTreeMap<SharedText, EntityId>,
+}
+
+impl LookupTextIndex {
+    fn get_key_value(&self, key: &str) -> Option<(&str, &EntityId)> {
+        if self.shared.is_empty() {
+            self.owned
+                .get_key_value(key)
+                .map(|(text, id)| (text.as_str(), id))
         } else {
-            self.other.entry(key).or_insert_with(|| id.clone());
+            self.shared
+                .get_key_value(key)
+                .map(|(text, id)| (text.borrow(), id))
+        }
+    }
+
+    fn share(&mut self, pool: &mut BTreeSet<SharedText>) {
+        for (text, id) in std::mem::take(&mut self.owned) {
+            self.shared.insert(intern_text_key(text, pool), id);
+        }
+    }
+}
+
+impl LookupIndex {
+    fn insert(
+        &mut self,
+        key: CriterionKey,
+        id: &EntityId,
+        text_keys: Option<&mut BTreeSet<SharedText>>,
+    ) {
+        match (key, text_keys) {
+            (CriterionKey::Text(text), Some(text_keys)) => {
+                self.text
+                    .shared
+                    .entry(intern_text_key(text, text_keys))
+                    .or_insert_with(|| id.clone());
+            }
+            (CriterionKey::Text(text), None) => {
+                self.text.owned.entry(text).or_insert_with(|| id.clone());
+            }
+            (key, _) => {
+                self.other.entry(key).or_insert_with(|| id.clone());
+            }
         }
     }
 
     pub(super) fn get(&self, key: &CriterionKey) -> Option<&EntityId> {
         match key {
-            CriterionKey::Text(text) => self.text.get(text.as_str()),
+            CriterionKey::Text(text) => self.text.get_key_value(text).map(|(_, id)| id),
             _ => self.other.get(key),
         }
+    }
+}
+
+fn intern_text_key(text: String, text_keys: &mut BTreeSet<SharedText>) -> SharedText {
+    if let Some(shared) = text_keys.get(text.as_str()) {
+        shared.clone()
+    } else {
+        let shared = SharedText(Rc::new(text));
+        text_keys.insert(shared.clone());
+        shared
     }
 }
 
@@ -121,7 +173,7 @@ pub(crate) struct ColumnCache {
     indexes: BTreeMap<ColumnRef, CriterionIndex>,
     conditionals: BTreeMap<ConditionalKey, Result<Number, CalculationFailure>>,
     lookup_columns: BTreeMap<LookupScope, LookupColumn>,
-    lookup_text_keys: BTreeMap<ColumnRef, BTreeSet<Rc<str>>>,
+    lookup_text_keys: BTreeMap<ColumnRef, BTreeSet<SharedText>>,
 }
 
 impl ColumnCache {
@@ -169,16 +221,21 @@ impl ColumnCache {
         column: &ColumnRef,
         rows: Option<(u32, u32)>,
     ) -> (&LookupIndex, Option<&FieldRef>) {
-        let entry = self
+        let scope = (column.clone(), rows);
+        if self
             .lookup_columns
-            .entry((column.clone(), rows))
-            .or_default();
+            .get(&scope)
+            .is_none_or(|entry| entry.index.is_none())
+        {
+            self.share_lookup_text_keys(column);
+        }
+        let entry = self.lookup_columns.entry(scope).or_default();
         let index = entry.index.get_or_insert_with(|| {
             let mut index = LookupIndex::default();
-            let text_keys = self.lookup_text_keys.entry(column.clone()).or_default();
+            let mut text_keys = self.lookup_text_keys.get_mut(column);
             let add = |(id, entity): (&EntityId, &Entity)| {
                 if let Some(key) = lookup_key::cell_key(id, entity, column, values)? {
-                    index.insert(key, id, text_keys);
+                    index.insert(key, id, text_keys.as_deref_mut());
                 }
                 Ok(())
             };
@@ -210,6 +267,23 @@ impl ColumnCache {
                 .as_ref()
                 .and_then(|result| result.as_ref().err()),
         )
+    }
+
+    fn share_lookup_text_keys(&mut self, column: &ColumnRef) {
+        if self.lookup_text_keys.contains_key(column) {
+            return;
+        }
+        // Only a second built index can share keys with the first.
+        let first_index = self
+            .lookup_columns
+            .range_mut((column.clone(), None)..)
+            .take_while(|((candidate, _), _)| candidate == column)
+            .find_map(|(_, entry)| entry.index.as_mut());
+        if let Some(index) = first_index {
+            index
+                .text
+                .share(self.lookup_text_keys.entry(column.clone()).or_default());
+        }
     }
 
     pub(super) fn finite_lookup_error(
