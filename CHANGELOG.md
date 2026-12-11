@@ -4,6 +4,10 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Extend Excel tables and their filters when rows are appended directly below
+  a table without totals and the XLSX is saved in place (#1158).
+- Report a positional-order conflict when one branch changes row order and the
+  other adds or edits a finite lookup against that order (#1258).
 - Name imported CSV worksheets from an explicit name or the source filename
   when the caller supplies one (#1154).
 - Save added worksheets in place in an opened XLSX while preserving untouched
@@ -12,6 +16,9 @@ All notable changes to Tachiko Work are documented in this file.
   default cell format is a date or another non-General format (#1331).
 - Open XLSX formulas that use static workbook names as live references and
   disclose unused or unrepresentable names (#1318).
+- Open XLSX formulas with sheet-qualified defined names as live references when
+  representable. Otherwise, keep Excel's cached value and report the fidelity
+  loss (#1330).
 - Restore stored authored formula text when undoing a cell clear, row
   insertion, or table deletion. Document merge preserves the stored text for
   the selected formula (#1259).

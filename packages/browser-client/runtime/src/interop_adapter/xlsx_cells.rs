@@ -10,6 +10,31 @@ use super::{
     is_general_format, native_tables_compatibility, output_style, worksheet_path, xml_part,
 };
 
+pub(super) fn external_reference(formula: &str) -> bool {
+    formula.contains('[') && !local_table_sum(formula)
+}
+
+pub(super) fn formula_needs_cache(raw: &str, source: &str) -> bool {
+    local_table_sum(raw) || super::unsupported_formula_function(source, true)
+}
+
+// A simple local table column can be retained as a cache without executing the formula.
+fn local_table_sum(formula: &str) -> bool {
+    let Some((function, argument)) = formula.split_once('(') else {
+        return false;
+    };
+    let Some((table, column)) = argument.strip_suffix("])").and_then(|s| s.split_once('[')) else {
+        return false;
+    };
+    function.eq_ignore_ascii_case("SUM")
+        && table.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+        && table
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'.'))
+        && !column.is_empty()
+        && !column.contains(['[', ']', '@', '#', '\''])
+}
+
 fn formula_format_supported(format: NumberFormatKind, date_cache: bool) -> bool {
     matches!(
         (format, date_cache),
