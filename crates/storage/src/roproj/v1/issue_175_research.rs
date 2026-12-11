@@ -1977,7 +1977,6 @@ fn dependency_facts(
         .collect()
 }
 
-#[allow(clippy::too_many_lines)]
 fn validate_structural_coverage(
     directory: &Directory,
     schema_fields: &BTreeMap<(String, String), (FieldTypeFact, bool)>,
@@ -1985,6 +1984,48 @@ fn validate_structural_coverage(
     presence: &[FieldPresenceFact],
     references: &[EntityReferenceFact],
     dependencies: &BTreeMap<IndexedFieldRef, BTreeSet<IndexedFieldRef>>,
+) -> Result<(), FormatError> {
+    validate_entity_and_field_coverage(directory, schema_fields, entity_schemas, presence)?;
+    validate_reference_targets(schema_fields, entity_schemas, references)?;
+    for (source, targets) in dependencies {
+        let source_schema = &entity_schemas[&source.entity];
+        if schema_fields[&(source_schema.clone(), source.field.clone())].0 != FieldTypeFact::Number
+        {
+            return invalid_representation(format!(
+                "formula field '{}.{}' is not declared Number",
+                source.entity, source.field
+            ));
+        }
+        for target in targets {
+            let target_schema = entity_schemas.get(&target.entity).ok_or_else(|| {
+                FormatError::InvalidRoProjectRepresentation {
+                    message: format!("formula target entity '{}' does not exist", target.entity),
+                }
+            })?;
+            let Some((target_type, _)) =
+                schema_fields.get(&(target_schema.clone(), target.field.clone()))
+            else {
+                return invalid_representation(format!(
+                    "formula target '{}.{}' does not exist",
+                    target.entity, target.field
+                ));
+            };
+            if target_type != &FieldTypeFact::Number {
+                return invalid_representation(format!(
+                    "formula target '{}.{}' is not numeric",
+                    target.entity, target.field
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_entity_and_field_coverage(
+    directory: &Directory,
+    schema_fields: &BTreeMap<(String, String), (FieldTypeFact, bool)>,
+    entity_schemas: &BTreeMap<String, String>,
+    presence: &[FieldPresenceFact],
 ) -> Result<(), FormatError> {
     let present = presence
         .iter()
@@ -2037,6 +2078,14 @@ fn validate_structural_coverage(
             ));
         }
     }
+    Ok(())
+}
+
+fn validate_reference_targets(
+    schema_fields: &BTreeMap<(String, String), (FieldTypeFact, bool)>,
+    entity_schemas: &BTreeMap<String, String>,
+    references: &[EntityReferenceFact],
+) -> Result<(), FormatError> {
     for reference in references {
         let source_schema = &entity_schemas[&reference.source.entity];
         let (FieldTypeFact::Reference { schema: expected }, _) =
@@ -2060,37 +2109,6 @@ fn validate_structural_coverage(
                 "reference target '{}' has wrong schema",
                 reference.target_entity
             ));
-        }
-    }
-    for (source, targets) in dependencies {
-        let source_schema = &entity_schemas[&source.entity];
-        if schema_fields[&(source_schema.clone(), source.field.clone())].0 != FieldTypeFact::Number
-        {
-            return invalid_representation(format!(
-                "formula field '{}.{}' is not declared Number",
-                source.entity, source.field
-            ));
-        }
-        for target in targets {
-            let target_schema = entity_schemas.get(&target.entity).ok_or_else(|| {
-                FormatError::InvalidRoProjectRepresentation {
-                    message: format!("formula target entity '{}' does not exist", target.entity),
-                }
-            })?;
-            let Some((target_type, _)) =
-                schema_fields.get(&(target_schema.clone(), target.field.clone()))
-            else {
-                return invalid_representation(format!(
-                    "formula target '{}.{}' does not exist",
-                    target.entity, target.field
-                ));
-            };
-            if target_type != &FieldTypeFact::Number {
-                return invalid_representation(format!(
-                    "formula target '{}.{}' is not numeric",
-                    target.entity, target.field
-                ));
-            }
         }
     }
     Ok(())
