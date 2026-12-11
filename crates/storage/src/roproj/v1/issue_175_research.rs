@@ -313,6 +313,16 @@ impl Drop for ResearchTempDirectory {
     }
 }
 
+#[derive(Clone, Copy)]
+struct HostAdmissionControls<'a> {
+    cancel: Option<&'a AtomicBool>,
+    records_completed: Option<&'a AtomicUsize>,
+    pause_before_final_validation: Option<&'a AtomicBool>,
+    validation_cancel_at_poll: Option<usize>,
+    post_read_probe: Option<PostReadCancellationProbe<'a>>,
+    semantic_current_published: Option<&'a AtomicBool>,
+}
+
 /// Research A1 host path: start from the same exact filesystem tree as A0,
 /// retain only manifest/schema bytes and one entity record at a time, and
 /// publish semantic authority only after complete exact admission.
@@ -321,22 +331,38 @@ fn admit_one_pass_host(
     root: &Path,
     collect_work: bool,
 ) -> Result<(Document, AdmissionWork, HostAdmissionTimings), FormatError> {
-    let outcome =
-        admit_one_pass_host_controlled(root, collect_work, None, None, None, None, None, None)?;
+    let outcome = admit_one_pass_host_controlled(
+        root,
+        collect_work,
+        HostAdmissionControls {
+            cancel: None,
+            records_completed: None,
+            pause_before_final_validation: None,
+            validation_cancel_at_poll: None,
+            post_read_probe: None,
+            semantic_current_published: None,
+        },
+    )?;
     Ok(outcome.expect_semantic_current())
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Keep cancellation checkpoints, timings, and publication in order in the single admission pass."
+)]
 fn admit_one_pass_host_controlled(
     root: &Path,
     collect_work: bool,
-    cancel: Option<&AtomicBool>,
-    records_completed: Option<&AtomicUsize>,
-    pause_before_final_validation: Option<&AtomicBool>,
-    validation_cancel_at_poll: Option<usize>,
-    post_read_probe: Option<PostReadCancellationProbe<'_>>,
-    semantic_current_published: Option<&AtomicBool>,
+    controls: HostAdmissionControls<'_>,
 ) -> Result<ControlledHostAdmissionOutcome, FormatError> {
+    let HostAdmissionControls {
+        cancel,
+        records_completed,
+        pause_before_final_validation,
+        validation_cancel_at_poll,
+        post_read_probe,
+        semantic_current_published,
+    } = controls;
     let started = Instant::now();
     super::super::host::require_directory(root, "canonical .roproj root")?;
     super::super::host::require_exact_root_entries(root)?;
@@ -3162,12 +3188,14 @@ fn issue_175_progressive_source_preview_is_non_authoritative_and_cancellable() {
     let error = admit_one_pass_host_controlled(
         &root,
         false,
-        Some(&cancel),
-        Some(&records),
-        None,
-        None,
-        None,
-        None,
+        HostAdmissionControls {
+            cancel: Some(&cancel),
+            records_completed: Some(&records),
+            pause_before_final_validation: None,
+            validation_cancel_at_poll: None,
+            post_read_probe: None,
+            semantic_current_published: None,
+        },
     )
     .unwrap_err();
     assert!(matches!(
@@ -3261,12 +3289,14 @@ fn issue_175_background_admission_cancels_before_large_metadata_parse() {
     let error = admit_one_pass_host_controlled(
         &root,
         false,
-        Some(&cancel),
-        Some(&records),
-        None,
-        None,
-        None,
-        None,
+        HostAdmissionControls {
+            cancel: Some(&cancel),
+            records_completed: Some(&records),
+            pause_before_final_validation: None,
+            validation_cancel_at_poll: None,
+            post_read_probe: None,
+            semantic_current_published: None,
+        },
     )
     .unwrap_err();
     assert!(matches!(
@@ -3305,15 +3335,17 @@ fn issue_175_post_read_phases_have_deterministic_cancellation_checkpoints() {
             admit_one_pass_host_controlled(
                 &worker_root,
                 true,
-                Some(&worker_cancel),
-                Some(&worker_records),
-                None,
-                None,
-                Some(PostReadCancellationProbe {
-                    pause_at: stage,
-                    reached: &worker_reached,
-                }),
-                Some(&worker_published),
+                HostAdmissionControls {
+                    cancel: Some(&worker_cancel),
+                    records_completed: Some(&worker_records),
+                    pause_before_final_validation: None,
+                    validation_cancel_at_poll: None,
+                    post_read_probe: Some(PostReadCancellationProbe {
+                        pause_at: stage,
+                        reached: &worker_reached,
+                    }),
+                    semantic_current_published: Some(&worker_published),
+                },
             )
         });
         while !reached.load(Ordering::Acquire) {
@@ -3356,15 +3388,17 @@ fn issue_175_large_record_cancels_after_read_without_semantic_publication() {
         admit_one_pass_host_controlled(
             &worker_root,
             true,
-            Some(&worker_cancel),
-            Some(&worker_records),
-            None,
-            None,
-            Some(PostReadCancellationProbe {
-                pause_at: PostReadStage::RecordRead,
-                reached: &worker_record_read,
-            }),
-            Some(&worker_published),
+            HostAdmissionControls {
+                cancel: Some(&worker_cancel),
+                records_completed: Some(&worker_records),
+                pause_before_final_validation: None,
+                validation_cancel_at_poll: None,
+                post_read_probe: Some(PostReadCancellationProbe {
+                    pause_at: PostReadStage::RecordRead,
+                    reached: &worker_record_read,
+                }),
+                semantic_current_published: Some(&worker_published),
+            },
         )
     });
     while !record_read.load(Ordering::Acquire) {
@@ -3398,12 +3432,14 @@ fn issue_175_large_record_fast_path_requires_foreground_exact_admission() {
     let outcome = admit_one_pass_host_controlled(
         &root,
         true,
-        Some(&cancel),
-        Some(&records),
-        None,
-        None,
-        None,
-        Some(&semantic_current_published),
+        HostAdmissionControls {
+            cancel: Some(&cancel),
+            records_completed: Some(&records),
+            pause_before_final_validation: None,
+            validation_cancel_at_poll: None,
+            post_read_probe: None,
+            semantic_current_published: Some(&semantic_current_published),
+        },
     )
     .unwrap();
     assert!(matches!(
@@ -3469,9 +3505,19 @@ fn issue_175_host_validation_cancels_at_formula_node_checkpoint() {
     // With one schema, field, entity, and formula, poll 11 enters the AST and
     // poll 12 is the 64-node formula checkpoint. This exercises the real host
     // decode/admission path rather than cancelling in an earlier key scan.
-    let error =
-        admit_one_pass_host_controlled(&root, false, None, None, None, Some(12), None, None)
-            .unwrap_err();
+    let error = admit_one_pass_host_controlled(
+        &root,
+        false,
+        HostAdmissionControls {
+            cancel: None,
+            records_completed: None,
+            pause_before_final_validation: None,
+            validation_cancel_at_poll: Some(12),
+            post_read_probe: None,
+            semantic_current_published: None,
+        },
+    )
+    .unwrap_err();
 
     assert!(matches!(
         error,
@@ -3494,12 +3540,14 @@ fn issue_175_cancellation_after_decode_never_publishes_semantic_current() {
         admit_one_pass_host_controlled(
             &worker_root,
             false,
-            Some(&worker_cancel),
-            None,
-            Some(&worker_reached),
-            None,
-            None,
-            None,
+            HostAdmissionControls {
+                cancel: Some(&worker_cancel),
+                records_completed: None,
+                pause_before_final_validation: Some(&worker_reached),
+                validation_cancel_at_poll: None,
+                post_read_probe: None,
+                semantic_current_published: None,
+            },
         )
     });
     while !final_validation_reached.load(Ordering::Acquire) {
@@ -4306,12 +4354,14 @@ fn issue_175_progressive_background_interference_and_cancellation() {
                 admit_one_pass_host_controlled(
                     &worker_root,
                     false,
-                    Some(&worker_cancel),
-                    Some(&worker_records),
-                    None,
-                    None,
-                    None,
-                    None,
+                    HostAdmissionControls {
+                        cancel: Some(&worker_cancel),
+                        records_completed: Some(&worker_records),
+                        pause_before_final_validation: None,
+                        validation_cancel_at_poll: None,
+                        post_read_probe: None,
+                        semantic_current_published: None,
+                    },
                 )
             });
             while background_records.load(Ordering::Acquire) < BACKGROUND_START_RECORDS
@@ -4406,12 +4456,14 @@ fn issue_175_progressive_background_interference_and_cancellation() {
             admit_one_pass_host_controlled(
                 &worker_root,
                 false,
-                Some(&worker_cancel),
-                Some(&worker_records),
-                None,
-                None,
-                None,
-                None,
+                HostAdmissionControls {
+                    cancel: Some(&worker_cancel),
+                    records_completed: Some(&worker_records),
+                    pause_before_final_validation: None,
+                    validation_cancel_at_poll: None,
+                    post_read_probe: None,
+                    semantic_current_published: None,
+                },
             )
         });
         let cancellation_threshold = entity_count.min(64);
