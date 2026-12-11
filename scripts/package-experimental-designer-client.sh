@@ -238,6 +238,7 @@ fs.writeFileSync(path.join(kitDir, "artifact-manifest.json"), `${JSON.stringify(
     "inspectSpreadsheet",
     "importSpreadsheet",
     "importSpreadsheetWorkingSize",
+    "csvImportWorksheetNaming",
     "inspectCurrentProject",
     "inspectImportedProject",
     "inspectImportedProjectWorkingSize",

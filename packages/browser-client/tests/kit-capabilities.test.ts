@@ -46,7 +46,7 @@ function publicSurface(): string[] {
   }
 }
 
-const projectionMarkers = ["columnDisplayNameExplicit", "columnConstraintProjection"];
+const featureMarkers = ["columnDisplayNameExplicit", "columnConstraintProjection", "csvImportWorksheetNaming"];
 
 describe("kit manifest capabilities", () => {
   it("lists every public client method and entry function exactly once", () => {
@@ -56,11 +56,11 @@ describe("kit manifest capabilities", () => {
     expect(capabilities).toContain("moveCellsAt");
     expect(capabilities).toContain("queryCapacity");
     expect(capabilities).toContain("isCapacityFailure");
-    expect([...capabilities].sort()).toEqual([...publicSurface(), ...projectionMarkers].sort());
+    expect([...capabilities].sort()).toEqual([...publicSurface(), ...featureMarkers].sort());
   });
 
-  it("advertises optional-field projection features without inventing methods", () => {
-    for (const marker of projectionMarkers) {
+  it("advertises feature markers without inventing methods", () => {
+    for (const marker of featureMarkers) {
       expect(manifestCapabilities()).toContain(marker);
       expect(publicSurface()).not.toContain(marker);
     }
