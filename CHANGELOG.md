@@ -4,6 +4,9 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Restore stored authored formula text when undoing a cell clear, row
+  insertion, or table deletion. Document merge preserves the stored text for
+  the selected formula (#1259).
 - Enter or paste A1 formulas into empty cells of a blank workbook, including
   positions that need new rows and columns. One Undo reverses the entire edit
   (#944).
