@@ -9,7 +9,7 @@ use crate::{
     FieldDefinition, FieldKey, FieldRef, FieldType, IdGenerator, NewTableIds, PasteCellInput,
     PublicationProjection, RowIds, ScalarEditInput, SchemaId, SemanticCommand, SemanticIdKind,
     appended_field_id, auto_input, cell_edit_commands, initial_value, native_table_row,
-    pasted_column_input, table_error, tracker_error, value_command,
+    pasted_column_input, table_error,
 };
 
 pub(super) fn candidate(
@@ -254,13 +254,13 @@ fn paste_fields<'a>(
         .collect()
 }
 
-#[derive(Clone, Copy)]
 struct PasteAllocation {
     columns: Vec<FieldDefinition>,
     rows: Vec<crate::Entity>,
     row_serial: usize,
 }
 
+#[derive(Clone, Copy)]
 struct PasteRowsContext<'a> {
     command_context: PasteCommandContext<'a>,
     existing_rows: &'a [crate::EntityId],
