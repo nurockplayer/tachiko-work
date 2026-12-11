@@ -4,9 +4,9 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
-- Preserve the exact formula spelling when undoing a cell clear, row
-  insertion, or table deletion. Document merge preserves spelling for the
-  selected formula (#1259).
+- Restore stored authored formula text when undoing a cell clear, row
+  insertion, or table deletion. Document merge preserves the stored text for
+  the selected formula (#1259).
 - Open, edit, save as a Work project, and export a headered XLSX list with up to
   20,000 data rows in one formula-free table without a live summary footer.
   Ordinary XLSX inspection reports XML element exhaustion as a capacity refusal

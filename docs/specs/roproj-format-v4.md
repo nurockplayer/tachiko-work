@@ -116,7 +116,9 @@ contains at most 4,096 UTF-8 bytes.
 
 The bound expression continues to determine calculation and dependencies.
 The edit command accepts text only when it binds to that expression in the
-revision-pinned grid and stores the accepted spelling verbatim.
+revision-pinned grid. Work capitalizes function names and trims padding just
+inside parentheses. Microsoft documents automatic function-name
+capitalization in [Using functions and nested functions in Excel formulas](https://support.microsoft.com/en-us/excel/using-functions-and-nested-functions-in-excel-formulas).
 
 Work may return a derived A1 rendering when the editable text is absent or
 does not bind in the requested geometry. Structural edits that affect

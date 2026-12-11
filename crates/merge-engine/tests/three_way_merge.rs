@@ -66,7 +66,7 @@ fn balance_document(damage: f64, attack_interval: f64) -> Document {
 #[test]
 fn identical_merge_preserves_authored_formula_text() {
     let mut document = balance_document(12.0, 2.0);
-    document.set_authored_formula(&FieldRef::new("iron_sword", "dps"), Some("B2 / A2".into()));
+    document.set_authored_formula(&FieldRef::new("iron_sword", "dps"), Some("B2  /  A2".into()));
 
     let MergeOutcome::Merged(candidate) = merge(&document, &document, &document) else {
         panic!("identical documents must merge");

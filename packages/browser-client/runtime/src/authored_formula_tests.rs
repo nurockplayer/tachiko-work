@@ -186,7 +186,7 @@ fn authored_formula_edit_and_reopen() {
         ("=C2+D2", "=C2+D2"),
         ("=SUM(B2:B4)", "=SUM(B2:B4)"),
         ("=A2*2", "=A2*2"),
-        ("=sum( B2:B4 )", "=sum( B2:B4 )"),
+        ("=sum( B2:B4 )", "=SUM(B2:B4)"),
     ] {
         let mut grid = Grid::new(if typed.starts_with("=VLOOKUP") { 3 } else { 4 });
         grid.update(typed, typed).unwrap();
@@ -250,7 +250,7 @@ fn authored_formula_drops_on_row_insert() {
 #[test]
 fn authored_formula_clear_undo_and_redo() {
     let mut grid = Grid::new(4);
-    let authored = "=sum( B2:B4 )";
+    let authored = "=A2  *  2";
     grid.update(authored, authored).unwrap();
     let before = grid.runtime.session.document().clone();
     let revision = grid.runtime.current_revision().to_owned();
@@ -269,7 +269,7 @@ fn authored_formula_clear_undo_and_redo() {
 #[test]
 fn authored_formula_row_insert_undo_and_redo() {
     let mut grid = Grid::new(4);
-    let authored = "=sum( B2:B4 )";
+    let authored = "=A2  *  2";
     grid.update(authored, authored).unwrap();
     let document = grid.runtime.session.document().clone();
     let input = grid.input("");
@@ -305,7 +305,7 @@ fn authored_formula_table_delete_undo_and_redo() {
             }],
         )
         .unwrap();
-    let authored = "=sum( B2:B4 )";
+    let authored = "=A2  *  2";
     grid.update(authored, authored).unwrap();
     let before = grid.runtime.session.document().clone();
     let revision = grid.runtime.current_revision().to_owned();

@@ -398,6 +398,7 @@ impl DesignerRuntime {
         let expected = self
             .unchanged_positional_lookup(document, &target, &input.geometry, text)
             .unwrap_or(&expression);
+        let normalized = normalize_authored_text(text);
         let source_matches = parse_expression(source)
             .ok()
             .and_then(|parsed| bind_expression(document, &target, &parsed).ok())
@@ -405,6 +406,63 @@ impl DesignerRuntime {
         if !source_matches {
             return Err(mismatch());
         }
-        Ok(text.to_owned())
+        Ok(normalized)
     }
+}
+
+/// Capitalize function tokens and remove padding just inside parentheses.
+/// Preserve sheet names and string literals, including doubled quote escapes.
+fn normalize_authored_text(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    let mut quote = None;
+    let mut cursor = 0;
+    while let Some(ch) = text[cursor..].chars().next() {
+        let start = cursor;
+        cursor += ch.len_utf8();
+        match ch {
+            next if quote.is_some() || matches!(next, '\'' | '"') => {
+                update_quote(&mut quote, next);
+                output.push(next);
+            }
+            next if next.is_ascii_alphabetic() || next == '_' => {
+                cursor = identifier_end(text, cursor);
+                write_identifier(&mut output, text, start, cursor);
+            }
+            next if !is_inner_padding(text, start, next) => output.push(next),
+            _ => {}
+        }
+    }
+    output
+}
+
+fn update_quote(quote: &mut Option<char>, ch: char) {
+    match *quote {
+        Some(open) if ch == open => *quote = None,
+        None => *quote = Some(ch),
+        _ => {}
+    }
+}
+
+fn write_identifier(output: &mut String, text: &str, start: usize, end: usize) {
+    let name = &text[start..end];
+    if text[end..].trim_start().starts_with('(') {
+        output.push_str(&name.to_ascii_uppercase());
+    } else {
+        output.push_str(name);
+    }
+}
+
+fn identifier_end(text: &str, mut cursor: usize) -> usize {
+    while let Some(ch) = text[cursor..].chars().next() {
+        if !(ch.is_alphanumeric() || "_$!.".contains(ch)) {
+            break;
+        }
+        cursor += ch.len_utf8();
+    }
+    cursor
+}
+
+fn is_inner_padding(text: &str, at: usize, ch: char) -> bool {
+    ch.is_ascii_whitespace()
+        && (text[..at].trim_end().ends_with('(') || text[at..].trim_start().starts_with(')'))
 }
