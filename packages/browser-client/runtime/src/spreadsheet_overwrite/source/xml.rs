@@ -14,6 +14,7 @@ use crate::{
 use super::{SheetEdits, WORKBOOK, column_name, contents, finding, package_error, refusal};
 
 mod added;
+pub(super) mod table;
 pub(super) use added::register_sheets;
 
 const MAIN: &[u8] = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -332,10 +333,7 @@ impl Worksheet<'_> {
             last = (last.0.max(row), last.1.max(column));
         }
         if (first, last) != original {
-            // quick-xml borrows the raw attribute value from the opening tag.
-            let offset = attribute.value.as_ptr().addr() - dimension.node.as_ptr().addr();
-            let start = dimension.span.start + 1 + offset;
-            let range = start..start + attribute.value.len();
+            let range = dimension.reference_span()?;
             self.patches.push((
                 range,
                 format!("{}:{}", address(first), address(last)).into_bytes(),
@@ -589,6 +587,28 @@ pub(super) fn recalculate(bytes: &[u8]) -> Result<Option<Vec<u8>>, DesignerError
     Ok(Some(splice(bytes, insertion..insertion, &[tag.as_bytes()])))
 }
 
+pub(super) fn recalculate_from_sheet(bytes: &[u8]) -> Result<Vec<u8>, DesignerError> {
+    let mut scan = Tags::new(bytes);
+    let mut after_data = None;
+    while let Some(tag) = scan.next_within(1)? {
+        if tag.depth != 1 {
+            continue;
+        }
+        if tag.is(b"sheetCalcPr") {
+            let mut updated = tag_with_attrs(&tag.node, &[b"fullCalcOnLoad"]);
+            updated.push_attribute(("fullCalcOnLoad", "1"));
+            return Ok(tag.replace(bytes, &updated));
+        }
+        if tag.is(b"sheetData") {
+            let name = child_name(&tag, "sheetCalcPr");
+            after_data = Some((scan.payload(&tag)?.1, name));
+        }
+    }
+    let (position, name) = after_data.expect("edited sheet contains sheetData");
+    let element = format!("<{name} fullCalcOnLoad=\"1\"/>");
+    Ok(splice(bytes, position..position, &[element.as_bytes()]))
+}
+
 fn update_calculation(bytes: &[u8], tag: &Tag<'_>) -> Result<Option<Vec<u8>>, DesignerError> {
     if decoded_attr(&tag.node, b"calcMode")?.as_deref() == Some("manual") {
         return Err(cell_refusal(
@@ -651,6 +671,18 @@ struct Tag<'a> {
 impl Tag<'_> {
     fn is(&self, local: &[u8]) -> bool {
         self.main && self.node.local_name().as_ref() == local
+    }
+
+    fn reference_span(&self) -> Result<Range<usize>, DesignerError> {
+        let attribute = self
+            .node
+            .try_get_attribute("ref")
+            .map_err(package_error)?
+            .expect("validated reference attribute");
+        // quick-xml borrows the raw attribute value from the opening tag.
+        let offset = attribute.value.as_ptr().addr() - self.node.as_ptr().addr();
+        let start = self.span.start + 1 + offset;
+        Ok(start..start + attribute.value.len())
     }
 
     fn replace(&self, bytes: &[u8], node: &BytesStart<'_>) -> Vec<u8> {

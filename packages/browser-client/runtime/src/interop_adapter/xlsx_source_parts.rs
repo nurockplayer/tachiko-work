@@ -36,6 +36,35 @@ pub(super) fn inventory<'a>(
     Ok(findings)
 }
 
+pub(crate) fn worksheet_table_target(
+    parts: &BTreeMap<String, Vec<u8>>,
+    sheet: &str,
+    id: &str,
+    working: bool,
+) -> Result<Option<String>> {
+    let path = relationship_path(sheet);
+    let Some(bytes) = parts.get(&path) else {
+        return Ok(None);
+    };
+    let root = relationship_xml(&path, bytes, working)?;
+    let mut links = root
+        .children
+        .iter()
+        .filter(|link| link.attr("Id") == Some(id));
+    let Some(link) = links.next() else {
+        return Ok(None);
+    };
+    if links.next().is_some()
+        || relationship_type(link) != Some("table")
+        || link.attr("TargetMode") == Some("External")
+    {
+        return Ok(None);
+    }
+    let target = target_path(sheet, link)?;
+    xml_part(parts, &target, "table", MAIN, working)?;
+    Ok(Some(target))
+}
+
 fn inventory_worksheet_targets(
     parts: &BTreeMap<String, Vec<u8>>,
     sheet: &str,
