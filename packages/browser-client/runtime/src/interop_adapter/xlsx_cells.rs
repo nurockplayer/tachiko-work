@@ -102,13 +102,13 @@ fn scalar_xlookup(cell: &Xml, formula: &Xml) -> Option<()> {
         return None;
     }
     let argument = named_call(&formula.text, "_xlfn.XLOOKUP")?;
-    let call = lookup_call("XLOOKUP", argument)?;
-    if call.if_missing.is_some() {
+    let lookup = lookup_call("XLOOKUP", argument)?;
+    if lookup.if_missing.is_some() {
         return None;
     }
-    cell_reference(qualified_a1_range(call.key).1)?;
-    vertical_a1_range(qualified_a1_range(&call.keys).1)?;
-    vertical_a1_range(qualified_a1_range(&call.results).1)?;
+    cell_reference(qualified_a1_range(lookup.key).1)?;
+    vertical_a1_range(qualified_a1_range(&lookup.keys).1)?;
+    vertical_a1_range(qualified_a1_range(&lookup.results).1)?;
     Some(())
 }
 
