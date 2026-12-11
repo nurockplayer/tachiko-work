@@ -57,13 +57,30 @@ fn changes_range_in(
     changed: &BTreeSet<&SchemaId>,
 ) -> bool {
     let prior = match prior {
-        Some(Value::Formula(expression)) => expression.range_uses(),
+        Some(Value::Formula(expression)) => positional_uses(expression),
         _ => Vec::new(),
     };
-    expression
-        .range_uses()
+    positional_uses(expression)
         .into_iter()
-        .any(|span| changed.contains(&span.0.schema) && !prior.contains(&span))
+        .any(|usage| changed.contains(usage.0) && !prior.contains(&usage))
+}
+
+fn positional_uses(expression: &Expression) -> Vec<(&SchemaId, &Expression)> {
+    let mut uses = Vec::new();
+    let mut pending = vec![expression];
+    while let Some(node) = pending.pop() {
+        match node {
+            Expression::RangeAggregate { column, .. }
+            | Expression::Lookup {
+                key_column: column,
+                rows: Some(_),
+                ..
+            } => uses.push((&column.schema, node)),
+            _ => {}
+        }
+        pending.extend(node.children());
+    }
+    uses
 }
 
 fn changed_row_facts<'a>(
