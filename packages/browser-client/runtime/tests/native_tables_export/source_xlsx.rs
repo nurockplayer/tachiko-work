@@ -472,6 +472,8 @@ fn xlsx_overwrite_added_sheet_uses_the_normal_style_font() {
         "expected one new Normal-style xf"
     );
     let plain = &appended_formats[0];
+    // cellStyleXfs is optional, so the appended xf never names a base style record.
+    assert!(!plain.contains_key("xfId"), "appended xf must not set xfId");
     for (attribute, value) in [
         ("numFmtId", "0"),
         ("fontId", "1"),
