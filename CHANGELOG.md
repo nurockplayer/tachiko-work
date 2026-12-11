@@ -10,6 +10,9 @@ All notable changes to Tachiko Work are documented in this file.
   package parts (#1152).
 - Open XLSX formulas that use static workbook names as live references and
   disclose unused or unrepresentable names (#1318).
+- Open XLSX formulas with sheet-qualified defined names as live references when
+  representable. Otherwise, keep Excel's cached value and report the fidelity
+  loss (#1330).
 - Restore stored authored formula text when undoing a cell clear, row
   insertion, or table deletion. Document merge preserves the stored text for
   the selected formula (#1259).
