@@ -9,7 +9,7 @@ use grid_visibility::{
     column_grid, data_row_visibility, hidden_attribute, inventory_grid_attributes,
     inventory_hidden, visibility_finding, write_grid_columns,
 };
-use xlsx_header::{rows_above_header, xlsx_attempted_data_rows, xlsx_layout_row};
+use xlsx_header::{xlsx_attempted_data_rows, xlsx_layout_row};
 
 use crate::interop_document::quoted_sheet_name;
 use quick_xml::{
@@ -3591,7 +3591,7 @@ pub(crate) fn import_xlsx_profile(
         let data = xml
             .child("sheetData")
             .ok_or_else(|| InteropError::Invalid("Missing sheetData".into()))?;
-        let row_limit = working_geometry::xlsx_rows(working, single_sheet, data);
+        let row_limit = working_geometry::xlsx_rows(working, single_sheet, options.header, data);
         let physical_row_limit = max_physical_rows(row_limit, options, sheet_index);
         if data
             .children
@@ -3636,7 +3636,7 @@ pub(crate) fn import_xlsx_profile(
                     (data, xml.child("mergeCells")),
                     options.header_rows.get(sheet_index).copied().flatten(),
                     (&styles, &shared, date1904),
-                    options.keep_summary_rows,
+                    options,
                 )?;
                 // The complete source was counted, so this is an exact refusal.
                 check_import_limit(
@@ -3783,16 +3783,16 @@ pub(crate) fn import_xlsx_profile(
                 }
                 row - 1
             }
-            None => rows_above_header(&rows, width, xml.child("mergeCells")),
+            None => xlsx_header::detect_header(options, &rows, width, &xml),
         };
         if width == 0 {
             return fail("Worksheet has no cells");
         }
-        let retained_above = above - skipped;
+        let data_offset = above + usize::from(options.header);
         if above > 0 {
             exclude_layout_findings(&mut ledger, &name, skipped + 1..above + 1, width);
-            title = title.or_else(|| first_title(&rows[..retained_above]));
-            rows.drain(..retained_above);
+            title = title.or_else(|| first_title(&rows[..above - skipped]));
+            rows.drain(..above - skipped);
             ledger.push(finding(
                 FidelityCategory::LossyOnExport,
                 "rows_above_header_skipped",
@@ -3801,14 +3801,14 @@ pub(crate) fn import_xlsx_profile(
                 false,
             ));
         }
-        let header = rows.remove(0);
+        let header = xlsx_header::take_header(options, &mut rows, width);
         let mut layout = SourceLayout {
             rows_above_header: u32::try_from(above)
                 .map_err(|_| InteropError::Invalid("Header offset exceeds the row bound".into()))?,
             title,
             ..SourceLayout::default()
         };
-        if !options.keep_summary_rows {
+        if xlsx_header::detect_summary(options) {
             if let Some((kept, cells)) = summary_row(&rows, above + 1) {
                 let source_row = above + 1 + rows.len();
                 exclude_layout_findings(
@@ -3903,7 +3903,7 @@ pub(crate) fn import_xlsx_profile(
             }
         }
         layout.hidden_rows =
-            data_row_visibility(hidden_rows, above + 1, rows.len(), &name, &mut ledger);
+            data_row_visibility(hidden_rows, data_offset, rows.len(), &name, &mut ledger);
         let (hidden_columns, has_widths) =
             column_grid(&xml, &name, &mut columns, working, &mut ledger)?;
         layout.hidden_columns = hidden_columns;
@@ -3919,7 +3919,7 @@ pub(crate) fn import_xlsx_profile(
         }
         sheets.push(SourceSheet {
             name,
-            has_header: true,
+            has_header: options.header,
             columns,
             rows,
             layout,
@@ -4681,10 +4681,10 @@ pub(crate) fn whole_column_argument(
         None => current,
     };
     let sheet = sheets.get(target)?;
-    let above = usize::try_from(sheet.layout.rows_above_header).ok()?;
+    let header = xlsx_header::last_header_row(sheet)?;
     if sheet.rows.is_empty()
-        || (start_row != above + 1 && start_row != above + 2)
-        || end_row != above + 1 + sheet.rows.len()
+        || (start_row != header && start_row != header + 1)
+        || end_row != header + sheet.rows.len()
     {
         return None;
     }
@@ -5089,7 +5089,7 @@ fn refuse_foreign_aggregates(sheets: &mut [SourceSheet], ledger: &mut Vec<Fideli
             "{}!{}{}",
             sheet.name,
             column_name(column),
-            above + 2 + row_index
+            above + 1 + usize::from(sheet.has_header) + row_index
         );
         let cell = &mut sheet.rows[row_index][column];
         keep_cached_value(
