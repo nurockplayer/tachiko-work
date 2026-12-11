@@ -440,6 +440,57 @@ fn xlsx_overwrite_added_sheet_skips_a_styled_general_format() {
     }
 }
 
+#[test]
+fn xlsx_overwrite_added_sheet_uses_the_normal_style_font() {
+    // The Normal cell style points at font 1, so the font-0 General xf is not plain.
+    let mut source = parts(BUDGET);
+    let styles = source.get_mut("xl/styles.xml").unwrap();
+    let xml = std::str::from_utf8(styles).unwrap();
+    let (before, normal) = xml.split_once("<cellStyleXfs").unwrap();
+    *styles = format!(
+        "{before}<cellStyleXfs{}",
+        normal.replacen("fontId=\"0\"", "fontId=\"1\"", 1)
+    )
+    .into_bytes();
+    let bytes = pack(source.clone());
+    let original = import_xlsx(&bytes).unwrap();
+    let (mut host, _, _) = open(&bytes, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    insert_total(&mut host, &added);
+    let saved = overwrite(&mut host);
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+
+    let after = parts(&bytes);
+    let original_xfs = table_for_cell_formats(&source["xl/styles.xml"]);
+    let saved_xfs = table_for_cell_formats(&after["xl/styles.xml"]);
+    let appended = saved_xfs.strip_prefix(original_xfs).unwrap();
+    let appended_formats = xml_entries(appended.as_bytes(), b"xf");
+    assert_eq!(
+        appended_formats.len(),
+        1,
+        "expected one new Normal-style xf"
+    );
+    let plain = &appended_formats[0];
+    for (attribute, value) in [
+        ("numFmtId", "0"),
+        ("fontId", "1"),
+        ("fillId", "0"),
+        ("borderId", "0"),
+        ("xfId", "0"),
+    ] {
+        assert_eq!(plain[attribute], value, "{attribute}");
+    }
+    let (_, sheet) = after
+        .iter()
+        .find(|(path, _)| !source.contains_key(*path))
+        .unwrap();
+    let appended_index = xml_entries(original_xfs.as_bytes(), b"xf").len();
+    for cell in xml_entries(sheet, b"c") {
+        assert_eq!(cell["s"].parse::<usize>().unwrap(), appended_index);
+    }
+}
+
 fn table_for_cell_formats(styles: &[u8]) -> &str {
     let xml = std::str::from_utf8(styles).unwrap();
     let (_, table) = xml.split_once("<cellXfs").unwrap();

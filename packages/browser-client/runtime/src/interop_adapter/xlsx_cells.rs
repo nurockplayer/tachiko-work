@@ -256,17 +256,25 @@ fn write_sheet_cells(
     Ok(())
 }
 
+/// Font, fill and border IDs of the workbook's Normal cell style (`cellStyleXfs[0]`).
+pub(crate) type NormalStyleIds = [u32; 3];
+
+const STYLE_ID_ATTRS: [&str; 3] = ["fontId", "fillId", "borderId"];
+
+/// The cell format for cells of an added worksheet, and the Normal style IDs when that
+/// format must first be appended to `cellXfs`.
 pub(crate) fn added_worksheet_style(
     parts: &BTreeMap<String, Vec<u8>>,
     working: bool,
-) -> Result<(usize, bool)> {
+) -> Result<(usize, Option<NormalStyleIds>)> {
     if !parts.contains_key("xl/styles.xml") {
-        return Ok((0, false));
+        return Ok((0, None));
     }
     let styles = xml_part(parts, "xl/styles.xml", "styleSheet", MAIN, working)?;
     let Some(table) = styles.child("cellXfs") else {
-        return Ok((0, false));
+        return Ok((0, None));
     };
+    let normal = normal_style_ids(&styles);
     let formats: BTreeMap<_, _> = styles
         .child("numFmts")
         .into_iter()
@@ -291,13 +299,13 @@ pub(crate) fn added_worksheet_style(
     };
     if let Some(index) = table
         .kids("xf")
-        .position(|xf| xf_is_general(xf) && xf_has_default_formatting(xf))
+        .position(|xf| xf_is_general(xf) && xf_has_normal_formatting(xf, normal))
     {
-        return Ok((index, false));
+        return Ok((index, None));
     }
     let count = table.kids("xf").count();
     if count == 0 {
-        return Ok((0, false));
+        return Ok((0, None));
     }
     if count + custom_named_style_count(&styles) >= 65_430 {
         return fail("The original XLSX has reached Excel's cell format limit.");
@@ -311,13 +319,27 @@ pub(crate) fn added_worksheet_style(
     {
         return fail("The original XLSX style table cannot be extended safely.");
     }
-    Ok((count, true))
+    Ok((count, Some(normal)))
 }
 
-fn xf_has_default_formatting(xf: &Xml) -> bool {
-    ["fontId", "fillId", "borderId"]
-        .into_iter()
-        .all(|name| xf.attr(name).unwrap_or("0").parse::<u32>() == Ok(0))
+fn style_ids(xf: Option<&Xml>) -> NormalStyleIds {
+    STYLE_ID_ATTRS.map(|name| {
+        xf.and_then(|xf| xf.attr(name))
+            .and_then(|id| id.parse().ok())
+            .unwrap_or(0)
+    })
+}
+
+fn normal_style_ids(styles: &Xml) -> NormalStyleIds {
+    style_ids(
+        styles
+            .child("cellStyleXfs")
+            .and_then(|xfs| xfs.kids("xf").next()),
+    )
+}
+
+fn xf_has_normal_formatting(xf: &Xml, normal: NormalStyleIds) -> bool {
+    style_ids(Some(xf)) == normal
         && xf.child("alignment").is_none()
         && xf.child("protection").is_none()
 }
