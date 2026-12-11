@@ -190,6 +190,77 @@ fn corpus23_qualified_worksheet_name_opens_as_a_live_formula() {
 }
 
 #[test]
+fn corpus23_qualified_worksheet_name_uses_the_named_sheet_scope() {
+    for (sheet, qualifier) in [
+        ("Rates", "Rates"),
+        ("Rates", "'Rates'"),
+        ("Tax Rates", "'Tax Rates'"),
+    ] {
+        let bytes = reviewed_names_fixture(
+            &[
+                ("Quote", b"Service,Subtotal,Tax\nSupport,15000,1500\n"),
+                (sheet, b"Rate plan,Value\nStandard,0.10\nReduced,0.08\n"),
+            ],
+            &[(0, 0, 2, &format!("{qualifier}!TaxRate*B2"))],
+            &format!(
+                concat!(
+                    r#"<definedName name="TaxRate">'{}'!$B$3</definedName>"#,
+                    r#"<definedName name="TaxRate" localSheetId="1">'{}'!$B$2</definedName>"#,
+                ),
+                sheet, sheet
+            ),
+        );
+        let source = import_xlsx(&bytes).unwrap();
+        let cached = &source.sheets[0].rows[0][2].value;
+        let (runtime, imported) = import_workbook(
+            &source,
+            &corpus23_selection(),
+            "00000000-0000-4000-8000-000000000023",
+        )
+        .unwrap();
+        let projected = runtime
+            .export_workbook("resident/0", &imported.metadata)
+            .unwrap();
+        let tax = &projected.sheets[0].rows[0][2];
+        assert!(tax.formula.is_some(), "{qualifier}!TaxRate");
+        assert_eq!(cached, &SourceValue::Number { value: 1500.0 });
+        assert_eq!(&tax.value, cached, "{qualifier}!TaxRate");
+    }
+}
+
+#[test]
+fn corpus23_qualified_unrepresentable_name_keeps_the_cached_value_with_a_cell_finding() {
+    let bytes = reviewed_names_fixture(
+        &[
+            ("Quote", b"Service,Subtotal,Tax\nSupport,15000,1500\n"),
+            ("Rates", b"Rate plan,Value\nStandard,0.10\n"),
+        ],
+        &[(0, 0, 2, "Rates!TaxRate*B2")],
+        r#"<definedName name="TaxRate" localSheetId="1">OFFSET(Rates!$B$2,0,0)</definedName>"#,
+    );
+    let source = import_xlsx(&bytes).unwrap();
+    assert!(!source.ledger.iter().any(|f| f.blocking));
+    assert!(source.ledger.iter().any(|f| {
+        f.code == "defined_name_unrepresentable"
+            && f.category == FidelityCategory::LossyOnExport
+            && !f.blocking
+            && f.location == "Quote!C2"
+    }));
+    let (runtime, imported) = import_workbook(
+        &source,
+        &corpus23_selection(),
+        "00000000-0000-4000-8000-000000000023",
+    )
+    .unwrap();
+    let projected = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    let tax = &projected.sheets[0].rows[0][2];
+    assert_eq!(tax.formula, None);
+    assert_eq!(tax.value, SourceValue::Number { value: 1500.0 });
+}
+
+#[test]
 fn corpus23_name_for_recognized_total_recalculates() {
     use ImportFieldType::{Number, Text};
     use tachiko_designer_runtime::{CellEdit, DesignerRequest, FieldTarget, ScalarEditInput};
