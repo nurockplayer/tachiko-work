@@ -97,9 +97,7 @@ and reads after editing in the browser runtime (#1079).
   preview and commit. Raw A1 formula authoring into an unallocated target
   also moves to 1.1 (#944).
 - Formula export still refuses some deleted-reference LOOKUP keys and
-  SUMIF/COUNTIF criteria (#1038). A Number formula that depends on a cell with
-  `#REF!` blocks XLSX export during preflight (#1088). Resolve the broken
-  reference before exporting an affected workbook.
+  SUMIF/COUNTIF criteria (#1038).
 - Copying formulas into unallocated rows or columns (#983) and Cut → Paste
   Values into unused cells (#1045) are outside the supported paths. AutoSum over
   a selected range remains open (#814).
@@ -119,7 +117,9 @@ and reads after editing in the browser runtime (#1079).
   or without edits. Supported XLSX exports retain the typed cached `#REF!`
   error, and reimport restores the live formula. If a Number-selected column
   contains one of these formulas, import uses Auto and records the conversion
-  in the import ledger (#1019).
+  in the import ledger (#1019). Number-selected columns with formulas that
+  depend on these cells also use Auto and preserve the cached `#REF!` error
+  on export (#1088).
 
 - Cut and paste into unallocated worksheet space with `moveCellsAt`. Work
   allocates the destination and moves the cells in one Undo step (#1013).

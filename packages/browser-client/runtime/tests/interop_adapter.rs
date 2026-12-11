@@ -54,6 +54,76 @@ fn timesheet_xlsx() -> Vec<u8> {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn xlsx_reexports_typed_reference_errors_through_number_formula_dependencies() {
+    use serde_json::{Value, json, to_vec};
+    use tachiko_designer_runtime::host_bridge::DesignerHost;
+
+    let mut source = import_csv(b"A,B,C,D,E,F\n2,3,0,0,0,5\n", &ImportOptions::default()).unwrap();
+    let row = &mut source.sheets[0].rows[0];
+    number_cells(row);
+    let formulas = ["=#REF!+1", "=C2*2", "=D2+1", "=A2+B2"];
+    for (cell, formula) in row[2..].iter_mut().zip(formulas) {
+        cell.formula = Some(formula.into());
+    }
+    let bytes = mutate(
+        &export_xlsx(&source).unwrap(),
+        "xl/worksheets/sheet1.xml",
+        |xml| {
+            ["C2", "D2", "E2"]
+                .into_iter()
+                .zip(formulas)
+                .fold(xml, |xml, (address, formula)| {
+                    let body = format!("<f>{}</f>", &formula[1..]);
+                    xml.replace(
+                        &format!(r#"<c r="{address}" s="0" t="n">{body}<v>0</v></c>"#),
+                        &format!(r#"<c r="{address}" s="0" t="e">{body}<v>#REF!</v></c>"#),
+                    )
+                })
+        },
+    );
+
+    let mut host = DesignerHost::new();
+    let imported = host.spreadsheet(
+        &to_vec(&json!({
+            "type": "import", "format": "xlsx", "csv_options": {"delimiter": ",", "header": true},
+            "selection": {"column_types": [vec!["number"; 6]], "extra_columns": [[]]},
+            "occurrence_id": "00000000-0000-4000-8000-000000001088", "install": true,
+        }))
+        .unwrap(),
+        &bytes,
+    );
+    let reply: Value = serde_json::from_slice(&imported.reply).unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let payload = &reply["response"]["payload"];
+    let exported = host.spreadsheet(
+        &to_vec(&json!({
+            "type": "export", "format": "xlsx", "expected_revision": "resident/0",
+            "metadata": payload["metadata"],
+            "collection": payload["opened"]["bootstrap"]["default_collection"],
+        }))
+        .unwrap(),
+        &[],
+    );
+    let reply: Value = serde_json::from_slice(&exported.reply).unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+
+    let bytes = exported.bytes.unwrap();
+    let reopened = import_xlsx(&bytes).unwrap();
+    let row = &reopened.sheets[0].rows[0];
+    let sheet = worksheet_xml(&bytes);
+    for (address, cell) in ["C2", "D2", "E2"].into_iter().zip(&row[2..5]) {
+        let (_, xml) = sheet
+            .split_once(&format!(r#"<c r="{address}" s="0" t="e">"#))
+            .unwrap();
+        assert!(xml.split_once("</c>").unwrap().0.ends_with("<v>#REF!</v>"));
+        assert!(cell.formula.is_some(), "{address}");
+    }
+    assert_eq!(row[5].value, SourceValue::Number { value: 5.0 });
+    assert_eq!(row[5].formula.as_deref(), Some("=(A2+B2)"));
+}
+
 #[test]
 fn timesheet_import_keeps_elapsed_format_and_binds_excel_arithmetic() {
     let source = import_xlsx(&timesheet_xlsx()).unwrap();

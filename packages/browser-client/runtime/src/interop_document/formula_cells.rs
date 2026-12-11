@@ -2,10 +2,10 @@ use tachiko_formula_engine::{CellFailureCode, FormulaBindError};
 use tachiko_workspace_engine::{ColumnAggregateFunction, WorkspaceError};
 
 use super::{
-    A1Geometry, BTreeMap, BTreeSet, DesignerError, DesignerRuntime, Document, EntityId,
+    A1Geometry, BTreeMap, BTreeSet, ColumnRef, DesignerError, DesignerRuntime, Document, EntityId,
     ExportA1Maps, Expression, FidelityCategory, FidelityFinding, FieldId, FieldRef, FieldType,
     InteropMetadata, MAX_PROFILE_STRING_BYTES, OutputProfile, PendingImportFormula, SourceValue,
-    export_a1_maps, export_expression, tracker_error,
+    export_a1_maps, export_expression, import_formula_order, tracker_error,
 };
 use crate::FormulaCalculationOutcome;
 
@@ -180,15 +180,17 @@ fn number_token_length(bytes: &[u8]) -> usize {
     end
 }
 
-pub(super) fn prepare_import_formula_maps(
+pub(super) fn prepare_import_formulas(
     document: &mut Document,
     metadata: &InteropMetadata,
     pending: &BTreeMap<FieldRef, PendingImportFormula>,
     ledger: &mut Vec<FidelityFinding>,
-) -> ExportA1Maps {
+) -> Result<(ExportA1Maps, Vec<FieldRef>), DesignerError> {
+    let order = import_formula_order(pending, document)?;
+    let deleted_references = formulas_with_deleted_references(&order, pending, metadata);
     let mut referenced = BTreeMap::<EntityId, BTreeSet<FieldId>>::new();
     for (target, (_, references, (sheet, _, column))) in pending {
-        if references.deleted_reference {
+        if deleted_references.contains(target) {
             let sheet = &metadata.sheets[*sheet];
             let field = document
                 .schemas
@@ -216,7 +218,39 @@ pub(super) fn prepare_import_formula_maps(
         }
     }
     // Guards wrap existing references. Column ranges still cover every row.
-    export_a1_maps(document, metadata, Some(&referenced), None)
+    Ok((
+        export_a1_maps(document, metadata, Some(&referenced), None),
+        order,
+    ))
+}
+
+fn formulas_with_deleted_references<'a>(
+    order: &'a [FieldRef],
+    pending: &BTreeMap<FieldRef, PendingImportFormula>,
+    metadata: &InteropMetadata,
+) -> BTreeSet<&'a FieldRef> {
+    let mut cells = BTreeSet::new();
+    let mut columns = BTreeSet::new();
+    for target in order {
+        let (_, references, (sheet, _, _)) = &pending[target];
+        if references.deleted_reference
+            || references
+                .cells
+                .iter()
+                .any(|reference| cells.contains(reference))
+            || references
+                .columns
+                .iter()
+                .any(|column| columns.contains(column))
+        {
+            cells.insert(target);
+            columns.insert(ColumnRef::new(
+                metadata.sheets[*sheet].schema_id.clone(),
+                target.field.clone(),
+            ));
+        }
+    }
+    cells
 }
 
 pub(super) type FormulaCell = (SourceValue, Option<String>, Option<CellFailureCode>);

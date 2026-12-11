@@ -14,7 +14,7 @@ mod working_import;
 pub(crate) use formula_cells::render_expression;
 use formula_cells::{
     FormulaOutput, copy_non_reference_token, direct_reference, export_column_aggregate,
-    export_formula_cell, guarded_present, prepare_import_formula_maps,
+    export_formula_cell, guarded_present, prepare_import_formulas,
 };
 pub(crate) use formula_cells::{export_calculated_scalar, formula_string_length};
 pub(super) use formula_cells::{
@@ -1199,11 +1199,11 @@ fn import_workbook_document(
         };
         pending.insert(target, (source, references, (sheet_index, row, column)));
     }
-    let export_maps = prepare_import_formula_maps(&mut document, &metadata, &pending, &mut ledger);
+    let (maps, order) = prepare_import_formulas(&mut document, &metadata, &pending, &mut ledger)?;
     // Binding only replaces field values, so one index serves every formula.
     let index = AddressIndex::build(&document)
         .map_err(|error| tracker_error(&format!("workbook addresses do not resolve: {error}")))?;
-    for next in import_formula_order(&pending, &document)? {
+    for next in order {
         let (source, _, (sheet_index, row, column)) = pending
             .remove(&next)
             .ok_or_else(|| tracker_error("pending import formula is unavailable"))?;
@@ -1221,13 +1221,13 @@ fn import_workbook_document(
             &source,
             &sheet.rows[row][column],
             &location,
-            &export_maps,
+            &maps,
             &mut ledger,
         )?;
     }
     drop(index);
     let runtime = admit(document, occurrence_id)?;
-    Ok((runtime, metadata, ledger, export_maps))
+    Ok((runtime, metadata, ledger, maps))
 }
 
 fn import_id_count(workbook: &SourceWorkbook, selection: &ImportSelection) -> usize {
