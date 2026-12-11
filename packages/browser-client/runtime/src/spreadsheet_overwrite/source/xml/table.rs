@@ -20,13 +20,14 @@ pub(in crate::spreadsheet_overwrite::source) fn append<'a>(
 ) -> Result<(&'a str, Vec<u8>), DesignerError> {
     let refused = || append_refusal(name);
     let worksheet = &parts[path];
-    let (id, last_row, merges) = worksheet_geometry(worksheet)?;
-    let id = id.ok_or_else(refused)?;
+    let geometry = worksheet_geometry(worksheet)?;
+    let id = geometry.table_id.ok_or_else(refused)?;
     let target = worksheet_table_target(parts, path, &id, working)
         .map_err(|_| refused())?
         .ok_or_else(refused)?;
     let (path, bytes) = parts.get_key_value(&target).ok_or_else(refused)?;
-    let patches = table_patches(bytes, edits, last_row, &merges)?.ok_or_else(refused)?;
+    let patches =
+        table_patches(bytes, edits, geometry.last_row, &geometry.merges)?.ok_or_else(refused)?;
     Ok((path, apply_patches(bytes, patches)))
 }
 
@@ -40,9 +41,13 @@ pub(in crate::spreadsheet_overwrite::source) fn append_refusal(name: &str) -> De
 
 type CellRange = [(usize, usize); 2];
 
-fn worksheet_geometry(
-    bytes: &[u8],
-) -> Result<(Option<String>, Option<usize>, Vec<CellRange>), DesignerError> {
+struct WorksheetGeometry {
+    table_id: Option<String>,
+    last_row: Option<usize>,
+    merges: Vec<CellRange>,
+}
+
+fn worksheet_geometry(bytes: &[u8]) -> Result<WorksheetGeometry, DesignerError> {
     let mut scan = Tags::new(bytes);
     let mut table_links = Vec::new();
     let mut last_row = None;
@@ -58,11 +63,15 @@ fn worksheet_geometry(
             _ => {}
         }
     }
-    let id = match table_links.as_mut_slice() {
+    let table_id = match table_links.as_mut_slice() {
         [id] => id.take(),
         _ => None,
     };
-    Ok((id, last_row, merges))
+    Ok(WorksheetGeometry {
+        table_id,
+        last_row,
+        merges,
+    })
 }
 
 fn table_id(scan: &Tags<'_>, tag: &Tag<'_>) -> Result<Option<String>, DesignerError> {
