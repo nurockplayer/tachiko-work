@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Report a merge v2 positional-order conflict when one branch swaps finite lookup
+  keys and the other changes the referenced table's row order (#1339).
 - Extend Excel tables and their filters when rows are appended directly below
   a table without totals and the XLSX is saved in place (#1158).
 - Report a positional-order conflict when one branch changes row order and the

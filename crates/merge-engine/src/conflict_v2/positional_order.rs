@@ -56,38 +56,40 @@ fn changes_range_in(
     prior: Option<&Value>,
     changed: &BTreeSet<&SchemaId>,
 ) -> bool {
-    let mut prior = match prior {
+    let prior = match prior {
         Some(Value::Formula(expression)) => positional_uses(expression),
         _ => Vec::new(),
     };
-    positional_uses(expression).into_iter().any(|usage| {
-        if !changed.contains(usage.0) {
-            return false;
-        }
-        let Some(index) = prior.iter().position(|previous| *previous == usage) else {
-            return true;
-        };
-        if matches!(usage.1, Expression::Lookup { .. }) {
-            prior.swap_remove(index);
-        }
-        false
-    })
+    positional_uses(expression)
+        .into_iter()
+        .any(|usage| changed.contains(usage.0) && !prior.contains(&usage))
 }
 
-fn positional_uses(expression: &Expression) -> Vec<(&SchemaId, &Expression)> {
+type PositionalUse<'a> = (&'a SchemaId, &'a Expression, Option<Vec<usize>>);
+
+fn positional_uses(expression: &Expression) -> Vec<PositionalUse<'_>> {
     let mut uses = Vec::new();
-    let mut pending = vec![expression];
-    while let Some(node) = pending.pop() {
+    let mut pending = vec![(expression, Vec::new())];
+    while let Some((node, path)) = pending.pop() {
+        pending.extend(
+            node.children()
+                .into_iter()
+                .enumerate()
+                .map(|(index, child)| {
+                    let mut child_path = path.clone();
+                    child_path.push(index);
+                    (child, child_path)
+                }),
+        );
         match node {
-            Expression::RangeAggregate { column, .. }
-            | Expression::Lookup {
+            Expression::RangeAggregate { column, .. } => uses.push((&column.schema, node, None)),
+            Expression::Lookup {
                 key_column: column,
                 rows: Some(_),
                 ..
-            } => uses.push((&column.schema, node)),
+            } => uses.push((&column.schema, node, Some(path))),
             _ => {}
         }
-        pending.extend(node.children());
     }
     uses
 }
