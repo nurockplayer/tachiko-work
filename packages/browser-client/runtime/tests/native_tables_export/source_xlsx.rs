@@ -302,12 +302,12 @@ fn xlsx_overwrite_added_sheet_refuses_caseless_collision() {
     let mut source = parts(BUDGET);
     let workbook = source.get_mut("xl/workbook.xml").unwrap();
     *workbook = String::from_utf8_lossy(workbook)
-        .replace("Budget", "BudgeK")
+        .replace("Budget", "Budgetß")
         .into_bytes();
     let bytes = pack(source);
     let original = import_xlsx(&bytes).unwrap();
     let (mut host, _, _) = open(&bytes, &original.sheets, false);
-    add_sheet(&mut host, "BudgeK");
+    add_sheet(&mut host, "BudgetSS");
     assert_added_sheet_refusal(&overwrite(&mut host), "xlsx_source_added_sheet_name");
 }
 
@@ -317,19 +317,14 @@ fn xlsx_overwrite_added_sheet_refuses_untranslatable_formula() {
     let (mut host, opened, _) = open(BUDGET, &original.sheets, false);
     let added = add_sheet(&mut host, "Summary");
     let inserted = insert_total(&mut host, &added);
-    let table = super::request_json(
-        &mut host,
-        &json!({
-            "type":"query_table", "collection":added["collection"]["id"]
-        }),
-    );
+    let sheet = &added["publication"]["import_metadata"]["sheets"][1];
     let source = &opened["opened"]["table"];
     let schema = source["collection"]["key"].as_str().unwrap();
     let column = source["columns"][1]["key"].as_str().unwrap();
     ok(&host.request(
         &serde_json::to_vec(&json!({
             "type":"formula_update", "expected_revision":inserted["resulting_revision"],
-            "target":table["rows"][0]["fields"][0]["target"],
+            "target":{"entity":inserted["entities"][0],"field":sheet["columns"][0]["field_id"]},
             "source":format!("[{schema}.{column}:sum:1:2]")
         }))
         .unwrap(),
