@@ -22,7 +22,7 @@ fn field(id: &str) -> FieldDefinition {
     }
 }
 
-fn lookup_fixture(count: u32, rows: Option<(u32, u32)>) -> Document {
+pub(super) fn lookup_fixture(count: u32, rows: Option<(u32, u32)>) -> Document {
     let mut doc = Document::empty("indexed-lookup", "Indexed lookup");
     for (id, fields) in [("table", vec!["key", "value"]), ("summary", vec!["result"])] {
         doc.schemas.insert(
