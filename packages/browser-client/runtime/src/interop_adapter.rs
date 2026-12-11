@@ -5888,7 +5888,7 @@ pub(crate) fn export_xlsx_for_profile<'a>(
         }
         let mut xml = format!("<worksheet xmlns=\"{MAIN}\">");
         write_grid_columns(s, &mut xml)?;
-        xlsx_cells::write_sheet_rows(&mut xml, s, profile, &style_keys, errors.get(index))?;
+        xlsx_cells::write_sheet_rows(&mut xml, s, profile, (&style_keys, 0), errors.get(index))?;
         xml.push_str("</worksheet>");
         parts.insert(format!("xl/worksheets/sheet{n}.xml"), xml);
     }
