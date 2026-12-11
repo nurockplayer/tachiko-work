@@ -11,7 +11,7 @@ runtime assets. Do not import those assets directly or call the raw WASM ABI.
 
 `artifact-manifest.json` records the exact Tachiko Work commit, every packaged
 file's SHA-256 digest, the one intended entry, the current exposed client
-method inventory, and copied license notices. Keep the manifest and `notices/`
+capability inventory, and copied license notices. Keep the manifest and `notices/`
 directory with the kit. The manifest identifies the captured source used for
 this build; it does not claim that different machines or toolchains produce
 byte-identical output.
@@ -296,6 +296,14 @@ Currency and percent use raw Numbers without conversion or rounding. An
 overflowing sum is null; average uses the formula reducer's overflow-safe
 arithmetic, and min/max still cover the numeric members.
 
+
+## CSV worksheet names
+
+Pass `source_filename` in the selection for `importSpreadsheet` or
+`importSpreadsheetWorkingSize` to name the worksheet after the filename stem.
+An explicit `worksheet_name` takes precedence. Work prepares an XLSX-safe name
+of up to 31 UTF-16 code units and publishes it with the imported table. Imports
+without either option use `Imported table`.
 
 ## Working-size sessions
 

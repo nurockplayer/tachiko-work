@@ -4,6 +4,9 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Name imported CSV worksheets from an explicit name or the source filename
+  when the caller supplies one (#1154).
+
 - Open, edit, save as a Work project, and export a headered XLSX list with up to
   20,000 data rows in one formula-free table without a live summary footer.
   Ordinary XLSX inspection reports XML element exhaustion as a capacity refusal

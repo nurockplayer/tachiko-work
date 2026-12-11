@@ -3,7 +3,10 @@ use std::borrow::Cow;
 
 use serde::Deserialize;
 
-use crate::interop_adapter::{ImportOptions, SourceWorkbook};
+use crate::interop_adapter::{
+    ImportOptions, SourceWorkbook, native_tables_caseless_key, native_tables_trim_worksheet_name,
+    st_xstring,
+};
 use crate::source_reuse::InspectedSource;
 use crate::{
     DesignerError, DesignerProfile, DesignerResponse, DesignerRuntime, ImportFieldType,
@@ -98,6 +101,8 @@ pub(super) struct SpreadsheetImport {
     pub(super) format: SpreadsheetFormat,
     pub(super) csv_options: ImportOptions,
     pub(super) selection: ImportSelection,
+    worksheet_name: Option<String>,
+    source_filename: Option<String>,
     pub(super) occurrence_id: String,
     pub(super) install: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -199,9 +204,45 @@ impl SpreadsheetImport {
                 self.original(bytes).is_some(),
             )
         });
-        workbook.map_or_else(
+        let mut workbook = workbook.map_or_else(
             || read(self.format, &self.csv_options, working),
             |workbook| Ok(*workbook),
-        )
+        )?;
+        if let (SpreadsheetFormat::Csv, Some(name)) = (self.format, self.csv_worksheet_name()) {
+            workbook.sheets[0].name = name;
+        }
+        Ok(workbook)
+    }
+
+    fn csv_worksheet_name(&self) -> Option<String> {
+        let name = self.worksheet_name.as_deref().or_else(|| {
+            self.source_filename
+                .as_deref()
+                .map(|filename| filename.rsplit_once('.').map_or(filename, |(stem, _)| stem))
+        })?;
+        let mut units = 0;
+        let cleaned: String = native_tables_trim_worksheet_name(name)
+            .chars()
+            .map(|c| match c {
+                ':'
+                | '\\'
+                | '/'
+                | '?'
+                | '*'
+                | '['
+                | ']'
+                | '\u{0}'..='\u{1f}'
+                | '\u{fffe}'
+                | '\u{ffff}' => '_',
+                _ => c,
+            })
+            .take_while(|c| {
+                units += c.len_utf16();
+                units <= 31
+            })
+            .collect();
+        let name = native_tables_trim_worksheet_name(&cleaned);
+        (!name.is_empty() && native_tables_caseless_key(name) != "history" && !st_xstring(name))
+            .then(|| name.to_owned())
     }
 }
