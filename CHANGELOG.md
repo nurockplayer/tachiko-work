@@ -28,6 +28,7 @@ All notable changes to Tachiko Work are documented in this file.
   default cell format is a date or another non-General format (#1331).
 - Keep added worksheets visually plain when saving in place to an XLSX with
   styled General formats (#1346).
+- Keep the template's Normal look on added worksheets when saving an XLSX in place (#1351).
 - Open XLSX formulas that use static workbook names as live references and
   disclose unused or unrepresentable names (#1318).
 - Open XLSX formulas with sheet-qualified defined names as live references when
