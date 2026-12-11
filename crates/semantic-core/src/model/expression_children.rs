@@ -1,7 +1,7 @@
 use super::Expression;
 
 impl Expression {
-    pub(super) fn child_reference_uses(
+    pub(crate) fn child_reference_uses(
         &self,
         numeric: bool,
     ) -> impl Iterator<Item = (&Self, bool)> {

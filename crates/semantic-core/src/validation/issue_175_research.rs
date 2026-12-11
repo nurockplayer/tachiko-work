@@ -13,9 +13,10 @@ use unexpected_field::unexpected_field_diagnostic;
 
 use super::{
     Diagnostic, DiagnosticCode, DiagnosticFact, Document, Expression, FieldRef, FieldType,
-    FormulaValidationContext, Schema, SemanticSubject, Value, core_diagnostic, field_type_name,
-    is_valid_identifier, key_mismatch_diagnostic, validate_column_operand, validate_field_order,
-    validate_formula_reference, validate_stored_value_constraint, value_type_name,
+    FormulaValidationContext, Schema, SemanticSubject, Value, core_diagnostic,
+    document_pass::validate_names, field_type_name, is_valid_identifier, key_mismatch_diagnostic,
+    validate_column_operand, validate_field_order, validate_formula_reference,
+    validate_stored_value_constraint, value_type_name,
 };
 
 /// Run the accepted semantic validator with a research-only cancellation poll.
@@ -63,6 +64,7 @@ fn validate_document_controlled(
     validate_schema_keys(document, &mut diagnostics, cancelled)?;
     validate_entity_keys(document, &mut diagnostics, cancelled)?;
     validate_schemas(document, &mut diagnostics, cancelled)?;
+    validate_names(document, &mut diagnostics);
     validate_entities(
         document,
         include_formula_references,
@@ -453,12 +455,7 @@ fn validate_expression(
                     &mut pending,
                     diagnostics,
                 ) {
-                    pending.extend(
-                        node.children()
-                            .into_iter()
-                            .rev()
-                            .map(|child| (child, numeric)),
-                    );
+                    pending.extend(node.child_reference_uses(numeric));
                 }
             }
         }

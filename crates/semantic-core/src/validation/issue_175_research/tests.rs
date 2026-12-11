@@ -74,15 +74,36 @@ fn completed_research_validation_matches_the_accepted_validator() {
                 (FieldId::from("amount"), Value::Text("wrong".to_owned())),
                 (
                     FieldId::from("calc"),
-                    Value::Formula(Expression::Reference(FieldRef::new(
-                        "entity-store-id",
-                        "name",
-                    ))),
+                    Value::Formula(Expression::Add {
+                        left: Box::new(Expression::Reference(FieldRef::new(
+                            "entity-store-id",
+                            "name",
+                        ))),
+                        right: Box::new(Expression::TextFormat {
+                            value: Box::new(Expression::SameRowReference(FieldId::from("name"))),
+                            format: "0".to_owned(),
+                        }),
+                    }),
                 ),
                 (FieldId::from("unexpected"), Value::Boolean(true)),
             ]),
         },
     );
+
+    assert_eq!(
+        validate_document_cancellable(&document, || false),
+        Some(super::super::validate_document(&document)),
+    );
+}
+
+#[test]
+fn completed_research_validation_reports_invalid_display_names() {
+    let mut document = constrained_text_document(FieldConstraint::None, "name");
+    document
+        .schemas
+        .get_mut(&SchemaId::from("schema"))
+        .unwrap()
+        .display_name = Some(String::new());
 
     assert_eq!(
         validate_document_cancellable(&document, || false),
