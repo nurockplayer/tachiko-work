@@ -19,7 +19,12 @@ pub(super) fn workbook_rows(workbook: &SourceWorkbook) -> usize {
     working_row_limit(matches!(workbook.sheets.as_slice(), [sheet] if plain_sheet(sheet)))
 }
 
-pub(super) fn xlsx_rows(working: bool, single_sheet: bool, data: &Xml<'_>) -> usize {
+pub(super) fn xlsx_rows(
+    working: bool,
+    single_sheet: bool,
+    has_header: bool,
+    data: &Xml<'_>,
+) -> usize {
     if !working {
         return MAX_TEXT_CAPACITY_ROWS;
     }
@@ -27,6 +32,7 @@ pub(super) fn xlsx_rows(working: bool, single_sheet: bool, data: &Xml<'_>) -> us
     // reduced to scalars by the importer and must retain the lower row bound.
     working_row_limit(
         single_sheet
+            && has_header
             && data
                 .kids("row")
                 .flat_map(|row| row.kids("c"))
