@@ -705,6 +705,13 @@ export type FormulaCopy = {
   relative_columns: boolean;
 };
 
+/** Copy to one unallocated cell at a 1-based data row and column. */
+export type PositionalFormulaCopy = Omit<FormulaCopy, "destinations"> & {
+  collection: string;
+  row: number;
+  column: number;
+};
+
 /** Explicit, revision-pinned A1 geometry. headerRow is 0 for headerless row-1 data; otherwise the 1-based header row. Field and entity ids are stable identities. */
 export type A1SheetGeometry = {collectionId: string; headerRow: number; rows: string[]; columns: string[]};
 export type A1Geometry = Omit<A1SheetGeometry, "collectionId"> & {sheets?: Record<string, A1SheetGeometry>};
@@ -730,6 +737,7 @@ export type DesignerRequest =
   | {type: "commit_cleanup"; expected_revision: string; preview_id: string}
   | TrackerCommand
   | (FormulaCopy & { type: "copy_formula"; expected_revision: string })
+  | (PositionalFormulaCopy & { type: "copy_formula_at"; expected_revision: string })
   | { type: "new_tracker"; occurrence_id: string; profile?: "working_size" }
   | { type: "new_budget"; occurrence_id: string; profile?: "working_size" }
   | { type: "new_blank_workbook"; occurrence_id: string; profile: "working_size" }

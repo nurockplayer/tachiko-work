@@ -679,6 +679,122 @@ fn grid_field(
         .unwrap()
 }
 
+fn copy_fixture() -> DesignerRuntime {
+    let mut runtime = blank();
+    paste(
+        &mut runtime,
+        1,
+        1,
+        &[vec!["2", "3", ""], vec!["5", "7", "=A2*2"]],
+    );
+    runtime
+}
+
+fn copy_at(
+    runtime: &mut DesignerRuntime,
+    row: usize,
+    column: usize,
+) -> Result<DesignerResponse, crate::DesignerError> {
+    let table = window(runtime);
+    let request = serde_json::from_str(&format!(
+        r#"{{"type":"copy_formula_at","expected_revision":{},"collection":"sheet",
+        "source":{},"row":{row},"column":{column},"fixed_references":[],
+        "relative_rows":true,"relative_columns":true}}"#,
+        serde_json::to_string(runtime.current_revision()).unwrap(),
+        serde_json::to_string(&grid_field(&table, 2, 3).target).unwrap(),
+    ))
+    .expect("positional copy request is supported");
+    runtime.handle(request)
+}
+
+#[test]
+fn positional_formula_copy_allocates_and_undoes_one_step() {
+    for (row, column, input_row, input_column) in [(3, 3, 3, 1), (2, 4, 2, 2), (3, 4, 3, 2)] {
+        let mut runtime = copy_fixture();
+        let before = runtime.session.document().clone();
+        let DesignerResponse::Published(publication) = copy_at(&mut runtime, row, column).unwrap()
+        else {
+            panic!("published expected")
+        };
+        assert_eq!(publication.base_revision, "resident/1");
+        assert_eq!(publication.resulting_revision, "resident/2");
+        let table = window(&mut runtime);
+        assert!(grid_field(&table, row, column).formula.is_some());
+        if row == 2 {
+            assert_live_formula(grid_field(&table, row, column), 14.0);
+        }
+        runtime
+            .handle(DesignerRequest::Undo {
+                expected_revision: publication.resulting_revision,
+            })
+            .unwrap();
+        assert_eq!(runtime.session.document(), &before);
+
+        copy_at(&mut runtime, row, column).unwrap();
+        write(&mut runtime, input_row, input_column, "9");
+        assert_live_formula(grid_field(&window(&mut runtime), row, column), 18.0);
+    }
+}
+
+#[test]
+fn positional_formula_copy_survives_native_and_xlsx_reopen() {
+    let mut runtime = copy_fixture();
+    copy_at(&mut runtime, 3, 3).unwrap();
+    copy_at(&mut runtime, 2, 4).unwrap();
+    write(&mut runtime, 3, 1, "9");
+    let revision = runtime.current_revision();
+    let occurrence = "00000000-0000-4000-8000-000000000983";
+    let native = runtime.export_project_v3(revision).unwrap();
+    let mut native_reopened = None;
+    open_project_working_size(&mut native_reopened, &native.bytes, occurrence).unwrap();
+    let (_, xlsx) = crate::native_tables_export::encode_native_tables_spreadsheet(
+        &runtime, revision, "sheet", false,
+    )
+    .unwrap();
+    let (source, _) = crate::interop_adapter::import_xlsx_profile(
+        &xlsx,
+        &crate::interop_adapter::ImportOptions {
+            header: false,
+            ..crate::interop_adapter::ImportOptions::default()
+        },
+        true,
+    )
+    .unwrap();
+    let selection = crate::ImportSelection {
+        column_types: vec![vec![crate::ImportFieldType::Auto; 4]],
+        extra_columns: vec![vec![]],
+    };
+    let (xlsx_reopened, imported) =
+        crate::import_workbook_working_size(&source, &selection, occurrence).unwrap();
+    for (mut reopened, collection) in [
+        (native_reopened.unwrap(), "sheet"),
+        (
+            xlsx_reopened,
+            imported.metadata.sheets[0].schema_id.as_str(),
+        ),
+    ] {
+        let revision = reopened.current_revision().to_owned();
+        let table = reopened
+            .query_table_window(&revision, collection, &TableView::default(), 0, 10, true)
+            .unwrap();
+        assert_live_formula(grid_field(&table, 3, 3), 18.0);
+        assert_live_formula(grid_field(&table, 2, 4), 14.0);
+    }
+}
+
+#[test]
+fn positional_formula_copy_refuses_off_sheet_references_without_allocating() {
+    let mut runtime = copy_fixture();
+    let before = runtime.session.document().clone();
+    let error = copy_at(&mut runtime, 3, 2).unwrap_err();
+    assert!(
+        matches!(error, crate::DesignerError::InvalidTrackerOperation { message }
+        if message.contains("outside the collection"))
+    );
+    assert_eq!(runtime.current_revision(), "resident/1");
+    assert_eq!(runtime.session.document(), &before);
+}
+
 #[test]
 fn blank_a1_formula_writes_into_unallocated_c3_and_renders() {
     let mut runtime = blank();

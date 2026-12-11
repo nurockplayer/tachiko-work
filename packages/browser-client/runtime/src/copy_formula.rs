@@ -1,0 +1,229 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    CollectionSpec, ColumnSpec, DesignerError, DesignerRequest, DesignerResponse, DesignerRuntime,
+    Document, Entity, EntityId, Expression, FieldDefinition, FieldRef, FieldTarget, FieldType,
+    Value, copy_index, copy_position, map_copy_references, tracker_error,
+};
+
+/// Copy one formula to a 1-based data position in its collection.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct PositionalFormulaCopy {
+    pub collection: String,
+    pub source: FieldTarget,
+    pub row: usize,
+    pub column: usize,
+    pub fixed_references: Vec<FieldTarget>,
+    pub relative_rows: bool,
+    pub relative_columns: bool,
+}
+
+pub(super) fn dispatch(
+    runtime: &mut DesignerRuntime,
+    request: DesignerRequest,
+) -> Result<DesignerResponse, DesignerError> {
+    let publication = match request {
+        DesignerRequest::CopyFormula {
+            expected_revision,
+            source,
+            destinations,
+            fixed_references,
+            relative_rows,
+            relative_columns,
+        } => runtime.copy_formula(
+            &expected_revision,
+            &source,
+            &destinations,
+            &fixed_references,
+            relative_rows,
+            relative_columns,
+        )?,
+        DesignerRequest::CopyFormulaAt {
+            expected_revision,
+            copy,
+        } => runtime.copy_formula_at(&expected_revision, &copy)?,
+        _ => unreachable!("formula copy dispatch only receives copy requests"),
+    };
+    Ok(DesignerResponse::Published(publication))
+}
+
+pub(super) fn source_expression<'a>(
+    document: &'a Document,
+    source: &FieldRef,
+) -> Result<&'a Expression, DesignerError> {
+    let entity = document
+        .entities
+        .get(&source.entity)
+        .ok_or_else(|| tracker_error("formula source entity is unavailable"))?;
+    let Some(Value::Formula(expression)) = entity.fields.get(&source.field) else {
+        return Err(tracker_error("formula copy requires a formula source"));
+    };
+    Ok(expression)
+}
+
+pub(super) fn positional_expression(
+    document: &Document,
+    spec: &CollectionSpec,
+    copy: &PositionalFormulaCopy,
+    added: &[FieldDefinition],
+    rows: &[Entity],
+) -> Result<(FieldRef, Expression), DesignerError> {
+    let source = copy.source.as_field_ref();
+    let expression = source_expression(document, &source)?;
+    let mut spec = spec.clone();
+    spec.entities.extend(rows.iter().map(|row| row.id.clone()));
+    spec.columns.extend(added.iter().map(ColumnSpec::from));
+    let column = &spec.columns[copy.column - 1];
+    if !matches!(column.field_type, FieldType::Number | FieldType::Auto) {
+        return Err(tracker_error(
+            "formula copy requires a Number or Auto target",
+        ));
+    }
+    let position = (copy.row - 1, copy.column - 1);
+    let target = FieldRef::new(spec.entities[position.0].clone(), column.id.clone());
+    let shift = CopyShift::new(
+        &spec,
+        &source,
+        expression,
+        &copy.fixed_references,
+        (copy.relative_rows, copy.relative_columns),
+    )?;
+    let copied = shift.translate(expression, &target, position, |_, _| Ok(()))?;
+    Ok((target, copied))
+}
+
+pub(super) struct CopyShift<'a> {
+    spec: &'a CollectionSpec,
+    rows: BTreeMap<&'a EntityId, usize>,
+    source: &'a FieldRef,
+    position: (usize, usize),
+    fixed: BTreeSet<FieldRef>,
+    relative: (bool, bool),
+}
+
+impl<'a> CopyShift<'a> {
+    pub(super) fn new(
+        spec: &'a CollectionSpec,
+        source: &'a FieldRef,
+        expression: &Expression,
+        fixed_references: &[FieldTarget],
+        relative: (bool, bool),
+    ) -> Result<Self, DesignerError> {
+        let mut rows = BTreeMap::new();
+        for (index, entity) in spec.entities.iter().enumerate() {
+            rows.entry(entity).or_insert(index);
+        }
+        let position = copy_position(spec, &rows, source)?;
+        let fixed = fixed_references
+            .iter()
+            .map(FieldTarget::as_field_ref)
+            .collect::<BTreeSet<_>>();
+        let mut references = BTreeSet::new();
+        map_copy_references(
+            &mut expression.clone(),
+            &mut |reference, _, _| {
+                references.insert(reference.clone());
+                Ok(())
+            },
+            &mut |_, _| Ok(()),
+        )?;
+        if fixed.len() != fixed_references.len() || !fixed.is_subset(&references) {
+            return Err(tracker_error(
+                "fixed references must be unique source dependencies",
+            ));
+        }
+        Ok(Self {
+            spec,
+            rows,
+            source,
+            position,
+            fixed,
+            relative,
+        })
+    }
+
+    pub(super) fn position(&self, target: &FieldRef) -> Result<(usize, usize), DesignerError> {
+        copy_position(self.spec, &self.rows, target)
+    }
+
+    pub(super) fn translate(
+        &self,
+        expression: &Expression,
+        target: &FieldRef,
+        (row, column): (usize, usize),
+        check_reference: impl Fn(&FieldRef, bool) -> Result<(), DesignerError>,
+    ) -> Result<Expression, DesignerError> {
+        let mut copied = expression.clone();
+        map_copy_references(
+            &mut copied,
+            &mut |reference, numeric, anchored| {
+                if !self.fixed.contains(reference) && self.rows.contains_key(&reference.entity) {
+                    let (reference_row, reference_column) = self.position(reference)?;
+                    let shifted_row =
+                        copy_index(reference_row, self.position.0, row, self.relative.0)?;
+                    let shifted_column = copy_index(
+                        reference_column,
+                        self.position.1,
+                        column,
+                        self.relative.1 && !anchored,
+                    )?;
+                    *reference = FieldRef::new(
+                        self.spec
+                            .entities
+                            .get(shifted_row)
+                            .cloned()
+                            .ok_or_else(|| {
+                                tracker_error("relative reference row is outside the collection")
+                            })?,
+                        self.spec
+                            .columns
+                            .get(shifted_column)
+                            .map(|column| column.id.clone())
+                            .ok_or_else(|| {
+                                tracker_error("relative reference column is outside the collection")
+                            })?,
+                    );
+                }
+                check_reference(reference, numeric)
+            },
+            &mut |field, anchored| self.shift_same_row(field, anchored, target, column),
+        )?;
+        Ok(copied)
+    }
+
+    fn shift_same_row(
+        &self,
+        field: &mut crate::FieldId,
+        anchored: bool,
+        target: &FieldRef,
+        column: usize,
+    ) -> Result<(), DesignerError> {
+        if self.relative.1 && !anchored {
+            let reference = FieldRef::new(self.source.entity.clone(), field.clone());
+            let (_, reference_column) = self.position(&reference)?;
+            let outside = || {
+                tracker_error(&format!(
+                    "relative reference {}.{} from {}.{} to {}.{} is outside the collection",
+                    self.source.entity,
+                    field,
+                    self.source.entity,
+                    self.source.field,
+                    target.entity,
+                    target.field,
+                ))
+            };
+            let shifted = copy_index(reference_column, self.position.1, column, true)
+                .map_err(|_| outside())?;
+            *field = self
+                .spec
+                .columns
+                .get(shifted)
+                .ok_or_else(outside)?
+                .id
+                .clone();
+        }
+        Ok(())
+    }
+}

@@ -180,6 +180,18 @@ pub(super) fn write_sheet_rows(
     Ok(())
 }
 
+pub(crate) fn added_worksheet_xml(
+    sheet: &SourceSheet,
+    profile: OutputProfile,
+    errors: &CachedErrors,
+) -> Result<Vec<u8>> {
+    let mut xml = format!("<worksheet xmlns=\"{MAIN}\">");
+    grid_visibility::write_grid_columns(sheet, &mut xml)?;
+    write_sheet_rows(&mut xml, sheet, profile, &[], Some(errors))?;
+    xml.push_str("</worksheet>");
+    Ok(xml.into_bytes())
+}
+
 fn write_sheet_cells(
     xml: &mut String,
     row: &[SourceCell],
