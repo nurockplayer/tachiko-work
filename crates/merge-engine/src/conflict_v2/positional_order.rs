@@ -46,10 +46,7 @@ fn conflicting_fields(
                 continue;
             };
             let target = FieldRef::new(row.id.clone(), field.clone());
-            let prior = match value_at(base, &target) {
-                Some(Value::Formula(prior)) => Some(prior),
-                _ => None,
-            };
+            let prior = formula_at(base, &target);
             if adds_range_aggregate(expression, prior, &changed)
                 || edits_reordered_lookup(expression, prior, [base, order, formula])
             {
@@ -90,7 +87,7 @@ fn edits_reordered_lookup(
     prior: Option<&Expression>,
     [base, order, formula]: [&Document; 3],
 ) -> bool {
-    if prior == Some(expression) {
+    if prior == Some(expression) || finite_lookups(expression).next().is_none() {
         return false;
     }
     let merged = merged_rows(base, order, formula);
@@ -186,6 +183,13 @@ fn changed_row_facts<'a>(
         .chain(edited.entities.values())
         .filter_map(changed)
         .collect()
+}
+
+fn formula_at<'a>(document: &'a Document, field: &FieldRef) -> Option<&'a Expression> {
+    match value_at(document, field) {
+        Some(Value::Formula(expression)) => Some(expression),
+        _ => None,
+    }
 }
 
 fn value_at<'a>(document: &'a Document, field: &FieldRef) -> Option<&'a Value> {
