@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use tachiko_semantic_core::{Document, Expression, FieldRef, SchemaId, Value};
+use tachiko_semantic_core::{ColumnRef, Document, Expression, FieldRef, SchemaId, Value};
 
 use super::{ConflictFacetV2, MergeConflictV2, MergeValueV2};
 use crate::{ConflictKind, ConflictTarget};
@@ -65,22 +65,27 @@ fn changes_range_in(
         .any(|usage| changed.contains(usage.0) && !prior.contains(&usage))
 }
 
-type PositionalUse<'a> = (&'a SchemaId, &'a Expression, Option<Vec<usize>>);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Argument<'a> {
+    Operand(usize),
+    Criterion(usize, &'a ColumnRef),
+}
+
+type PositionalUse<'a> = (&'a SchemaId, &'a Expression, Option<Vec<Argument<'a>>>);
 
 fn positional_uses(expression: &Expression) -> Vec<PositionalUse<'_>> {
     let mut uses = Vec::new();
     let mut pending = vec![(expression, Vec::new())];
     while let Some((node, path)) = pending.pop() {
-        pending.extend(
-            node.children()
-                .into_iter()
-                .enumerate()
-                .map(|(index, child)| {
-                    let mut child_path = path.clone();
-                    child_path.push(index);
-                    (child, child_path)
-                }),
-        );
+        if let Some(operand) = arithmetic_operand(node) {
+            pending.push((operand, path));
+            continue;
+        }
+        pending.extend(arguments(node).into_iter().map(|(argument, child)| {
+            let mut child_path = path.clone();
+            child_path.push(argument);
+            (child, child_path)
+        }));
         match node {
             Expression::RangeAggregate { column, .. } => uses.push((&column.schema, node, None)),
             Expression::Lookup {
@@ -92,6 +97,40 @@ fn positional_uses(expression: &Expression) -> Vec<PositionalUse<'_>> {
         }
     }
     uses
+}
+
+fn arithmetic_operand(node: &Expression) -> Option<&Expression> {
+    // An arithmetic wrapper with a literal has only one operand that can contain lookups.
+    match node {
+        Expression::Add { left, right }
+        | Expression::Subtract { left, right }
+        | Expression::Multiply { left, right }
+        | Expression::Divide { left, right } => match (left.as_ref(), right.as_ref()) {
+            (Expression::Number(_), operand) | (operand, Expression::Number(_)) => Some(operand),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn arguments(node: &Expression) -> Vec<(Argument<'_>, &Expression)> {
+    if let Expression::ColumnConditional { criteria, .. } = node {
+        return criteria
+            .iter()
+            .enumerate()
+            .filter_map(|(index, criterion)| {
+                criterion
+                    .value
+                    .as_deref()
+                    .map(|value| (Argument::Criterion(index, &criterion.column), value))
+            })
+            .collect();
+    }
+    node.children()
+        .into_iter()
+        .enumerate()
+        .map(|(index, child)| (Argument::Operand(index), child))
+        .collect()
 }
 
 fn changed_row_facts<'a>(

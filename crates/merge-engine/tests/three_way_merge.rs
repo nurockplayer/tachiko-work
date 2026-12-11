@@ -1154,3 +1154,132 @@ fn v2_conflicts_on_swapped_finite_lookup_keys_but_allows_coefficient_edits() {
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
 }
+
+fn ranked_lookup_document() -> Document {
+    use tachiko_semantic_core::RowRank;
+
+    let mut document = balance_document(101.0, 10.0);
+    let first = document.entities.get_mut("iron_sword").unwrap();
+    first.rank = Some(RowRank::new("A").unwrap());
+    let mut rows = Vec::new();
+    for (id, rank, key, rate) in [
+        ("axe", "B", 102.0, 4.0),
+        ("spear", "C", 101.0, 20.0),
+        ("bow", "D", 103.0, 8.0),
+    ] {
+        let mut row = first.clone();
+        row.id = id.into();
+        row.key = id.into();
+        row.rank = Some(RowRank::new(rank).unwrap());
+        row.fields.insert("damage".into(), number(key));
+        row.fields.insert("attack_interval".into(), number(rate));
+        rows.push((row.id.clone(), row));
+    }
+    document.entities.extend(rows);
+    document
+}
+
+fn finite_rate_lookup(key: f64) -> Expression {
+    use tachiko_semantic_core::ColumnRef;
+
+    Expression::Lookup {
+        key: Box::new(Expression::Number(expected(key))),
+        key_column: ColumnRef::new("weapon", "damage"),
+        result_column: ColumnRef::new("weapon", "attack_interval"),
+        if_missing: None,
+        rows: Some((1, 2)),
+    }
+}
+
+fn write_lookup_test_formula(document: &mut Document, formula: Expression) {
+    document
+        .entities
+        .get_mut("iron_sword")
+        .unwrap()
+        .fields
+        .insert("dps".into(), Value::Formula(formula));
+}
+
+#[test]
+fn v2_merges_lookup_after_removing_arithmetic_wrapper() {
+    use tachiko_semantic_core::RowRank;
+
+    let mut base = ranked_lookup_document();
+    write_lookup_test_formula(
+        &mut base,
+        Expression::Multiply {
+            left: Box::new(Expression::Number(expected(2.0))),
+            right: Box::new(finite_rate_lookup(101.0)),
+        },
+    );
+
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("spear").unwrap().rank = Some(RowRank::new("D").unwrap());
+    reordered.entities.get_mut("bow").unwrap().rank = Some(RowRank::new("C").unwrap());
+    let mut edited = base.clone();
+    write_lookup_test_formula(&mut edited, finite_rate_lookup(101.0));
+
+    let outcome = merge_v2(&base, &reordered, &edited);
+    let MergeOutcomeV2::Merged(merged) = outcome else {
+        panic!("removing the coefficient must merge with the row swap: {outcome:?}");
+    };
+    assert_eq!(
+        calculate(&merged)
+            .unwrap()
+            .value(&FieldRef::new("iron_sword", "dps")),
+        Some(expected(10.0))
+    );
+}
+
+#[test]
+fn v2_conflicts_when_finite_lookups_shift_between_countifs_columns() {
+    use tachiko_semantic_core::{
+        ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate, RowRank,
+    };
+
+    let mut base = ranked_lookup_document();
+    let schema = base.schemas.get_mut("weapon").unwrap();
+    for column in ["a", "b", "c"] {
+        schema
+            .fields
+            .insert(column.into(), optional_number_field(column));
+    }
+    let matching_row = base.entities.get_mut("axe").unwrap();
+    matching_row.fields.insert("b".into(), number(10.0));
+    matching_row.fields.insert("c".into(), number(4.0));
+
+    let countifs = |keys: [Option<f64>; 3]| Expression::ColumnConditional {
+        aggregate: Box::new(ConditionalAggregate::Count),
+        criteria: ["a", "b", "c"]
+            .into_iter()
+            .zip(keys)
+            .map(|(column, key)| ColumnCriterion {
+                column: ColumnRef::new("weapon", column),
+                operator: ComparisonOperator::Equal,
+                value: key.map(|key| Box::new(finite_rate_lookup(key))),
+            })
+            .collect(),
+    };
+    write_lookup_test_formula(&mut base, countifs([Some(101.0), Some(102.0), None]));
+
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("iron_sword").unwrap().rank = Some(RowRank::new("E").unwrap());
+    let mut edited = base.clone();
+    write_lookup_test_formula(&mut edited, countifs([None, Some(101.0), Some(102.0)]));
+    let target = FieldRef::new("iron_sword", "dps");
+    assert_eq!(
+        calculate(&edited).unwrap().value(&target),
+        Some(expected(1.0))
+    );
+
+    let conflicts = match merge_v2(&base, &reordered, &edited) {
+        MergeOutcomeV2::Conflicted(conflicts) => conflicts,
+        MergeOutcomeV2::Merged(merged) => panic!(
+            "expected a positional conflict, but the merged count is {:?}",
+            calculate(&merged).unwrap().value(&target)
+        ),
+        _ => panic!("expected a positional conflict"),
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+}
