@@ -7,6 +7,7 @@ use tachiko_semantic_core::{
     FieldRef, Number,
 };
 
+use crate::range_aggregate;
 use crate::{CalculationFailure, CellFailures, FailureMap, ValueStore, column_cells};
 
 #[cfg(test)]
@@ -54,6 +55,15 @@ enum AggregateKey {
     Average(ColumnRef),
 }
 
+type LookupScope = (ColumnRef, Option<(u32, u32)>);
+
+#[derive(Default)]
+struct LookupColumn {
+    index: Option<BTreeMap<CriterionKey, EntityId>>,
+    first_error: Option<Result<(), FieldRef>>,
+    first_failed: Option<Result<(), FieldRef>>,
+}
+
 impl AggregateKey {
     fn new(aggregate: &ConditionalAggregate) -> Self {
         match aggregate {
@@ -76,8 +86,7 @@ pub(crate) struct ColumnCache {
     entries: BTreeMap<ColumnRef, ColumnValues>,
     indexes: BTreeMap<ColumnRef, CriterionIndex>,
     conditionals: BTreeMap<ConditionalKey, Result<Number, CalculationFailure>>,
-    pub(super) lookup_indexes:
-        BTreeMap<ColumnRef, Result<BTreeMap<CriterionKey, EntityId>, FieldRef>>,
+    lookup_columns: BTreeMap<LookupScope, LookupColumn>,
 }
 
 impl ColumnCache {
@@ -123,29 +132,90 @@ impl ColumnCache {
         document: &Document,
         values: &impl ValueStore,
         column: &ColumnRef,
-    ) {
-        if self.lookup_indexes.contains_key(column) {
-            return;
-        }
-        let mut index = BTreeMap::new();
-        for (entity_id, entity) in &document.entities {
-            if entity.schema != column.schema {
-                continue;
-            }
-            match lookup_key::cell_key(entity_id, entity, column, values) {
-                Ok(Some(key)) => {
-                    index.entry(key).or_insert_with(|| entity_id.clone());
+        rows: Option<(u32, u32)>,
+    ) -> (&BTreeMap<CriterionKey, EntityId>, Option<&FieldRef>) {
+        let entry = self
+            .lookup_columns
+            .entry((column.clone(), rows))
+            .or_default();
+        let index = entry.index.get_or_insert_with(|| {
+            let mut index = BTreeMap::new();
+            let add = |(id, entity): (&EntityId, &Entity)| {
+                if let Some(key) = lookup_key::cell_key(id, entity, column, values)? {
+                    index.entry(key).or_insert_with(|| id.clone());
                 }
-                Ok(None) => {}
-                Err(reference) => {
-                    self.lookup_indexes.insert(column.clone(), Err(reference));
-                    return;
-                }
+                Ok(())
+            };
+            // A finite scan used to stop at the first hit or error. Keep
+            // the matches before that error for fallback dependency checks.
+            let result = if let Some((first, last)) = rows {
+                range_aggregate::rows(document, column, first, last)
+                    .into_iter()
+                    .map(|row| (&row.id, row))
+                    .try_for_each(add)
+            } else {
+                document
+                    .entities
+                    .iter()
+                    .filter(|(_, row)| row.schema == column.schema)
+                    .try_for_each(add)
+            };
+            #[cfg(test)]
+            if result.is_ok() {
+                LOOKUP_INDEX_BUILDS.with(|builds| builds.set(builds.get() + 1));
             }
-        }
-        self.lookup_indexes.insert(column.clone(), Ok(index));
-        #[cfg(test)]
-        LOOKUP_INDEX_BUILDS.with(|builds| builds.set(builds.get() + 1));
+            entry.first_error = Some(result);
+            index
+        });
+        (
+            index,
+            entry
+                .first_error
+                .as_ref()
+                .and_then(|result| result.as_ref().err()),
+        )
+    }
+
+    pub(super) fn finite_lookup_error(
+        &mut self,
+        document: &Document,
+        values: &impl ValueStore,
+        column: &ColumnRef,
+        (first, last): (u32, u32),
+    ) -> Option<&FieldRef> {
+        self.lookup_columns
+            .entry((column.clone(), Some((first, last))))
+            .or_default()
+            .first_error
+            .get_or_insert_with(|| {
+                range_aggregate::rows(document, column, first, last)
+                    .into_iter()
+                    .try_for_each(|row| {
+                        lookup_key::cell_key(&row.id, row, column, values).map(|_| ())
+                    })
+            })
+            .as_ref()
+            .err()
+    }
+
+    pub(super) fn finite_lookup_failed_reference(
+        &mut self,
+        document: &Document,
+        column: &ColumnRef,
+        (first, last): (u32, u32),
+        is_failed: impl Fn(&FieldRef) -> bool,
+    ) -> Option<&FieldRef> {
+        self.lookup_columns
+            .entry((column.clone(), Some((first, last))))
+            .or_default()
+            .first_failed
+            .get_or_insert_with(|| {
+                range_aggregate::cells(document, column, first, last)
+                    .find(is_failed)
+                    .map_or(Ok(()), Err)
+            })
+            .as_ref()
+            .err()
     }
 
     pub(crate) fn fill(

@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Share a lookup index across formulas that read the same finite row span
+  during recalculation (#1258).
 - Replace forbidden characters in imported CSV worksheet names with underscores
   so filenames and explicit names no longer prevent those CSV files from opening (#1338).
 - Request workbook-wide recalculation after appending to an Excel table in
