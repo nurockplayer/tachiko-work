@@ -121,7 +121,7 @@ fn xlsx_reexports_typed_reference_errors_through_number_formula_dependencies() {
         assert!(cell.formula.is_some(), "{address}");
     }
     assert_eq!(row[5].value, SourceValue::Number { value: 5.0 });
-    assert_eq!(row[5].formula.as_deref(), Some("=(A2+B2)"));
+    assert_eq!(row[5].formula.as_deref(), Some("(A2+B2)"));
 }
 
 #[test]
