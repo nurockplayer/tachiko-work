@@ -4,6 +4,7 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Copy formulas into existing Auto cells, including text references, cross-sheet references, and XLOOKUP (#1353).
 - Report a merge v2 positional-order conflict when one branch edits a formula
   that reads a finite lookup span and the other reorders rows inside that span (#1339).
 - Share a lookup index across formulas that read the same finite row span

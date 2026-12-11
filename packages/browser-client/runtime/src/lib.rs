@@ -7271,16 +7271,7 @@ impl DesignerRuntime {
                     "duplicate formula copy targets are unsupported",
                 ));
             }
-            let position = shift.position(&target)?;
-            require_copy_target_number(document, &target)?;
-            let check_reference = |reference: &FieldRef, numeric| {
-                require_copy_reference(document, reference, numeric)
-            };
-            let copied = shift.translate(expression, &target, position, check_reference)?;
-            // `[.field]` resolves against the destination's own row, so the
-            // copied formula must prove that row can supply the field now
-            // rather than on the first evaluation.
-            require_copy_expression_numbers(document, &target, &copied, check_reference)?;
+            let copied = shift.allocated_expression(document, expression, &target)?;
             let Some(old) = document.entities[&target.entity].fields.get(&target.field) else {
                 // A blank target takes the formula through the restore install
                 // and undoes back to the blank cell.
@@ -7291,12 +7282,7 @@ impl DesignerRuntime {
             let value = Value::Formula(copied);
             if &value != old {
                 forward.push(SemanticCommand::set_field_value(target.clone(), value));
-                inverse.push(match old {
-                    Value::Number(value) => {
-                        SemanticCommand::formula_inverse_restore(target, *value)
-                    }
-                    _ => SemanticCommand::set_field_value(target, old.clone()),
-                });
+                inverse.push(auto_input::inverse_formula(&target, Some(old)));
             }
         }
         if forward.is_empty() {
@@ -10484,18 +10470,6 @@ fn require_copy_reference(
         numeric,
         false,
     )
-}
-
-fn require_copy_target_number(document: &Document, field: &FieldRef) -> Result<(), DesignerError> {
-    require_copy_reference(document, field, true)?;
-    if matches!(
-        document.entities[&field.entity].fields.get(&field.field),
-        None | Some(Value::Number(_) | Value::Formula(_))
-    ) {
-        Ok(())
-    } else {
-        Err(tracker_error("formula copy target must contain a Number"))
-    }
 }
 
 /// Validate dependencies that shifting does not visit, including
