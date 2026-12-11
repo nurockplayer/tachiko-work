@@ -1,11 +1,17 @@
 use std::collections::BTreeMap;
 
 use super::{
-    A1GeometryInput, DesignerRequest, DesignerResponse, DesignerRuntime, FieldTarget,
-    NewTableColumnInput, PresentationStore, RenderA1FormulaInput, RowPosition, ScalarEditInput,
-    TranslateA1FormulaInput, open_project,
+    A1GeometryInput, CalculationProjection, DesignerRequest, DesignerResponse, DesignerRuntime,
+    FieldTarget, ImportFieldType, ImportSelection, NewTableColumnInput, PresentationStore,
+    RenderA1FormulaInput, RowInitializer, RowPosition, ScalarEditInput, TranslateA1FormulaInput,
+    import_workbook, open_project,
+};
+use crate::interop_adapter::{
+    CellStyle, SourceCell, SourceColumn, SourceLayout, SourceSheet, SourceValue, SourceWorkbook,
+    export_xlsx, import_xlsx,
 };
 use serde_json::json;
+use tachiko_workspace_engine::{Expression, FieldRef, Value};
 
 const OCCURRENCE: &str = "82991d93-bc14-43e1-a07e-af3386080175";
 
@@ -107,15 +113,6 @@ impl Grid {
 
 #[test]
 fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
-    use crate::interop_adapter::{
-        CellStyle, SourceCell, SourceColumn, SourceLayout, SourceSheet, SourceValue,
-        SourceWorkbook, export_xlsx, import_xlsx,
-    };
-    use crate::{
-        CalculationProjection, ImportFieldType, ImportSelection, RowInitializer, import_workbook,
-    };
-    use tachiko_workspace_engine::{Expression, FieldRef, Value};
-
     let number = |value, formula: Option<&str>| SourceCell {
         value: SourceValue::Number { value },
         style: CellStyle::default(),
