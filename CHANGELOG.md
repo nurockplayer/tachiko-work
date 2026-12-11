@@ -6,6 +6,10 @@ All notable changes to Tachiko Work are documented in this file.
 
 - Report a merge v2 positional-order conflict when one branch swaps finite lookup
   keys and the other changes the referenced table's row order (#1339).
+- Request workbook-wide recalculation after appending to an Excel table in
+  a multi-sheet workbook. Save in place offers Save a copy when a trailing
+  summary, calculated table column, table sort state, or invalid merged range
+  makes the append unsafe (#1340).
 - Extend Excel tables and their filters when rows are appended directly below
   a table without totals and the XLSX is saved in place (#1158).
 - Report a positional-order conflict when one branch changes row order and the
