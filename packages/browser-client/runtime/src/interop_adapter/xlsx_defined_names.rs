@@ -120,7 +120,6 @@ fn static_reference(target: &str, sheets: &[SourceSheet]) -> Option<String> {
     if !contains_reference(sheet, start, end) {
         return None;
     }
-    let address = if start == end { first } else { address };
     Some(format!("'{}'!{address}", sheet.name.replace('\'', "''")))
 }
 

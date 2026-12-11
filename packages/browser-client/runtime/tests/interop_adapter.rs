@@ -237,6 +237,52 @@ fn corpus23_name_for_recognized_total_recalculates() {
 }
 
 #[test]
+fn corpus23_one_cell_named_range_in_sum_recalculates() {
+    use ImportFieldType::{Number, Text};
+    use tachiko_designer_runtime::{CellEdit, DesignerRequest, FieldTarget, ScalarEditInput};
+
+    let bytes = reviewed_names_fixture(
+        &[
+            ("Sales", b"Item,Amount\nA,100\n"),
+            ("Report", b"Item,Total\nSales,100\n"),
+        ],
+        &[(1, 0, 1, "SUM(SalesAmounts)")],
+        r#"<definedName name="SalesAmounts">Sales!$B$2:$B$2</definedName>"#,
+    );
+    let source = import_xlsx(&bytes).unwrap();
+    let (mut runtime, imported) = import_workbook(
+        &source,
+        &ImportSelection {
+            column_types: vec![vec![Text, Number]; 2],
+            extra_columns: vec![vec![]; 2],
+        },
+        "00000000-0000-4000-8000-000000000023",
+    )
+    .unwrap();
+    let sales = &imported.metadata.sheets[0];
+    runtime
+        .handle(DesignerRequest::EditCells {
+            expected_revision: "resident/0".into(),
+            edits: vec![CellEdit {
+                target: FieldTarget {
+                    entity: sales.rows[0].entity_id.clone(),
+                    field: sales.columns[1].field_id.clone(),
+                },
+                input: ScalarEditInput::Number {
+                    input: "150".into(),
+                },
+            }],
+        })
+        .unwrap();
+    let projected = runtime
+        .export_workbook("resident/1", &imported.metadata)
+        .unwrap();
+    let total = &projected.sheets[1].rows[0][1];
+    assert!(total.formula.is_some());
+    assert_eq!(total.value, SourceValue::Number { value: 150.0 });
+}
+
+#[test]
 fn corpus23_named_range_in_scalar_arithmetic_keeps_the_cache() {
     use ImportFieldType::{Number, Text};
 
