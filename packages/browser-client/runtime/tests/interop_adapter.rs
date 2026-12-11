@@ -27,6 +27,110 @@ fn number_cells(cells: &mut [tachiko_designer_runtime::interop_adapter::SourceCe
     }
 }
 
+fn corpus23_xlsx(names: &str) -> Vec<u8> {
+    let options = ImportOptions::default();
+    let mut book = import_csv(b"Service,Subtotal,Tax\nSupport,15000,1500\n", &options).unwrap();
+    let mut rates = import_csv(b"Rate plan,Value\nStandard,0.10\nReduced,0.08\n", &options)
+        .unwrap()
+        .sheets
+        .remove(0);
+    book.sheets[0].name = "Quote".into();
+    number_cells(&mut book.sheets[0].rows[0][1..]);
+    book.sheets[0].rows[0][2].formula = Some("B2*TaxRate".into());
+    rates.name = "Rates".into();
+    for row in &mut rates.rows {
+        number_cells(&mut row[1..]);
+    }
+    book.sheets.push(rates);
+    mutate(&export_xlsx(&book).unwrap(), "xl/workbook.xml", |xml| {
+        xml.replace(
+            "</workbook>",
+            &format!("<definedNames>{names}</definedNames></workbook>"),
+        )
+    })
+}
+
+fn corpus23_selection() -> ImportSelection {
+    use ImportFieldType::{Number, Text};
+    ImportSelection {
+        column_types: vec![vec![Text, Number, Number], vec![Text, Number]],
+        extra_columns: vec![vec![], vec![]],
+    }
+}
+
+#[test]
+fn corpus23_static_names_open_and_recalculate() {
+    use tachiko_designer_runtime::{CellEdit, DesignerRequest, FieldTarget, ScalarEditInput};
+
+    let bytes = corpus23_xlsx(concat!(
+        r#"<definedName name="RatePlans">Rates!$A$2:$A$3</definedName>"#,
+        r#"<definedName name="TaxRate">Rates!$B$2</definedName>"#,
+    ));
+    let source = import_xlsx(&bytes).unwrap();
+    let (mut runtime, imported) = import_workbook(
+        &source,
+        &corpus23_selection(),
+        "00000000-0000-4000-8000-000000000023",
+    )
+    .unwrap();
+    let tax = &runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap()
+        .sheets[0]
+        .rows[0][2];
+    assert!(tax.formula.is_some());
+    assert_eq!(tax.value, SourceValue::Number { value: 1500.0 });
+    let rates = &imported.metadata.sheets[1];
+    runtime
+        .handle(DesignerRequest::EditCells {
+            expected_revision: "resident/0".into(),
+            edits: vec![CellEdit {
+                target: FieldTarget {
+                    entity: rates.rows[0].entity_id.clone(),
+                    field: rates.columns[1].field_id.clone(),
+                },
+                input: ScalarEditInput::Number {
+                    input: "0.20".into(),
+                },
+            }],
+        })
+        .unwrap();
+    let updated = runtime
+        .export_workbook("resident/1", &imported.metadata)
+        .unwrap();
+    assert_eq!(
+        updated.sheets[0].rows[0][2].value,
+        SourceValue::Number { value: 3000.0 }
+    );
+    let finding = source
+        .ledger
+        .iter()
+        .find(|f| f.code == "defined_names")
+        .unwrap();
+    assert!(!finding.blocking && finding.location.contains("RatePlans"));
+}
+
+#[test]
+fn corpus23_unrepresentable_name_keeps_the_cached_value_with_a_cell_finding() {
+    let bytes =
+        corpus23_xlsx(r#"<definedName name="TaxRate">OFFSET(Rates!$B$2,0,0)</definedName>"#);
+    let source = import_xlsx(&bytes).unwrap();
+    assert!(
+        !source.ledger.iter().any(|f| f.blocking),
+        "{:?}",
+        source.ledger
+    );
+    let cell = &source.sheets[0].rows[0][2];
+    assert_eq!(cell.formula, None);
+    assert_eq!(cell.value, SourceValue::Number { value: 1500.0 });
+    assert!(source.ledger.iter().any(|f| {
+        f.code == "defined_name_unrepresentable"
+            && f.category == FidelityCategory::LossyOnExport
+            && !f.blocking
+            && f.location == "Quote!C2"
+    }));
+}
+
 fn timesheet_xlsx() -> Vec<u8> {
     let mut book = import_csv(
         b"Employee,Date,Start,Finish,Break,Hours,Decimal hours\nSato,,0.375,0.7291666666666666,0.04166666666666666,0.3125,7.5\nLin,,0.3541666666666667,0.75,0.03125,0.3645833333333333,8.75\n",

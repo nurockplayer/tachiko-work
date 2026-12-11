@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Open XLSX formulas that use static workbook names as live references and
+  disclose unused or unrepresentable names (#1318).
 - Open, edit, save as a Work project, and export a headered XLSX list with up to
   20,000 data rows in one formula-free table without a live summary footer.
   Ordinary XLSX inspection reports XML element exhaustion as a capacity refusal

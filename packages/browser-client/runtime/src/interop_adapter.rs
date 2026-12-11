@@ -2,6 +2,7 @@
 mod formula_inventory;
 mod grid_visibility;
 mod working_geometry;
+mod xlsx_defined_names;
 mod xlsx_header;
 use formula_inventory::{guarded_date_call, known_formula_function};
 pub use grid_visibility::{SourceLayout, SourceTitle};
@@ -11,7 +12,6 @@ use grid_visibility::{
 };
 use xlsx_header::{rows_above_header, xlsx_attempted_data_rows, xlsx_layout_row};
 
-use crate::interop_document::quoted_sheet_name;
 use quick_xml::{
     Reader,
     events::{Event, attributes::Attributes},
@@ -3416,7 +3416,7 @@ fn inventory_workbook_children(xml: &Xml, ledger: &mut Vec<FidelityFinding>) -> 
                     continue;
                 }
                 "workbookPr" => ("workbook_properties", false),
-                "definedNames" => ("defined_names", false),
+                "definedNames" => continue,
                 "workbookProtection" => ("workbook_protection", false),
                 "fileVersion"
                 | "fileSharing"
@@ -3525,7 +3525,7 @@ pub(crate) fn import_xlsx_profile(
     let sheet_inventory = worksheet_inventory(sheet_nodes, &rels, &parts, &mut ledger)?;
     drop(rels);
     drop(relationships);
-    drop(workbook);
+    let names = xlsx_defined_names::DefinedNames::read(workbook);
     let styles = parse_styles(&parts, &mut ledger, working)?;
     let shared = if parts.contains_key("xl/sharedStrings.xml") {
         let strings = xml_part(&parts, "xl/sharedStrings.xml", "sst", MAIN, working)?;
@@ -3925,7 +3925,7 @@ pub(crate) fn import_xlsx_profile(
             layout,
         });
     }
-    refuse_foreign_aggregates(&mut sheets, &mut ledger);
+    names.finish_formulas(&mut sheets, &mut ledger);
     root_inventory(&parts, &worksheet_paths, &mut ledger, working)?;
     let plain = !working && capacity_plain_parts(&parts)?;
     // Parser-derived classification replaces the existing record with a shorter
@@ -4385,7 +4385,7 @@ pub(crate) fn guarded_date_cell(source: &str) -> Option<&str> {
     let result = parts[2].1.trim();
     let address = if cell.starts_with('\'') {
         let mut cursor = 0;
-        quoted_sheet_name(cell, &mut cursor).ok()?;
+        crate::interop_document::quoted_sheet_name(cell, &mut cursor).ok()?;
         &cell[cursor..]
     } else {
         cell.rsplit_once('!').map_or(cell, |(_, address)| address)
@@ -5008,7 +5008,7 @@ fn criterion_cell(
 ) -> Option<(usize, usize, usize)> {
     let (name, address) = if criterion.starts_with('\'') {
         let mut cursor = 0;
-        let name = quoted_sheet_name(criterion, &mut cursor).ok()?;
+        let name = crate::interop_document::quoted_sheet_name(criterion, &mut cursor).ok()?;
         (Some(name), &criterion[cursor..])
     } else if let Some((name, address)) = criterion.split_once('!') {
         (Some(name.to_owned()), address)
