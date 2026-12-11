@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use tachiko_semantic_core::{
-    ColumnRef, Document, EntityId, Expression, FieldRef, SchemaId, Value, compare_row_order,
+    ColumnRef, Document, Entity, EntityId, Expression, FieldRef, RowRank, SchemaId, Value,
+    compare_row_order,
 };
 
 use super::{ConflictFacetV2, MergeConflictV2, MergeValueV2};
@@ -92,11 +93,36 @@ fn edits_reordered_lookup(
     if prior == Some(expression) {
         return false;
     }
+    let merged = merged_rows(base, order, formula);
+    let written = formula.entities.values().collect::<Vec<_>>();
     finite_lookups(expression).any(|(column, first, last)| {
-        let after = span_rows(order, column, first, last);
-        after != span_rows(base, column, first, last)
-            && after != span_rows(formula, column, first, last)
+        span_rows(&merged, column, first, last) != span_rows(&written, column, first, last)
     })
+}
+
+/// Rows with the membership and rank the merge keeps: the order branch's where it changed
+/// them, the formula branch's otherwise.
+fn merged_rows<'a>(
+    base: &'a Document,
+    order: &'a Document,
+    formula: &'a Document,
+) -> Vec<&'a Entity> {
+    let ids = base
+        .entities
+        .keys()
+        .chain(order.entities.keys())
+        .chain(formula.entities.keys())
+        .collect::<BTreeSet<_>>();
+    ids.into_iter()
+        .filter_map(|id| {
+            let ordered = order.entities.get(id);
+            if row_fact(ordered) == row_fact(base.entities.get(id)) {
+                formula.entities.get(id)
+            } else {
+                ordered
+            }
+        })
+        .collect()
 }
 
 fn finite_lookups(expression: &Expression) -> impl Iterator<Item = (&ColumnRef, u32, u32)> {
@@ -110,15 +136,19 @@ fn finite_lookups(expression: &Expression) -> impl Iterator<Item = (&ColumnRef, 
     })
 }
 
+fn row_fact(row: Option<&Entity>) -> Option<(&SchemaId, Option<&RowRank>)> {
+    row.map(|row| (&row.schema, row.rank.as_ref()))
+}
+
 fn span_rows<'a>(
-    document: &'a Document,
+    rows: &[&'a Entity],
     column: &ColumnRef,
     first: u32,
     last: u32,
 ) -> Vec<&'a EntityId> {
-    let mut rows = document
-        .entities
-        .values()
+    let mut rows = rows
+        .iter()
+        .copied()
         .filter(|row| row.schema == column.schema)
         .collect::<Vec<_>>();
     rows.sort_unstable_by(|left, right| compare_row_order(left, right));
@@ -145,8 +175,8 @@ fn changed_row_facts<'a>(
     edited: &'a Document,
     formula: &'a Document,
 ) -> BTreeSet<&'a SchemaId> {
-    let membership = |row: &'a tachiko_semantic_core::Entity| (&row.schema, row.rank.as_ref());
-    let changed = |row: &'a tachiko_semantic_core::Entity| {
+    let membership = |row: &'a Entity| (&row.schema, row.rank.as_ref());
+    let changed = |row: &'a Entity| {
         let fact = |document: &'a Document| document.entities.get(&row.id).map(membership);
         let after = fact(edited);
         (after != fact(base) && after != fact(formula)).then_some(&row.schema)

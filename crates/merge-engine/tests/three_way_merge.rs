@@ -1403,3 +1403,39 @@ fn v2_merges_added_blank_countifs_criterion_with_a_reorder_outside_the_span() {
         "a reorder outside the lookup span must merge: {outcome:?}"
     );
 }
+
+#[test]
+fn v2_conflicts_when_both_branches_reorders_combine_inside_the_span() {
+    use tachiko_semantic_core::RowRank;
+
+    let mut base = ranked_lookup_document();
+    base.entities
+        .get_mut("bow")
+        .unwrap()
+        .fields
+        .insert("damage".into(), number(101.0));
+    write_lookup_test_formula(&mut base, finite_rate_lookup(102.0));
+    // Moving bow ahead of spear leaves this branch's rows 1-2 unchanged.
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("bow").unwrap().rank = Some(RowRank::new("Bz").unwrap());
+    // The formula branch moves iron_sword last, so it reads axe and spear (101 → 20).
+    let mut edited = base.clone();
+    edited.entities.get_mut("iron_sword").unwrap().rank = Some(RowRank::new("E").unwrap());
+    write_lookup_test_formula(&mut edited, finite_rate_lookup(101.0));
+    let target = FieldRef::new("iron_sword", "dps");
+    assert_eq!(
+        calculate(&edited).unwrap().value(&target),
+        Some(expected(20.0))
+    );
+
+    let conflicts = match merge_v2(&base, &reordered, &edited) {
+        MergeOutcomeV2::Conflicted(conflicts) => conflicts,
+        MergeOutcomeV2::Merged(merged) => panic!(
+            "expected a positional conflict, but the merged lookup evaluates to {:?}",
+            calculate(&merged).unwrap().value(&target)
+        ),
+        _ => panic!("expected a positional conflict"),
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+}
