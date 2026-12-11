@@ -1,11 +1,13 @@
 //! Headerless grid creation and atomic positional writes.
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::translate_a1::{bound_grid_expression, refusal};
 use crate::{
-    DesignerError, DesignerResponse, DesignerRuntime, FieldDefinition, FieldKey, FieldRef,
-    FieldType, IdGenerator, NewTableIds, PasteCellInput, PublicationProjection, RowIds,
-    ScalarEditInput, SchemaId, SemanticCommand, SemanticIdKind, appended_field_id, auto_input,
-    cell_edit_commands, initial_value, native_table_row, pasted_column_input, table_error,
+    A1GeometryInput, A1RefusalCode, DesignerError, DesignerResponse, DesignerRuntime,
+    FieldDefinition, FieldKey, FieldRef, FieldType, IdGenerator, NewTableIds, PasteCellInput,
+    PublicationProjection, RowIds, ScalarEditInput, SchemaId, SemanticCommand, SemanticIdKind,
+    appended_field_id, auto_input, cell_edit_commands, initial_value, native_table_row,
+    pasted_column_input, table_error,
 };
 
 pub(super) fn candidate(
@@ -101,7 +103,7 @@ impl DesignerRuntime {
         let command_context = PasteCommandContext {
             document,
             schema,
-            schema_id: &schema_id,
+            spec: &spec,
         };
         let context = PasteRowsContext {
             command_context,
@@ -244,7 +246,7 @@ struct PasteCellContext<'a> {
 struct PasteCommandContext<'a> {
     document: &'a crate::Document,
     schema: &'a crate::Schema,
-    schema_id: &'a SchemaId,
+    spec: &'a crate::CollectionSpec,
 }
 
 struct PasteCommands {
@@ -354,17 +356,15 @@ impl PasteCellPlan {
 
     fn into_commands(
         mut self,
-        PasteCommandContext {
-            document,
-            schema,
-            schema_id,
-        }: PasteCommandContext<'_>,
+        context: PasteCommandContext<'_>,
         added: &[FieldDefinition],
         mut new_rows: Vec<crate::Entity>,
         existing_row_count: usize,
     ) -> Result<PasteCommands, DesignerError> {
         let formula_commands =
-            positional_formula_commands(document, schema_id, added, &new_rows, self.formulas)?;
+            positional_formula_commands(context, added, &new_rows, self.formulas)?;
+        let (document, schema) = (context.document, context.schema);
+        let schema_id = &schema.id;
         let mut forward = Vec::new();
         let mut inverse = Vec::new();
         if !added.is_empty() {
@@ -402,7 +402,7 @@ impl PasteCellPlan {
             });
             forward.push(SemanticCommand::AppendEntity { entity });
         }
-        for (target, command) in formula_commands {
+        for (target, commands) in formula_commands {
             if let Some(entity) = document.entities.get(&target.entity) {
                 if schema.fields.contains_key(&target.field) {
                     inverse.push(auto_input::inverse_formula(
@@ -411,7 +411,7 @@ impl PasteCellPlan {
                     ));
                 }
             }
-            forward.push(command);
+            forward.extend(commands);
         }
         inverse.reverse();
         Ok(PasteCommands {
@@ -534,19 +534,18 @@ fn plan_cell_write(
 }
 
 fn positional_formula_commands(
-    document: &crate::Document,
-    schema_id: &SchemaId,
+    context: PasteCommandContext<'_>,
     added: &[FieldDefinition],
     new_rows: &[crate::Entity],
     formulas: Vec<(FieldRef, String)>,
-) -> Result<Vec<(FieldRef, SemanticCommand)>, DesignerError> {
+) -> Result<Vec<(FieldRef, Vec<SemanticCommand>)>, DesignerError> {
     if formulas.is_empty() {
         return Ok(Vec::new());
     }
-    let mut candidate = document.clone();
+    let mut candidate = context.document.clone();
     let schema = candidate
         .schemas
-        .get_mut(schema_id)
+        .get_mut(&context.schema.id)
         .expect("positional schema exists");
     for field in added {
         schema.insert_field(field.clone());
@@ -554,14 +553,60 @@ fn positional_formula_commands(
     candidate
         .entities
         .extend(new_rows.iter().map(|row| (row.id.clone(), row.clone())));
+    let grid = context.schema.headerless.then(|| A1GeometryInput {
+        header_row: 0,
+        rows: context
+            .spec
+            .entities
+            .iter()
+            .chain(new_rows.iter().map(|row| &row.id))
+            .map(ToString::to_string)
+            .collect(),
+        columns: paste_fields(context.spec, context.schema, added)
+            .iter()
+            .map(|field| field.id.to_string())
+            .collect(),
+        sheets: BTreeMap::new(),
+    });
     formulas
         .into_iter()
         .map(|(target, source)| {
-            let command =
-                SemanticCommand::bind_formula_update(&candidate, target.clone(), &source)?;
-            Ok((target, command))
+            let commands = positional_formula(&candidate, &target, grid.as_ref(), &source)?;
+            Ok((target, commands))
         })
         .collect()
+}
+
+fn positional_formula(
+    candidate: &crate::Document,
+    target: &FieldRef,
+    grid: Option<&A1GeometryInput>,
+    source: &str,
+) -> Result<Vec<SemanticCommand>, DesignerError> {
+    let binding = SemanticCommand::bind_formula_update(candidate, target.clone(), source);
+    match (binding, grid) {
+        (Ok(command), _) => Ok(vec![command]),
+        (Err(crate::WorkspaceError::InvalidFormula { .. }), Some(grid))
+            if !candidate.entities[&target.entity]
+                .fields
+                .contains_key(&target.field) =>
+        {
+            let collection = candidate.entities[&target.entity].schema.as_str();
+            let expression = bound_grid_expression(candidate, (collection, target), grid, source)?;
+            let semantic =
+                tachiko_formula_engine::project_expression(candidate, target, &expression)
+                    .map_err(|_| refusal(A1RefusalCode::FormulaSyntax))?;
+            Ok(vec![
+                SemanticCommand::bind_formula_update(candidate, target.clone(), &semantic)?,
+                SemanticCommand::restore_authored_formula(
+                    target.clone(),
+                    expression,
+                    source.to_owned(),
+                ),
+            ])
+        }
+        (Err(error), _) => Err(error.into()),
+    }
 }
 
 pub(super) fn added_columns(

@@ -4,6 +4,9 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Enter or paste A1 formulas into empty cells of a blank workbook, including
+  positions that need new rows and columns. One Undo reverses the entire edit
+  (#944).
 - Open, edit, save as a Work project, and export a headered XLSX list with up to
   20,000 data rows in one formula-free table without a live summary footer.
   Ordinary XLSX inspection reports XML element exhaustion as a capacity refusal
