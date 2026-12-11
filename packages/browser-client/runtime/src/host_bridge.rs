@@ -34,6 +34,7 @@ use crate::{
 };
 
 mod candidate_identity;
+mod imported_output;
 mod spreadsheet_admission;
 
 /// The browser request arena's spreadsheet metadata limit. The crate constant
@@ -887,41 +888,12 @@ fn export_spreadsheet(
             blocking: false,
         });
     }
-    let profile = runtime.imported_output_profile();
-    let bytes = match format {
-        SpreadsheetFormat::Csv => {
-            let sheet = &workbook.sheets[0];
-            let bytes = export_csv_for_profile(sheet, profile).map_err(|error| match error {
-                InteropError::Capacity(capacity) | InteropError::CapacityLowerBound(capacity)
-                    if profile == OutputProfile::WorkingSize =>
-                {
-                    DesignerError::CapacityExceeded(capacity)
-                }
-                other => {
-                    crate::interop_document::imported_export_error("workbook", &other.to_string())
-                }
-            })?;
-            workbook.ledger.push(FidelityFinding {
-                category: FidelityCategory::LossyOnExport,
-                code: "csv_values_only".to_owned(),
-                location: sheet.name.clone(),
-                message: "CSV exports selected-sheet scalar values only. Blank and present empty Text both become empty CSV fields. Formula definitions, presentation formatting, and other sheets are not preserved; retain the source project.".to_owned(),
-                blocking: false,
-            });
-            bytes
-        }
-        SpreadsheetFormat::Xlsx => export_xlsx_for_profile((&workbook, errors.as_slice()), profile)
-            .map_err(|error| match error {
-                InteropError::Capacity(capacity) | InteropError::CapacityLowerBound(capacity)
-                    if profile == OutputProfile::WorkingSize =>
-                {
-                    DesignerError::CapacityExceeded(capacity)
-                }
-                other => {
-                    crate::interop_document::imported_export_error("workbook", &other.to_string())
-                }
-            })?,
-    };
+    let bytes = imported_output::serialize(
+        &mut workbook,
+        &errors,
+        runtime.imported_output_profile(),
+        format,
+    )?;
     crate::enforce_project_transfer_limit(bytes.len())?;
     let receipt = SpreadsheetExportProjection {
         revision: revision.to_owned(),
