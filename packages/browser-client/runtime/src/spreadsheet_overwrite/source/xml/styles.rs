@@ -18,7 +18,9 @@ pub(in crate::spreadsheet_overwrite::source) fn append_general_style(
         let mut start = tag_with_attrs(&tag.node, &[b"count"]);
         let count = (index + 1).to_string();
         start.push_attribute(("count", count.as_str()));
-        let xf = format!("<xf xmlns=\"{MAIN}\" numFmtId=\"0\" applyNumberFormat=\"1\"/>");
+        let xf = format!(
+            "<xf xmlns=\"{MAIN}\" numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" applyNumberFormat=\"1\"/>"
+        );
         return Ok(splice(
             bytes,
             tag.span.start..end,

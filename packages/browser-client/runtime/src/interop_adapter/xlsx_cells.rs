@@ -289,7 +289,10 @@ pub(crate) fn added_worksheet_style(
             .parse()
             .is_ok_and(general)
     };
-    if let Some(index) = table.kids("xf").position(xf_is_general) {
+    if let Some(index) = table
+        .kids("xf")
+        .position(|xf| xf_is_general(xf) && xf_has_default_formatting(xf))
+    {
         return Ok((index, false));
     }
     let count = table.kids("xf").count();
@@ -309,6 +312,14 @@ pub(crate) fn added_worksheet_style(
         return fail("The original XLSX style table cannot be extended safely.");
     }
     Ok((count, true))
+}
+
+fn xf_has_default_formatting(xf: &Xml) -> bool {
+    ["fontId", "fillId", "borderId"]
+        .into_iter()
+        .all(|name| xf.attr(name).unwrap_or("0").parse::<u32>() == Ok(0))
+        && xf.child("alignment").is_none()
+        && xf.child("protection").is_none()
 }
 
 fn custom_named_style_count(styles: &Xml) -> usize {
