@@ -23,7 +23,7 @@ pub(in crate::spreadsheet_overwrite::source) fn append_general_style(
         let count = (index + 1).to_string();
         start.push_attribute(("count", count.as_str()));
         let xf = format!(
-            "<xf xmlns=\"{MAIN}\" numFmtId=\"0\" fontId=\"{font}\" fillId=\"{fill}\" borderId=\"{border}\" xfId=\"0\" applyNumberFormat=\"1\"/>"
+            "<xf xmlns=\"{MAIN}\" numFmtId=\"0\" fontId=\"{font}\" fillId=\"{fill}\" borderId=\"{border}\" applyNumberFormat=\"1\"/>"
         );
         return Ok(splice(
             bytes,

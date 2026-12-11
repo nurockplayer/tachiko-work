@@ -477,7 +477,6 @@ fn xlsx_overwrite_added_sheet_uses_the_normal_style_font() {
         ("fontId", "1"),
         ("fillId", "0"),
         ("borderId", "0"),
-        ("xfId", "0"),
     ] {
         assert_eq!(plain[attribute], value, "{attribute}");
     }
