@@ -2,6 +2,7 @@
 use std::borrow::Cow;
 
 use serde::Deserialize;
+use tachiko_workspace_engine::{DisplayNameFailure, display_name_failures};
 
 use crate::interop_adapter::{
     ImportOptions, SourceWorkbook, native_tables_caseless_key, native_tables_trim_worksheet_name,
@@ -239,18 +240,17 @@ impl SpreadsheetImport {
         let mut units = 0;
         let cleaned: String = native_tables_trim_worksheet_name(name)
             .chars()
-            .map(|c| match c {
-                ':'
-                | '\\'
-                | '/'
-                | '?'
-                | '*'
-                | '['
-                | ']'
-                | '\u{0}'..='\u{1f}'
-                | '\u{fffe}'
-                | '\u{ffff}' => '_',
-                _ => c,
+            .map(|c| {
+                if matches!(
+                    c,
+                    ':' | '\\' | '/' | '?' | '*' | '[' | ']' | '\u{fffe}' | '\u{ffff}'
+                ) || display_name_failures(c.encode_utf8(&mut [0; 4]))
+                    .contains(&DisplayNameFailure::ForbiddenScalar)
+                {
+                    '_'
+                } else {
+                    c
+                }
             })
             .take_while(|c| {
                 units += c.len_utf16();
