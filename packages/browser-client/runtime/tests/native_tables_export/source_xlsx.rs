@@ -1005,7 +1005,25 @@ fn append_and_save(host: &mut DesignerHost, field: &Value, revision: &Value) -> 
     )
 }
 
+const TABLE_PART: &str = "xl/tables/table1.xml";
+
 fn budget_with_table() -> Vec<u8> {
+    let mut members = parts(&budget_with_table_without_totals());
+    let table = std::str::from_utf8(&members[TABLE_PART])
+        .unwrap()
+        .replace(
+            "totalsRowShown=\"0\"",
+            "totalsRowShown=\"1\" totalsRowCount=\"1\"",
+        )
+        .replace(
+            r#"<autoFilter ref="A1:E4"/>"#,
+            r#"<autoFilter ref="A1:E3"/>"#,
+        );
+    members.insert(TABLE_PART.into(), table.into_bytes());
+    pack(members)
+}
+
+fn budget_with_table_without_totals() -> Vec<u8> {
     let mut members = parts(BUDGET);
     let worksheet = std::str::from_utf8(&members[FIRST_SHEET]).unwrap().replace(
         "</worksheet>",
@@ -1018,7 +1036,7 @@ fn budget_with_table() -> Vec<u8> {
     members.insert(FIRST_SHEET.into(), worksheet.into_bytes());
     members.insert("[Content_Types].xml".into(), types.into_bytes());
     members.insert("xl/worksheets/_rels/sheet1.xml.rels".into(), br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>"#.to_vec());
-    members.insert("xl/tables/table1.xml".into(), br#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="BudgetTable" displayName="BudgetTable" ref="A1:E4" totalsRowShown="0">
+    members.insert(TABLE_PART.into(), br#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="BudgetTable" displayName="BudgetTable" ref="A1:E4" totalsRowShown="0">
 <autoFilter ref="A1:E4"/><tableColumns count="5"><tableColumn id="1" name="Cost centre"/><tableColumn id="2" name="Budget"/><tableColumn id="3" name="Spent"/><tableColumn id="4" name="Used"/><tableColumn id="5" name="Review"/></tableColumns></table>"#.to_vec());
     pack(members)
 }
@@ -1049,6 +1067,75 @@ fn xlsx_overwrite_refuses_table_append_but_saves_cell_edits() {
             .as_str()
             .unwrap()
             .contains("Save a copy")
+    );
+}
+
+#[test]
+fn xlsx_overwrite_extends_table_on_append() {
+    let mut members = parts(&budget_with_table_without_totals());
+    let worksheet = std::str::from_utf8(&members[FIRST_SHEET])
+        .unwrap()
+        .replace(r#"ref="A1:E4""#, r#"ref="A1:F4""#)
+        .replacen(
+            "</row>",
+            r#"<c r="F1" t="inlineStr"><is><t>Total budget</t></is></c></row>"#,
+            1,
+        )
+        .replace(
+            "</row></sheetData>",
+            r#"<c r="F4"><f>SUM(BudgetTable[Budget])</f><v>820000</v></c></row></sheetData>"#,
+        );
+    members.insert(FIRST_SHEET.into(), worksheet.into_bytes());
+    let workbook = std::str::from_utf8(&members["xl/workbook.xml"])
+        .unwrap()
+        .replace(r#" fullCalcOnLoad="1""#, "");
+    members.insert("xl/workbook.xml".into(), workbook.into_bytes());
+    let original = pack(members.clone());
+
+    let source = import_xlsx(&original).unwrap();
+    let (mut host, opened, _) = open(&original, &source.sheets, false);
+    let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+    let saved = append_and_save(&mut host, field, &json!("resident/0"));
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+    let reopened = import_xlsx(&bytes).unwrap();
+    assert_eq!(
+        reopened.sheets[0].rows[3][1].value,
+        SourceValue::Number { value: 456.0 }
+    );
+    assert!(!reopened.ledger.iter().any(|entry| entry.blocking));
+    let mut after = parts(&bytes);
+    let worksheet = std::str::from_utf8(&after[FIRST_SHEET]).unwrap();
+    assert!(worksheet.contains("<f>SUM(BudgetTable[Budget])</f>"));
+    let table = after.remove(TABLE_PART).unwrap();
+    let table = std::str::from_utf8(&table).unwrap();
+    let expected = std::str::from_utf8(&members.remove(TABLE_PART).unwrap())
+        .unwrap()
+        .replace(r#"ref="A1:E4""#, r#"ref="A1:E5""#);
+    assert_eq!(table, expected);
+    members.remove(FIRST_SHEET).unwrap();
+    after.remove(FIRST_SHEET).unwrap();
+    assert_eq!(members, after);
+}
+
+#[test]
+fn xlsx_overwrite_refuses_table_append_after_gap() {
+    let mut members = parts(&budget_with_table_without_totals());
+    let worksheet = std::str::from_utf8(&members[FIRST_SHEET])
+        .unwrap()
+        .replace("</sheetData>", r#"<row r="5"/></sheetData>"#);
+    members.insert(FIRST_SHEET.into(), worksheet.into_bytes());
+    let original = pack(members);
+    let source = import_xlsx(&original).unwrap();
+    let (mut host, opened, _) = open(&original, &source.sheets, false);
+    let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+    let saved = append_and_save(&mut host, field, &json!("resident/0"));
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert!(saved.bytes.is_none(), "{wire}");
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    assert_eq!(
+        wire["error"]["diagnostics"][0]["code"], "xlsx_source_table_append",
+        "{wire}"
     );
 }
 
