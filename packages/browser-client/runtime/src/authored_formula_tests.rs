@@ -111,8 +111,12 @@ impl Grid {
     }
 }
 
-#[test]
-fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
+/// Imports a three-row grid whose last Result cell holds `formula`, checks the
+/// lookup stays bounded to rows 1..=3, and recommits the unchanged formula.
+fn recommit_imported_lookup(
+    formula: &str,
+    cached: f64,
+) -> (Grid, (TranslateA1FormulaInput, FieldRef)) {
     let number = |value, formula: Option<&str>| SourceCell {
         value: SourceValue::Number { value },
         style: CellStyle::default(),
@@ -135,7 +139,7 @@ fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
                 vec![
                     number(3.0, None),
                     number(30.0, None),
-                    number(42.0, Some("=XLOOKUP(999,A2:A4,B2:B4,42)")),
+                    number(cached, Some(formula)),
                 ],
             ],
             layout: SourceLayout::default(),
@@ -153,7 +157,7 @@ fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
         collection: imported.opened.table.collection.key,
     };
     let input = grid.input("");
-    let target = FieldRef::new(input.row_entity_id, input.target_field_id);
+    let target = FieldRef::new(input.row_entity_id.clone(), input.target_field_id.clone());
     let document = grid.runtime.session.document();
     let stored = document.entities[&target.entity].fields[&target.field].clone();
     assert!(matches!(
@@ -176,7 +180,18 @@ fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
         document.authored_formula(&target),
         displayed.strip_prefix('=')
     );
+    (grid, (input, target))
+}
 
+#[test]
+fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
+    recommit_imported_lookup("=VLOOKUP(2,A2:B4,2,FALSE)", 20.0);
+}
+
+#[test]
+fn authored_recommit_keeps_an_imported_xlookup_fallback_finite() {
+    let (mut grid, (input, target)) =
+        recommit_imported_lookup("=XLOOKUP(999,A2:A4,B2:B4,42)", 42.0);
     let revision = grid.runtime.current_revision().to_owned();
     grid.runtime
         .insert_row(
