@@ -4,6 +4,8 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Replace forbidden characters in imported CSV worksheet names with underscores
+  so filenames and explicit names no longer prevent those CSV files from opening (#1338).
 - Request workbook-wide recalculation after appending to an Excel table in
   a multi-sheet workbook. Save in place offers Save a copy when a trailing
   summary, calculated table column, table sort state, or invalid merged range
