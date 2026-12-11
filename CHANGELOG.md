@@ -14,6 +14,8 @@ All notable changes to Tachiko Work are documented in this file.
   versioned release drafts alongside the native archives.
 - Open and export XLSX timesheets with clock and elapsed formats, numeric time
   serials, and live arithmetic formulas (#1228).
+- Open XLSX sales reports with live scalar XLOOKUP formulas and typed DATE
+  results from Excel serial caches (#1317).
 
 - Display and enter clock times and elapsed hours in Number or Auto cells with
   Work's browser kit. Values remain numeric day fractions and the formats save
