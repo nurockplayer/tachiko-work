@@ -1,11 +1,17 @@
 use std::collections::BTreeMap;
 
 use super::{
-    A1GeometryInput, DesignerRequest, DesignerResponse, DesignerRuntime, FieldTarget,
-    NewTableColumnInput, PresentationStore, RenderA1FormulaInput, RowPosition, ScalarEditInput,
-    TranslateA1FormulaInput, open_project,
+    A1GeometryInput, CalculationProjection, DesignerRequest, DesignerResponse, DesignerRuntime,
+    FieldTarget, ImportFieldType, ImportSelection, NewTableColumnInput, PresentationStore,
+    RenderA1FormulaInput, RowInitializer, RowPosition, ScalarEditInput, TranslateA1FormulaInput,
+    import_workbook, open_project,
+};
+use crate::interop_adapter::{
+    CellStyle, SourceCell, SourceColumn, SourceLayout, SourceSheet, SourceValue, SourceWorkbook,
+    export_xlsx, import_xlsx,
 };
 use serde_json::json;
+use tachiko_workspace_engine::{Expression, FieldRef, Value};
 
 const OCCURRENCE: &str = "82991d93-bc14-43e1-a07e-af3386080175";
 
@@ -105,15 +111,12 @@ impl Grid {
     }
 }
 
-#[test]
-fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
-    use crate::interop_adapter::{
-        CellStyle, SourceCell, SourceColumn, SourceLayout, SourceSheet, SourceValue,
-        SourceWorkbook, export_xlsx, import_xlsx,
-    };
-    use crate::{ImportFieldType, ImportSelection, import_workbook};
-    use tachiko_workspace_engine::{Expression, FieldRef, Value};
-
+/// Imports a three-row grid whose last Result cell holds `formula`, checks the
+/// lookup stays bounded to rows 1..=3, and recommits the unchanged formula.
+fn recommit_imported_lookup(
+    formula: &str,
+    cached: f64,
+) -> (Grid, (TranslateA1FormulaInput, FieldRef)) {
     let number = |value, formula: Option<&str>| SourceCell {
         value: SourceValue::Number { value },
         style: CellStyle::default(),
@@ -136,7 +139,7 @@ fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
                 vec![
                     number(3.0, None),
                     number(30.0, None),
-                    number(20.0, Some("=VLOOKUP(2,A2:B4,2,FALSE)")),
+                    number(cached, Some(formula)),
                 ],
             ],
             layout: SourceLayout::default(),
@@ -154,7 +157,7 @@ fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
         collection: imported.opened.table.collection.key,
     };
     let input = grid.input("");
-    let target = FieldRef::new(input.row_entity_id, input.target_field_id);
+    let target = FieldRef::new(input.row_entity_id.clone(), input.target_field_id.clone());
     let document = grid.runtime.session.document();
     let stored = document.entities[&target.entity].fields[&target.field].clone();
     assert!(matches!(
@@ -177,6 +180,50 @@ fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
         document.authored_formula(&target),
         displayed.strip_prefix('=')
     );
+    (grid, (input, target))
+}
+
+#[test]
+fn authored_recommit_keeps_an_imported_full_height_lookup_finite() {
+    recommit_imported_lookup("=VLOOKUP(2,A2:B4,2,FALSE)", 20.0);
+}
+
+#[test]
+fn authored_recommit_keeps_an_imported_xlookup_fallback_finite() {
+    let (mut grid, (input, target)) =
+        recommit_imported_lookup("=XLOOKUP(999,A2:A4,B2:B4,42)", 42.0);
+    let revision = grid.runtime.current_revision().to_owned();
+    grid.runtime
+        .insert_row(
+            (None, 1),
+            &revision,
+            &grid.collection,
+            &[
+                RowInitializer {
+                    field: input.geometry.columns[0].clone(),
+                    input: ScalarEditInput::Number {
+                        input: "999".into(),
+                    },
+                },
+                RowInitializer {
+                    field: input.geometry.columns[1].clone(),
+                    input: ScalarEditInput::Number { input: "47".into() },
+                },
+            ],
+        )
+        .unwrap();
+    let field = FieldTarget {
+        entity: target.entity.to_string(),
+        field: target.field.to_string(),
+    };
+    let query = grid
+        .runtime
+        .query_fields(grid.runtime.current_revision(), &[field])
+        .unwrap();
+    assert!(matches!(
+        query.fields[0].calculated,
+        Some(CalculationProjection::Value { value: 42.0, .. })
+    ));
 }
 
 #[test]
