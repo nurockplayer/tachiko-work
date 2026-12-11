@@ -2642,7 +2642,6 @@ fn ids_in_shard(prefix: &str, shard: usize, count: usize) -> Vec<EntityId> {
     ids
 }
 
-#[allow(clippy::too_many_lines)] // One literal research fixture.
 fn late_invalid_pressure_document(entity_count: usize) -> Document {
     assert!(entity_count >= 3);
     let ids = ids_in_shard("issue-175-late", 15, entity_count);
@@ -2653,46 +2652,12 @@ fn late_invalid_pressure_document(entity_count: usize) -> Document {
     let computed = FieldId::from("computed");
     let cold_entity_id = ids[0].clone();
     let hot_target_id = ids[1].clone();
-    let schemas = BTreeMap::from([
-        (
-            cold_schema_id.clone(),
-            Schema {
-                headerless: false,
-                field_order: None,
-                id: cold_schema_id.clone(),
-                key: SchemaKey::from("late_cold"),
-                display_name: None,
-                fields: BTreeMap::from([(base.clone(), field(&base, "base", FieldType::Number))]),
-            },
-        ),
-        (
-            hot_schema_id.clone(),
-            Schema {
-                headerless: false,
-                field_order: None,
-                id: hot_schema_id.clone(),
-                key: SchemaKey::from("late_hot"),
-                display_name: None,
-                fields: BTreeMap::from([
-                    (base.clone(), field(&base, "base", FieldType::Number)),
-                    (
-                        link.clone(),
-                        field(
-                            &link,
-                            "link",
-                            FieldType::Reference {
-                                schema: hot_schema_id.clone(),
-                            },
-                        ),
-                    ),
-                    (
-                        computed.clone(),
-                        field(&computed, "computed", FieldType::Number),
-                    ),
-                ]),
-            },
-        ),
-    ]);
+    let field_ids = PressureFieldIds {
+        base: &base,
+        link: &link,
+        computed: &computed,
+    };
+    let schemas = late_pressure_schemas(&cold_schema_id, &hot_schema_id, field_ids);
     let entities = ids
         .into_iter()
         .enumerate()
@@ -2712,20 +2677,7 @@ fn late_invalid_pressure_document(entity_count: usize) -> Document {
                     },
                 );
             }
-            let fields = BTreeMap::from([
-                (
-                    base.clone(),
-                    Value::Number(Number::new(f64::from(u32::try_from(index).unwrap())).unwrap()),
-                ),
-                (link.clone(), Value::Reference(hot_target_id.clone())),
-                (
-                    computed.clone(),
-                    Value::Formula(Expression::Reference(FieldRef {
-                        entity: hot_target_id.clone(),
-                        field: base.clone(),
-                    })),
-                ),
-            ]);
+            let fields = late_pressure_hot_fields(index, &hot_target_id, field_ids);
             (
                 id.clone(),
                 Entity {
@@ -2746,6 +2698,89 @@ fn late_invalid_pressure_document(entity_count: usize) -> Document {
         authored_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
+}
+
+#[derive(Clone, Copy)]
+struct PressureFieldIds<'a> {
+    base: &'a FieldId,
+    link: &'a FieldId,
+    computed: &'a FieldId,
+}
+
+fn late_pressure_schemas(
+    cold_schema_id: &SchemaId,
+    hot_schema_id: &SchemaId,
+    PressureFieldIds {
+        base,
+        link,
+        computed,
+    }: PressureFieldIds<'_>,
+) -> BTreeMap<SchemaId, Schema> {
+    BTreeMap::from([
+        (
+            cold_schema_id.clone(),
+            Schema {
+                headerless: false,
+                field_order: None,
+                id: cold_schema_id.clone(),
+                key: SchemaKey::from("late_cold"),
+                display_name: None,
+                fields: BTreeMap::from([(base.clone(), field(base, "base", FieldType::Number))]),
+            },
+        ),
+        (
+            hot_schema_id.clone(),
+            Schema {
+                headerless: false,
+                field_order: None,
+                id: hot_schema_id.clone(),
+                key: SchemaKey::from("late_hot"),
+                display_name: None,
+                fields: BTreeMap::from([
+                    (base.clone(), field(base, "base", FieldType::Number)),
+                    (
+                        link.clone(),
+                        field(
+                            link,
+                            "link",
+                            FieldType::Reference {
+                                schema: hot_schema_id.clone(),
+                            },
+                        ),
+                    ),
+                    (
+                        computed.clone(),
+                        field(computed, "computed", FieldType::Number),
+                    ),
+                ]),
+            },
+        ),
+    ])
+}
+
+fn late_pressure_hot_fields(
+    index: usize,
+    hot_target_id: &EntityId,
+    PressureFieldIds {
+        base,
+        link,
+        computed,
+    }: PressureFieldIds<'_>,
+) -> BTreeMap<FieldId, Value> {
+    BTreeMap::from([
+        (
+            base.clone(),
+            Value::Number(Number::new(f64::from(u32::try_from(index).unwrap())).unwrap()),
+        ),
+        (link.clone(), Value::Reference(hot_target_id.clone())),
+        (
+            computed.clone(),
+            Value::Formula(Expression::Reference(FieldRef {
+                entity: hot_target_id.clone(),
+                field: base.clone(),
+            })),
+        ),
+    ])
 }
 
 fn percentile(samples: &mut [Duration], percentile: usize) -> Duration {
