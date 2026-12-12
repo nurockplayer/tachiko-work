@@ -252,24 +252,27 @@ pub(crate) fn to_excel(format: &NumberFormat) -> String {
 
 /// Excel's default 1900 date system shows `#####` for a negative time. The
 /// exported value and elapsed format are unchanged, so this only discloses it.
-/// One finding per sheet column keeps the ledger bounded however many cells
-/// are affected. Generated footer cells are written with the column format.
+/// One finding per workbook keeps the receipt bounded however many sheets,
+/// columns or cells are affected. Generated footer cells are written with the
+/// column format.
 pub(crate) fn negative_elapsed_findings(workbook: &SourceWorkbook) -> Vec<FidelityFinding> {
-    let mut findings = Vec::new();
+    let (mut first, mut cells, mut columns) = (None, 0, 0);
     for sheet in &workbook.sheets {
         let first_row = sheet.layout.rows_above_header as usize + usize::from(sheet.has_header) + 1;
         let rows = sheet.rows.iter().map(Vec::as_slice);
         let rows = rows.chain(std::iter::once(sheet.layout.export_footer.as_slice()));
-        let columns = negative_elapsed_columns(sheet, rows, first_row);
-        findings.extend(columns.into_iter().map(|(column, (row, count))| FidelityFinding {
-            category: FidelityCategory::NativeEquivalent,
-            code: "xlsx_negative_elapsed_time".into(),
-            location: format!("{}!{}{row}", sheet.name, column_name(column)),
-            message: format!("Excel shows ##### for {count} negative elapsed-time cell(s) in this column, the first at this location; the exported values and format are unchanged."),
-            blocking: false,
-        }));
+        for (column, (row, count)) in negative_elapsed_columns(sheet, rows, first_row) {
+            first.get_or_insert_with(|| format!("{}!{}{row}", sheet.name, column_name(column)));
+            (cells, columns) = (cells + count, columns + 1);
+        }
     }
-    findings
+    first.into_iter().map(|location| FidelityFinding {
+        category: FidelityCategory::NativeEquivalent,
+        code: "xlsx_negative_elapsed_time".into(),
+        location,
+        message: format!("Excel shows ##### for {cells} negative elapsed-time cell(s) in {columns} column(s), the first at this location; the exported values and format are unchanged."),
+        blocking: false,
+    }).collect()
 }
 
 /// Per column: the first affected row and how many cells are affected.

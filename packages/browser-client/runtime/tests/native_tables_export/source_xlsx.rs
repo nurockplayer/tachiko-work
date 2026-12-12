@@ -1098,7 +1098,7 @@ fn prepare_elapsed_ledger(source: &SourceWorkbook) -> Vec<Value> {
 }
 
 #[test]
-fn prepare_xlsx_bounds_negative_elapsed_disclosure_per_column() {
+fn prepare_xlsx_bounds_negative_elapsed_disclosure_to_one_finding() {
     // Small enough to open in the ordinary profile; many cells per column.
     let mut csv = String::from("A,B,C,D,E,F,G,H\n");
     for _ in 0..12 {
@@ -1114,9 +1114,13 @@ fn prepare_xlsx_bounds_negative_elapsed_disclosure_per_column() {
         }
     }
     let findings = prepare_elapsed_ledger(&source);
-    assert_eq!(findings.len(), 8, "{findings:?}");
+    assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0]["location"], "Timesheet!A2");
-    assert!(findings[0]["message"].as_str().unwrap().contains("12"));
+    let message = findings[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("96 negative") && message.contains("8 column"),
+        "{message}"
+    );
 }
 
 #[test]
