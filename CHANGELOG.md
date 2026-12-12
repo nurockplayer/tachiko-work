@@ -4,8 +4,9 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
-- Disclose in Prepare XLSX each negative elapsed time that Excel will show as
-  `#####`; the exported value and format are unchanged (#1252).
+- Disclose in Prepare XLSX, once per column, negative elapsed times (including
+  generated footers) that Excel will show as `#####`; exported values and
+  formats are unchanged (#1252).
 - Report whether `render_a1_formula` returned stored authored A1 text or generated A1 text (tachiko-sheet#693).
 - Re-edit A1 formulas and type them over existing values in headerless grids, with Undo restoring the previous cell contents (#1324).
 - Report a merge v2 positional-order conflict when separate schema and rank edits move a row into an edited formula's finite lookup span (#1354).
