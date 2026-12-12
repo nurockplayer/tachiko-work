@@ -923,6 +923,47 @@ fn v2_reports_a_positional_formula_change_against_row_order_changes() {
 }
 
 #[test]
+fn v2_conflicts_when_a_finite_range_aggregate_edit_adds_a_duplicate() {
+    use tachiko_semantic_core::{ColumnRef, RangeAggregateFunction, RowRank};
+
+    let sum = Expression::RangeAggregate {
+        function: RangeAggregateFunction::Sum,
+        column: ColumnRef::new("weapon", "damage"),
+        first_row: 1,
+        last_row: 2,
+    };
+    let mut base = ranked_lookup_document();
+    write_lookup_test_formula(&mut base, sum.clone());
+
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("spear").unwrap().rank = Some(RowRank::new("1").unwrap());
+    let mut edited = base.clone();
+    write_lookup_test_formula(
+        &mut edited,
+        Expression::Add {
+            left: Box::new(sum.clone()),
+            right: Box::new(sum),
+        },
+    );
+    let target = FieldRef::new("iron_sword", "dps");
+    assert_eq!(
+        calculate(&edited).unwrap().value(&target),
+        Some(expected(406.0))
+    );
+
+    let conflicts = match merge_v2(&base, &reordered, &edited) {
+        MergeOutcomeV2::Conflicted(conflicts) => conflicts,
+        MergeOutcomeV2::Merged(candidate) => panic!(
+            "expected a positional conflict, but the merged formula evaluates to {:?}",
+            calculate(&candidate).unwrap().value(&target)
+        ),
+        _ => panic!("expected a positional conflict"),
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+}
+
+#[test]
 fn v2_conflicts_on_finite_lookup_row_order_changes() {
     use tachiko_merge_engine::{ConflictFacetV2, ConflictFactV2, MergeValueV2};
     use tachiko_semantic_core::{ColumnRef, RowRank};

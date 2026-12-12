@@ -62,10 +62,17 @@ fn adds_range_aggregate(
     prior: Option<&Expression>,
     changed: &BTreeSet<&SchemaId>,
 ) -> bool {
-    let prior = prior.map(range_aggregates).unwrap_or_default();
+    let mut prior = prior.map(range_aggregates).unwrap_or_default();
     range_aggregates(expression)
         .into_iter()
-        .any(|usage| changed.contains(usage.0) && !prior.contains(&usage))
+        .filter(|usage| changed.contains(usage.0))
+        .any(|usage| {
+            let Some(index) = prior.iter().position(|previous| *previous == usage) else {
+                return true;
+            };
+            prior.swap_remove(index);
+            false
+        })
 }
 
 fn range_aggregates(expression: &Expression) -> Vec<(&SchemaId, &Expression)> {
