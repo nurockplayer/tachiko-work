@@ -770,7 +770,7 @@ fn assert_added_sheet_registration(parts: &BTreeMap<String, Vec<u8>>, path: &str
     );
 }
 
-fn xml_entries(bytes: &[u8], local: &[u8]) -> Vec<BTreeMap<String, String>> {
+pub(super) fn xml_entries(bytes: &[u8], local: &[u8]) -> Vec<BTreeMap<String, String>> {
     use quick_xml::{Reader, events::Event};
     let mut reader = Reader::from_reader(bytes);
     let mut entries = Vec::new();
@@ -1168,14 +1168,14 @@ fn prepare_xlsx_bounds_negative_elapsed_disclosure_to_one_finding() {
     );
 }
 
-fn elapsed_footer_source(bold_rows: [bool; 2]) -> SourceWorkbook {
+fn elapsed_footer_source() -> SourceWorkbook {
     let mut source = import_csv(b"Item,Time\na,-0.5\nb,-0.5\n", &ImportOptions::default()).unwrap();
     let sheet = &mut source.sheets[0];
     sheet.name = "Timesheet".into();
-    for (row, bold) in sheet.rows.iter_mut().zip(bold_rows) {
+    for row in &mut sheet.rows {
         row[1].value = SourceValue::Number { value: -0.5 };
         row[1].style.number_format = Some("[h]:mm".into());
-        row[1].style.bold = bold;
+        row[1].style.bold = true;
     }
     let total = |value, formula: Option<&str>| SourceCell {
         value,
@@ -1198,7 +1198,7 @@ fn elapsed_footer_source(bold_rows: [bool; 2]) -> SourceWorkbook {
 
 #[test]
 fn prepare_xlsx_discloses_negative_elapsed_generated_footer() {
-    let source = elapsed_footer_source([true, false]);
+    let source = elapsed_footer_source();
     let original = export_xlsx(&source).unwrap();
     assert!(
         import_xlsx(&original).unwrap().sheets[0]
@@ -1219,7 +1219,9 @@ fn prepare_xlsx_discloses_negative_elapsed_generated_footer() {
 
 #[test]
 fn prepare_xlsx_omits_negative_elapsed_footer_written_as_general() {
-    let source = elapsed_footer_source([true, true]);
+    let mut source = elapsed_footer_source();
+    // Mixed elapsed formats stay on the data cells and leave the column General.
+    source.sheets[0].rows[1][1].style.number_format = Some("[h]:mm:ss".into());
     let findings = prepare_elapsed_ledger(&source);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0]["location"], "Timesheet!B2");
