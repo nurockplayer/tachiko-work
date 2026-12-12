@@ -548,6 +548,37 @@ fn xlsx_overwrite_added_sheet_uses_normal_builtin_and_preserves_fallbacks() {
     }
 }
 
+#[test]
+fn xlsx_overwrite_added_sheet_honors_normal_style_apply_flags() {
+    let source = parts(BUDGET);
+    let styles = std::str::from_utf8(&source["xl/styles.xml"]).unwrap();
+    let original = r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" />"#;
+    let (before, base_formats) = styles.split_once("<cellStyleXfs").unwrap();
+    let before = before
+        .replace(r#"<borders count="1">"#, r#"<borders count="2">"#)
+        .replace(
+            "</borders>",
+            r#"<border><bottom style="thin"/></border></borders>"#,
+        );
+    for (flags, expected) in [
+        (
+            r#"applyFont="0" applyFill="false" applyBorder="0""#,
+            ["0", "0", "0"],
+        ),
+        (
+            r#"applyFont="1" applyFill="true" applyBorder="1""#,
+            ["1", "2", "1"],
+        ),
+    ] {
+        let normal = format!(r#"<xf numFmtId="0" fontId="1" fillId="2" borderId="1" {flags}/>"#);
+        let styles = format!(
+            "{before}<cellStyleXfs{}",
+            base_formats.replacen(original, &normal, 1)
+        );
+        assert_added_sheet_style(source.clone(), styles, expected, flags);
+    }
+}
+
 fn assert_added_sheet_style(
     mut source: BTreeMap<String, Vec<u8>>,
     styles: String,
