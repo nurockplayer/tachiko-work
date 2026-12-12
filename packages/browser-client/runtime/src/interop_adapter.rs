@@ -2578,13 +2578,14 @@ fn checkbox_property_bags(root: &Xml) -> bool {
 fn root_inventory(
     parts: &BTreeMap<String, Vec<u8>>,
     worksheets: &BTreeMap<String, usize>,
+    mapped_metadata: Option<&str>,
     ledger: &mut Vec<FidelityFinding>,
     working: bool,
 ) -> Result<()> {
     let mut source_parts = xlsx_source_parts::inventory(parts, worksheets.keys(), working)?;
     for (path, bytes) in parts {
         let lower = path.to_ascii_lowercase();
-        let mut inventoried = false;
+        let mut inventoried = mapped_metadata == Some(path.as_str());
         if lower == "xl/featurepropertybag/featurepropertybag.xml" {
             let xml = parse_xml_profile(bytes, working, Some(path))?;
             if checkbox_property_bags(&xml) {
@@ -2716,14 +2717,16 @@ fn builtin_format(id: u32) -> Option<String> {
 /// bounds).
 fn capacity_styles(xml: &Xml) -> Result<bool> {
     Ok(
-        same_plain_tree(xml, &parse_xml(capacity_styles_xml().as_bytes())?)
+        same_plain_tree(xml, &parse_xml(capacity_styles_xml().as_bytes())?, &[MAIN])
             || same_plain_tree(
                 xml,
                 &parse_xml(capacity_styles_for_formats(&CAPACITY_DATE_FORMATS[..1]).as_bytes())?,
+                &[MAIN],
             )
             || same_plain_tree(
                 xml,
                 &parse_xml(capacity_styles_xml_before_dates().as_bytes())?,
+                &[MAIN],
             ),
     )
 }
@@ -2759,10 +2762,13 @@ fn capacity_styles_for_formats(formats: &[tachiko_workspace_engine::DateFormat])
     )
 }
 
-fn same_plain_tree(actual: &Xml, expected: &Xml) -> bool {
+fn same_plain_tree(actual: &Xml, expected: &Xml, namespaces: &[&str]) -> bool {
     actual.plain_attribute_namespaces
         && actual.plain_lexical_values
-        && actual.namespace_declarations.iter().all(|uri| uri == MAIN)
+        && actual
+            .namespace_declarations
+            .iter()
+            .all(|uri| namespaces.contains(&uri.as_str()))
         && actual.name == expected.name
         && actual.ns == expected.ns
         && actual.attrs == expected.attrs
@@ -2773,7 +2779,7 @@ fn same_plain_tree(actual: &Xml, expected: &Xml) -> bool {
             .children
             .iter()
             .zip(&expected.children)
-            .all(|(a, b)| same_plain_tree(a, b))
+            .all(|(a, b)| same_plain_tree(a, b, namespaces))
 }
 
 /// Closed raw-source proof for the minimal fixture and private plain writer.
@@ -3483,6 +3489,8 @@ pub(crate) fn import_xlsx_profile(
         REL,
         working,
     )?;
+    let lookup_metadata =
+        xlsx_source_parts::scalar_lookup_metadata(&parts, &relationships, working)?;
     let mut rels = BTreeMap::new();
     for relationship in relationships.kids("Relationship") {
         let id = relationship
@@ -3542,6 +3550,7 @@ pub(crate) fn import_xlsx_profile(
     };
     let mut sheets = Vec::new();
     let mut worksheet_paths = BTreeMap::new();
+    let mut scalar_lookup_used = false;
     let mut formula_count = 0;
     let single_sheet = sheet_inventory.len() == 1;
     for (sheet_index, name, path) in sheet_inventory {
@@ -3689,7 +3698,7 @@ pub(crate) fn import_xlsx_profile(
                     .clone();
                 let location = || format!("{name}!{address}");
                 let formula = c.child("f");
-                let mut value = match cell_value(c, &shared, &style, date1904) {
+                let value = match cell_value(c, &shared, &style, date1904) {
                     Ok(value) => value,
                     Err(InteropError::InvalidText(message)) => {
                         return fail(format!("{}: {message}", location()));
@@ -3710,8 +3719,12 @@ pub(crate) fn import_xlsx_profile(
                         SourceValue::Empty
                     }
                 };
-                let mut source = formula.map(|f| future_ooxml_formula(&f.text, false));
-                if let Some(f) = formula {
+                let mut cell = SourceCell {
+                    value,
+                    formula: formula.map(|f| future_ooxml_formula(&f.text, false)),
+                    style,
+                };
+                if formula.is_some() {
                     formula_count += 1;
                     check_import_limit(
                         crate::CapacityLimit::Formulas,
@@ -3724,52 +3737,18 @@ pub(crate) fn import_xlsx_profile(
                         None,
                         true,
                     )?;
-                    if f.attr("t").is_some_and(|t| t != "normal") || f.text.is_empty() {
-                        ledger.push(finding(FidelityCategory::UnsupportedSafeDisabled,"shared_array_dynamic_formula",&location(),"Shared, empty, array or dynamic formula is safe-disabled; cached value is not semantic truth",true));
-                        value = SourceValue::Empty;
-                    } else if f.text.eq_ignore_ascii_case("TRUE()")
-                        || f.text.eq_ignore_ascii_case("FALSE()")
-                    {
-                        value = SourceValue::Boolean {
-                            value: f.text.eq_ignore_ascii_case("TRUE()"),
-                        };
-                        source = None;
-                        ledger.push(finding(
-                            FidelityCategory::Converted,
-                            "boolean_constant_formula",
-                            &location(),
-                            "TRUE()/FALSE() converted to Boolean",
-                            false,
-                        ));
-                    } else if xlsx_cells::external_reference(&f.text)
-                        || f.text
-                            .as_bytes()
-                            .windows(4)
-                            .any(|part| part.eq_ignore_ascii_case(b"DDE("))
-                    {
-                        ledger.push(finding(
-                            FidelityCategory::UnsupportedSafeDisabled,
-                            "external_or_dde_formula",
-                            &location(),
-                            "External/DDE formula is not executed",
-                            true,
-                        ));
-                        value = SourceValue::Empty;
-                    } else if xlsx_cells::formula_needs_cache(
-                        &f.text,
-                        source.as_deref().unwrap_or(&f.text),
-                    ) {
-                        keep_cached_value(&mut value, &mut source, &location(), &mut ledger, None);
-                    }
+                    scalar_lookup_used |= xlsx_cells::inspect_formula(
+                        c,
+                        &mut cell,
+                        &location(),
+                        &mut ledger,
+                        lookup_metadata,
+                    );
                 }
-                if matches!(value, SourceValue::Date { .. }) {
+                if matches!(cell.value, SourceValue::Date { .. }) {
                     ledger.push(finding(FidelityCategory::Converted,"gregorian_date",&location(),"Date mapped to Gregorian YYYY-MM-DD; source serial identity is adapter-only",false));
                 }
-                rows[retained_row][col] = SourceCell {
-                    value,
-                    formula: source,
-                    style,
-                };
+                rows[retained_row][col] = cell;
             }
         }
         for row in &mut rows {
@@ -3926,7 +3905,13 @@ pub(crate) fn import_xlsx_profile(
         });
     }
     names.finish_formulas(&mut sheets, &mut ledger);
-    root_inventory(&parts, &worksheet_paths, &mut ledger, working)?;
+    root_inventory(
+        &parts,
+        &worksheet_paths,
+        scalar_lookup_used.then_some(xlsx_source_parts::SCALAR_LOOKUP_METADATA),
+        &mut ledger,
+        working,
+    )?;
     let plain = !working && capacity_plain_parts(&parts)?;
     // Parser-derived classification replaces the existing record with a shorter
     // code. Nonplain generic source ledgers and their wire width stay unchanged.
