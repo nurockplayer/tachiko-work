@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use tachiko_designer_runtime::{
     host_bridge::{DesignerHost, HostReply},
     interop_adapter::{
-        ImportOptions, SourceCell, SourceSheet, SourceValue, import_xlsx, import_xlsx_with,
+        ImportOptions, SourceCell, SourceSheet, SourceValue, export_xlsx, import_csv, import_xlsx,
+        import_xlsx_with,
     },
 };
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
@@ -1027,6 +1028,47 @@ fn prepare_xlsx_discloses_omitted_notes_and_chart_drawings() {
             );
         }
     }
+}
+
+#[test]
+fn prepare_xlsx_discloses_negative_elapsed_time() {
+    let mut source = import_csv(b"Elapsed,Plain\n-1.25,-1.25\n1.25,1.25\n", &ImportOptions::default())
+        .unwrap();
+    let sheet = &mut source.sheets[0];
+    sheet.name = "Timesheet".into();
+    for (row, value) in sheet.rows.iter_mut().zip([-1.25, 1.25]) {
+        for cell in row.iter_mut() {
+            cell.value = SourceValue::Number { value };
+        }
+        row[0].style.number_format = Some("[h]:mm".into());
+    }
+    let original = export_xlsx(&source).unwrap();
+    let imported = import_xlsx(&original).unwrap();
+    let (mut host, opened, _) = open(&original, &imported.sheets, false);
+    let prepared = send(
+        &mut host,
+        &json!({
+            "type":"export", "expected_revision":"resident/0", "format":"xlsx",
+            "metadata":opened["metadata"], "collection":"sheet_1"
+        }),
+        &[],
+    );
+    let receipt = ok(&prepared.reply);
+    let findings: Vec<_> = receipt["ledger"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["message"].as_str().unwrap().contains("#####"))
+        .collect();
+    assert_eq!(findings.len(), 1, "{receipt}");
+    assert_eq!(findings[0]["location"], "Timesheet!A2");
+    assert_eq!(findings[0]["blocking"], false);
+    assert!(findings[0]["message"].as_str().unwrap().contains("Excel"));
+
+    let exported = import_xlsx(&prepared.bytes.unwrap()).unwrap();
+    let negative = &exported.sheets[0].rows[0][0];
+    assert_eq!(negative.value, SourceValue::Number { value: -1.25 });
+    assert_eq!(negative.style.number_format.as_deref(), Some("[h]:mm"));
 }
 
 #[test]
