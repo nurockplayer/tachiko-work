@@ -2,12 +2,51 @@ use std::collections::BTreeMap;
 
 use super::{
     FidelityCategory, FidelityFinding, InteropError, MAIN, REL, Result, Xml, fail, finding,
-    parse_xml_profile, part, rel_target, xml_part,
+    parse_xml, parse_xml_profile, part, rel_target, same_plain_tree, xml_part,
 };
 
 const OFFICE_REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
 const DRAWING: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
 const CHART: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+const DYNAMIC_ARRAY: &str = "http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray";
+pub(super) const SCALAR_LOOKUP_METADATA: &str = "xl/metadata.xml";
+
+/// Recognize the standard XLDAPR entry used by cm="1" scalar lookup cells.
+pub(super) fn scalar_lookup_metadata(
+    parts: &BTreeMap<String, Vec<u8>>,
+    relationships: &Xml,
+    working: bool,
+) -> Result<bool> {
+    let Some(bytes) = parts.get(SCALAR_LOOKUP_METADATA) else {
+        return Ok(false);
+    };
+    if !relationships.kids("Relationship").any(|relationship| {
+        relationship_type(relationship) == Some("sheetMetadata")
+            && relationship.attr("Target") == Some("metadata.xml")
+            && relationship.attr("TargetMode").is_none()
+    }) {
+        return Ok(false);
+    }
+    let xml = parse_xml_profile(bytes, working, Some(SCALAR_LOOKUP_METADATA))?;
+    let expected = parse_xml(
+        br#"
+        <metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+                  xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray">
+          <metadataTypes count="1">
+            <metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1"
+              pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1"
+              clearComments="1" assign="1" coerce="1" cellMeta="1"/>
+          </metadataTypes>
+          <futureMetadata name="XLDAPR" count="1">
+            <bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}">
+              <xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/>
+            </ext></extLst></bk>
+          </futureMetadata>
+          <cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata>
+        </metadata>"#,
+    )?;
+    Ok(same_plain_tree(&xml, &expected, &[MAIN, DYNAMIC_ARRAY]))
+}
 
 pub(super) fn inventory<'a>(
     parts: &BTreeMap<String, Vec<u8>>,

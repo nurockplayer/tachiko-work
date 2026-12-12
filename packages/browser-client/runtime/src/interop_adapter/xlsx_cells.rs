@@ -6,16 +6,19 @@ use tachiko_workspace_engine::FieldType;
 use super::{
     FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck, NumberFormatKind,
     OutputProfile, REL, Result, SourceCell, SourceSheet, SourceValue, SourceWorkbook, Xml,
-    column_name, escape, escape_xstring, fail, finding, future_ooxml_formula, grid_visibility,
-    is_general_format, native_tables_compatibility, output_style, worksheet_path, xml_part,
+    cell_reference, column_name, escape, escape_xstring, fail, finding, future_ooxml_formula,
+    grid_visibility, is_general_format, keep_cached_value, lookup_call, named_call,
+    native_tables_compatibility, output_style, top_level_colon, unsupported_formula_function,
+    worksheet_path, xml_part,
 };
+use crate::interop_document::{qualified_a1_range, vertical_a1_range};
 
-pub(super) fn external_reference(formula: &str) -> bool {
+fn external_reference(formula: &str) -> bool {
     formula.contains('[') && !local_table_sum(formula)
 }
 
-pub(super) fn formula_needs_cache(raw: &str, source: &str) -> bool {
-    local_table_sum(raw) || super::unsupported_formula_function(source, true)
+fn formula_needs_cache(raw: &str, source: &str) -> bool {
+    local_table_sum(raw) || unsupported_formula_function(source, true)
 }
 
 // A simple local table column can be retained as a cache without executing the formula.
@@ -43,7 +46,104 @@ fn formula_format_supported(format: NumberFormatKind, date_cache: bool) -> bool 
 }
 
 pub(super) fn source_formula_format_supported(cell: &Xml, format: NumberFormatKind) -> bool {
-    formula_format_supported(format, cell.attr("t") == Some("d"))
+    let date_cache = cell.attr("t") == Some("d")
+        || format == NumberFormatKind::Date
+            && matches!(cell.attr("t"), None | Some("n"))
+            && cell.child("v").is_some_and(|value| !value.text.is_empty())
+            && cell
+                .child("f")
+                .is_some_and(|formula| named_call(&formula.text, "DATE").is_some());
+    formula_format_supported(format, date_cache)
+}
+
+/// Inspect the formula element and report whether it used the mapped array metadata.
+pub(super) fn inspect_formula(
+    cell: &Xml,
+    source: &mut SourceCell,
+    location: &str,
+    ledger: &mut Vec<FidelityFinding>,
+    lookup_metadata: bool,
+) -> bool {
+    let formula = cell.child("f").expect("cell contains a formula");
+    let scalar_lookup = lookup_metadata && scalar_xlookup(cell, formula).is_some();
+    if formula.text.is_empty() || !scalar_lookup && formula.attr("t").is_some_and(|t| t != "normal")
+    {
+        ledger.push(finding(
+            FidelityCategory::UnsupportedSafeDisabled,
+            "shared_array_dynamic_formula",
+            location,
+            "Shared, empty, array or dynamic formula is safe-disabled; cached value is not semantic truth",
+            true,
+        ));
+        source.value = SourceValue::Empty;
+        return false;
+    }
+    if formula.text.eq_ignore_ascii_case("TRUE()") || formula.text.eq_ignore_ascii_case("FALSE()") {
+        source.value = SourceValue::Boolean {
+            value: formula.text.eq_ignore_ascii_case("TRUE()"),
+        };
+        source.formula = None;
+        ledger.push(finding(
+            FidelityCategory::Converted,
+            "boolean_constant_formula",
+            location,
+            "TRUE()/FALSE() converted to Boolean",
+            false,
+        ));
+    } else if external_reference(&formula.text)
+        || formula
+            .text
+            .as_bytes()
+            .windows(4)
+            .any(|part| part.eq_ignore_ascii_case(b"DDE("))
+    {
+        ledger.push(finding(
+            FidelityCategory::UnsupportedSafeDisabled,
+            "external_or_dde_formula",
+            location,
+            "External/DDE formula is not executed",
+            true,
+        ));
+        source.value = SourceValue::Empty;
+    } else if formula_needs_cache(
+        &formula.text,
+        source.formula.as_deref().unwrap_or(&formula.text),
+    ) {
+        keep_cached_value(
+            &mut source.value,
+            &mut source.formula,
+            location,
+            ledger,
+            None,
+        );
+    }
+    scalar_lookup
+}
+
+/// A single referenced key and vertical return range cannot spill.
+fn scalar_xlookup(cell: &Xml, formula: &Xml) -> Option<()> {
+    if cell.attr("cm") != Some("1")
+        || formula.attr("t") != Some("array")
+        || formula.attr("ref") != cell.attr("r")
+        || formula.attrs.len() != 2
+    {
+        return None;
+    }
+    let argument = named_call(&formula.text, "_xlfn.XLOOKUP")?;
+    let lookup = lookup_call("XLOOKUP", argument)?;
+    if lookup.if_missing.is_some_and(|fallback| {
+        fallback.is_empty()
+            || fallback.starts_with('{')
+            || fallback.ends_with('#')
+            || top_level_colon(fallback)
+            || unsupported_formula_function(fallback, true)
+    }) {
+        return None;
+    }
+    cell_reference(qualified_a1_range(lookup.key).1)?;
+    vertical_a1_range(qualified_a1_range(&lookup.keys).1)?;
+    vertical_a1_range(qualified_a1_range(&lookup.results).1)?;
+    Some(())
 }
 
 pub(super) fn export_formula_format_supported(cell: &SourceCell, format: NumberFormatKind) -> bool {

@@ -67,6 +67,22 @@ impl DesignerRuntime {
         column: usize,
         rows: &[Vec<PasteCellInput>],
     ) -> Result<PublicationProjection, DesignerError> {
+        self.apply_positional_cells(
+            expected,
+            collection,
+            CellPosition { row, column },
+            PositionalInput::Paste(rows),
+        )
+    }
+
+    fn apply_positional_cells(
+        &mut self,
+        expected: &str,
+        collection: &str,
+        position: CellPosition,
+        input: PositionalInput<'_>,
+    ) -> Result<PublicationProjection, DesignerError> {
+        let CellPosition { row, column } = position;
         self.check_revision(expected)?;
         let spec = self.collection_spec(collection)?.clone();
         if row == 0 || column == 0 || !spec.native_table_rows {
@@ -74,6 +90,14 @@ impl DesignerRuntime {
                 "positional paste requires 1-based positions in a native scalar table",
             ));
         }
+        let typed;
+        let (rows, typed_edit) = match input {
+            PositionalInput::Paste(rows) => (rows, false),
+            PositionalInput::TypedFormula(input) => {
+                typed = [vec![PasteCellInput::Typed(input.clone())]];
+                (typed.as_slice(), true)
+            }
+        };
         if rows.is_empty() || rows[0].is_empty() || rows.iter().any(|r| r.len() != rows[0].len()) {
             return Err(table_error("paste must be a nonempty rectangular range"));
         }
@@ -82,13 +106,14 @@ impl DesignerRuntime {
         check_dimensions(self.profile, collection, last_row, last_column)?;
         let snapshot = self.session.export_snapshot();
         let document = snapshot.document();
-        let schema_id = SchemaId::from(spec.summary.id.clone());
-        let schema = &document.schemas[&schema_id];
+        let schema = &document.schemas[&SchemaId::from(spec.summary.id.clone())];
         let mut allocation =
             self.allocate_paste_positions(&spec, document, last_row, last_column)?;
         let fields = paste_fields(&spec, schema, &allocation.columns);
-        let mut plan = PasteCellPlan::default();
-        let row_count = spec.entities.len();
+        let mut plan = PasteCellPlan {
+            typed_edit,
+            ..PasteCellPlan::default()
+        };
         let command_context = PasteCommandContext {
             document,
             schema,
@@ -100,17 +125,12 @@ impl DesignerRuntime {
             fields: &fields,
             presentation: &self.presentation,
         };
-        plan.cells(
-            context,
-            CellPosition { row, column },
-            rows,
-            &mut allocation.rows,
-        )?;
+        plan.cells(context, position, rows, &mut allocation.rows)?;
         let commands = plan.into_commands(
             command_context,
             &allocation.columns,
             allocation.rows,
-            row_count,
+            spec.entities.len(),
         )?;
         let publication = self.record_input_edit(
             expected,
@@ -177,12 +197,11 @@ impl DesignerRuntime {
             .last()
             .unwrap_or_else(|| &schema.fields[&spec.columns[column - 1].id]);
         if definition.field_type == FieldType::Auto && auto_input::formula_source(input).is_some() {
-            return self.paste_cells_at(
+            return self.apply_positional_cells(
                 expected,
                 collection,
-                row,
-                column,
-                &[vec![PasteCellInput::Typed(input.clone())]],
+                CellPosition { row, column },
+                PositionalInput::TypedFormula(input),
             );
         }
         let value = paste_cell_value(
@@ -284,6 +303,12 @@ struct PasteCommandContext<'a> {
     spec: &'a crate::CollectionSpec,
 }
 
+#[derive(Clone, Copy)]
+enum PositionalInput<'a> {
+    Paste(&'a [Vec<PasteCellInput>]),
+    TypedFormula(&'a ScalarEditInput),
+}
+
 struct PasteCommands {
     forward: Vec<SemanticCommand>,
     inverse: Vec<SemanticCommand>,
@@ -297,6 +322,7 @@ struct PasteCellPlan {
     added_values: BTreeMap<crate::FieldId, BTreeMap<crate::EntityId, crate::Value>>,
     displays: Vec<auto_input::CellDisplay>,
     formulas: Vec<(FieldRef, String)>,
+    typed_edit: bool,
 }
 
 impl PasteCellPlan {
@@ -397,7 +423,7 @@ impl PasteCellPlan {
         existing_row_count: usize,
     ) -> Result<PasteCommands, DesignerError> {
         let formula_commands =
-            positional_formula_commands(context, added, &new_rows, self.formulas)?;
+            positional_formula_commands(context, added, &new_rows, self.formulas, self.typed_edit)?;
         let (document, schema) = (context.document, context.schema);
         let schema_id = &schema.id;
         let mut forward = Vec::new();
@@ -573,6 +599,7 @@ fn positional_formula_commands(
     added: &[FieldDefinition],
     new_rows: &[crate::Entity],
     formulas: Vec<(FieldRef, String)>,
+    typed_edit: bool,
 ) -> Result<Vec<(FieldRef, Vec<SemanticCommand>)>, DesignerError> {
     if formulas.is_empty() {
         return Ok(Vec::new());
@@ -606,7 +633,8 @@ fn positional_formula_commands(
     formulas
         .into_iter()
         .map(|(target, source)| {
-            let commands = positional_formula(&candidate, &target, grid.as_ref(), &source)?;
+            let commands =
+                positional_formula(&candidate, &target, grid.as_ref(), &source, typed_edit)?;
             Ok((target, commands))
         })
         .collect()
@@ -617,17 +645,27 @@ fn positional_formula(
     target: &FieldRef,
     grid: Option<&A1GeometryInput>,
     source: &str,
+    typed_edit: bool,
 ) -> Result<Vec<SemanticCommand>, DesignerError> {
     let binding = SemanticCommand::bind_formula_update(candidate, target.clone(), source);
     match (binding, grid) {
         (Ok(command), _) => Ok(vec![command]),
-        (Err(crate::WorkspaceError::InvalidFormula { .. }), Some(grid))
-            if !candidate.entities[&target.entity]
-                .fields
-                .contains_key(&target.field) =>
+        (Err(error @ crate::WorkspaceError::InvalidFormula { .. }), Some(grid))
+            if typed_edit
+                || !candidate.entities[&target.entity]
+                    .fields
+                    .contains_key(&target.field) =>
         {
-            let collection = candidate.entities[&target.entity].schema.as_str();
-            let expression = bound_grid_expression(candidate, (collection, target), grid, source)?;
+            let entity = &candidate.entities[&target.entity];
+            let expression =
+                bound_grid_expression(candidate, (entity.schema.as_str(), target), grid, source)
+                    .map_err(|refusal| {
+                        if entity.fields.contains_key(&target.field) {
+                            error.into()
+                        } else {
+                            refusal
+                        }
+                    })?;
             let semantic =
                 tachiko_formula_engine::project_expression(candidate, target, &expression)
                     .map_err(|_| refusal(A1RefusalCode::FormulaSyntax))?;

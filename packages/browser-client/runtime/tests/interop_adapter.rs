@@ -27,6 +27,61 @@ fn number_cells(cells: &mut [tachiko_designer_runtime::interop_adapter::SourceCe
     }
 }
 
+fn sales_formulas_xlsx() -> Vec<u8> {
+    let mut book = import_csv(
+        b"Item,Qty,Price,Region,Month,Total East,Legacy lookup,Modern lookup,Band,Net,Period,Month start\nPaper,4,35.7,East,Nov,78.2,35.7,35.7,Bulk,143,Nov 2026,\nPens,3,42.5,East,Nov,,,,,,,\nFolders,2,50.5,West,Nov,,,,,,,\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let sheet = &mut book.sheets[0];
+    sheet.name = "Sales".into();
+    for row in &mut sheet.rows {
+        number_cells(&mut row[1..3]);
+    }
+    let row = &mut sheet.rows[0];
+    number_cells(&mut row[5..8]);
+    number_cells(&mut row[9..10]);
+    row[11].value = SourceValue::Date {
+        value: "2026-11-01".into(),
+    };
+    row[11].style.number_format = Some("yyyy-mm-dd".into());
+    for (cell, formula) in row[5..].iter_mut().zip([
+        r#"=SUMIFS(C2:C4,D2:D4,"East",E2:E4,"Nov")"#,
+        "=VLOOKUP(A2,A$2:C$4,3,FALSE)",
+        "=XLOOKUP(A2,A$2:A$4,C$2:C$4)",
+        r#"=IF(B2>=4,"Bulk","Retail")"#,
+        "=ROUND(B2*C2,0)",
+        r#"=TEXT(L2,"mmm yyyy")"#,
+        "=DATE(2026,11,1)",
+    ]) {
+        cell.formula = Some(formula.into());
+    }
+    edit_parts(&export_xlsx(&book).unwrap(), |parts| {
+        for (path, xml) in parts.iter_mut() {
+            *xml = match path.as_str() {
+                "xl/worksheets/sheet1.xml" => xml
+                    .replace(r#"r="H2""#, r#"r="H2" cm="1""#)
+                    .replace("<f>_xlfn.XLOOKUP", r#"<f t="array" ref="H2">_xlfn.XLOOKUP"#)
+                    .replace(r#"t="d"><f>DATE(2026,11,1)</f><v>2026-11-01"#,
+                        r#"t="n"><f>DATE(2026,11,1)</f><v>46327"#),
+                "xl/_rels/workbook.xml.rels" => xml.replace(
+                    "</Relationships>",
+                    r#"<Relationship Id="metadata" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata" Target="metadata.xml"/></Relationships>"#,
+                ),
+                "[Content_Types].xml" => xml.replace(
+                    "</Types>",
+                    r#"<Override PartName="/xl/metadata.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml"/></Types>"#,
+                ),
+                _ => continue,
+            };
+        }
+        parts.push((
+            "xl/metadata.xml".into(),
+            r#"<metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>"#.into(),
+        ));
+    })
+}
+
 fn corpus23_xlsx(names: &str) -> Vec<u8> {
     let options = ImportOptions::default();
     let mut book = import_csv(b"Service,Subtotal,Tax\nSupport,15000,1500\n", &options).unwrap();
@@ -162,6 +217,105 @@ fn reviewed_names_fixture(
             &format!("<definedNames>{name}</definedNames></workbook>"),
         )
     })
+}
+
+#[test]
+fn scalar_xlookup_with_fallback_imports_live_formula() {
+    use ImportFieldType::{Number, Text};
+
+    let bytes = mutate(&sales_formulas_xlsx(), "xl/worksheets/sheet1.xml", |_| {
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <sheetData>
+            <row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1" t="inlineStr"><is><t>Price</t></is></c><c r="C1" t="inlineStr"><is><t>Lookup</t></is></c></row>
+            <row r="2"><c r="A2" t="inlineStr"><is><t>Paper</t></is></c><c r="B2"><v>35.7</v></c><c r="C2" cm="1"><f t="array" ref="C2">_xlfn.XLOOKUP(A2,A$2:A$4,B$2:B$4,0)</f><v>35.7</v></c></row>
+            <row r="3"><c r="A3" t="inlineStr"><is><t>Pens</t></is></c><c r="B3"><v>42.5</v></c></row>
+            <row r="4"><c r="A4" t="inlineStr"><is><t>Folders</t></is></c><c r="B4"><v>50.5</v></c></row>
+          </sheetData>
+        </worksheet>"#.into()
+    });
+    let source = import_xlsx(&bytes).unwrap();
+    let selection = ImportSelection {
+        column_types: vec![vec![Text, Number, Number]],
+        extra_columns: vec![vec![]],
+    };
+    let (runtime, imported) =
+        import_workbook(&source, &selection, "00000000-0000-4000-8000-000000000000")
+            .unwrap_or_else(|error| panic!("{error:?}\n{:?}", source.ledger));
+    let projected = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    let cell = &projected.sheets[0].rows[0][2];
+    assert!(cell.formula.is_some());
+    assert_eq!(cell.value, SourceValue::Number { value: 35.7 });
+
+    let unsupported = mutate(&bytes, "xl/worksheets/sheet1.xml", |xml| {
+        xml.replace("B$2:B$4,0)", "B$2:B$4,_xlfn.SINGLE(B2))")
+    });
+    let source = import_xlsx(&unsupported).unwrap();
+    assert!(source.ledger.iter().any(|finding| {
+        finding.location == "Sales!C2"
+            && finding.code == "shared_array_dynamic_formula"
+            && finding.blocking
+    }));
+    assert_eq!(source.sheets[0].rows[0][2].value, SourceValue::Empty);
+}
+
+#[test]
+fn corpus_13_sales_formulas_open_with_typed_values() {
+    use ImportFieldType::{Date, Number, Text};
+
+    let source = import_xlsx(&sales_formulas_xlsx()).unwrap();
+    let selection = ImportSelection {
+        column_types: vec![vec![
+            Text, Number, Number, Text, Text, Number, Number, Number, Text, Number, Text, Date,
+        ]],
+        extra_columns: vec![vec![]],
+    };
+    let (runtime, imported) =
+        import_workbook(&source, &selection, "00000000-0000-4000-8000-000000000000")
+            .unwrap_or_else(|error| panic!("{error:?}\n{:?}", source.ledger));
+    let projected = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    let sheet = &projected.sheets[0];
+    assert_eq!(sheet.name, "Sales");
+    assert_eq!(sheet.rows.len(), 3);
+    let cached = [
+        SourceValue::Number { value: 78.2 },
+        SourceValue::Number { value: 35.7 },
+        SourceValue::Number { value: 35.7 },
+        SourceValue::Text {
+            value: "Bulk".into(),
+        },
+        SourceValue::Number { value: 143.0 },
+        SourceValue::Text {
+            value: "Nov 2026".into(),
+        },
+        SourceValue::Date {
+            value: "2026-11-01".into(),
+        },
+    ];
+    let row = &sheet.rows[0];
+    assert!(row[6].formula.is_some() && row[7].formula.is_some());
+    for ((cell, expected), address) in row[5..]
+        .iter()
+        .zip(cached)
+        .zip(["F2", "G2", "H2", "I2", "J2", "K2", "L2"])
+    {
+        assert_eq!(cell.value, expected, "{address}");
+        if cell.formula.is_none() {
+            assert!(
+                imported.ledger.iter().any(|finding| {
+                    finding.location == format!("Sales!{address}")
+                        && finding.category == FidelityCategory::LossyOnExport
+                        && finding.code == "unsupported_formula_kept_value"
+                        && !finding.blocking
+                }),
+                "{address}: {:?}",
+                imported.ledger
+            );
+        }
+    }
 }
 
 #[test]
@@ -2057,6 +2211,13 @@ fn hidden_source_content_is_blocked_with_explicit_visibility_inventory() {
     );
 }
 fn mutate(bytes: &[u8], name: &str, f: impl FnOnce(String) -> String) -> Vec<u8> {
+    edit_parts(bytes, |entries| {
+        let target = entries.iter_mut().find(|(path, _)| path == name).unwrap();
+        target.1 = f(target.1.clone());
+    })
+}
+
+fn edit_parts(bytes: &[u8], edit: impl FnOnce(&mut Vec<(String, String)>)) -> Vec<u8> {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut entries = Vec::new();
     for i in 0..archive.len() {
@@ -2065,8 +2226,7 @@ fn mutate(bytes: &[u8], name: &str, f: impl FnOnce(String) -> String) -> Vec<u8>
         file.read_to_string(&mut s).unwrap();
         entries.push((file.name().to_owned(), s));
     }
-    let target = entries.iter_mut().find(|(path, _)| path == name).unwrap();
-    target.1 = f(target.1.clone());
+    edit(&mut entries);
     let mut result = Cursor::new(Vec::new());
     {
         let mut writer = ZipWriter::new(&mut result);

@@ -5,6 +5,7 @@ All notable changes to Tachiko Work are documented in this file.
 ## Unreleased
 
 - Report whether `render_a1_formula` returned stored authored A1 text or generated A1 text (tachiko-sheet#693).
+- Re-edit A1 formulas and type them over existing values in headerless grids, with Undo restoring the previous cell contents (#1324).
 - Report a merge v2 positional-order conflict when separate schema and rank edits move a row into an edited formula's finite lookup span (#1354).
 - Copy formulas into existing Auto cells, including text references, cross-sheet references, and XLOOKUP (#1353).
 - Use workbook defaults for font, fill, and border disabled by Normal on worksheets added during XLSX Save in place (#1363).
@@ -55,6 +56,8 @@ All notable changes to Tachiko Work are documented in this file.
   versioned release drafts alongside the native archives.
 - Open and export XLSX timesheets with clock and elapsed formats, numeric time
   serials, and live arithmetic formulas (#1228).
+- Open XLSX sales reports with live scalar XLOOKUP formulas and typed DATE
+  results from Excel serial caches (#1317).
 
 - Display and enter clock times and elapsed hours in Number or Auto cells with
   Work's browser kit. Values remain numeric day fractions and the formats save
