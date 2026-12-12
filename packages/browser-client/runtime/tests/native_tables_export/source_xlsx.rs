@@ -1420,6 +1420,13 @@ fn xlsx_mixed_auto_keeps_live_score_and_overwrites_blank_cell() {
 fn xlsx_mixed_auto_keeps_legacy_formula_without_cache() {
     let original = contacts(r#"<c r="D2"><f>IF(C2>=2,E2,"Retail")</f></c>"#, "");
     let (_, opened) = open_contacts(&original, "text", "auto");
+    assert!(
+        opened["ledger"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| { finding["code"] != "xlsx_auto_promotion_round_trip_failed" })
+    );
     let table = &opened["opened"]["table"];
     assert_eq!(
         contacts_cell(table, 0, 4)["stored"],
