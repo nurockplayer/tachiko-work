@@ -382,6 +382,7 @@ fn blank_workbook_render_reports_authored_origin_through_history_and_column_move
         &mut runtime,
         json!({"type": "query_table_window", "collection": "sheet", "start": 0, "count": 1}),
     );
+    let collection = &table["collection"]["id"];
     let row = &table["rows"][0]["id"];
     let a = &table["columns"][0]["id"];
     let b = &table["columns"][1]["id"];
@@ -390,7 +391,7 @@ fn blank_workbook_render_reports_authored_origin_through_history_and_column_move
         let translated = call_ok(
             runtime,
             json!({
-                "type": "translate_a1_formula", "collection_id": "sheet", "row_entity_id": row,
+                "type": "translate_a1_formula", "collection_id": collection, "row_entity_id": row,
                 "target_field_id": b, "text": text.strip_prefix('=').unwrap(), "geometry": geometry,
             }),
         );
@@ -406,7 +407,7 @@ fn blank_workbook_render_reports_authored_origin_through_history_and_column_move
         call_ok(
             runtime,
             json!({
-                "type": "render_a1_formula", "collection_id": "sheet", "row_entity_id": row,
+                "type": "render_a1_formula", "collection_id": collection, "row_entity_id": row,
                 "target_field_id": b, "geometry": geometry,
             }),
         )
@@ -419,7 +420,7 @@ fn blank_workbook_render_reports_authored_origin_through_history_and_column_move
     let redone = render(&mut runtime, &geometry);
     call_ok(
         &mut runtime,
-        json!({"type": "move_column", "collection": "sheet", "field": a, "to_index": 1}),
+        json!({"type": "move_column", "collection": collection, "field": a, "to_index": 1}),
     );
     let moved = render(
         &mut runtime,
