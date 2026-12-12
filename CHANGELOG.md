@@ -4,6 +4,7 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Stop counting rows above a user-selected XLSX header toward the formula-sheet row limit on import (#1257).
 - Keep Excel's cached value when `%` follows a parenthesized one-cell defined name in an XLSX formula, so the workbook still opens (#1373).
 - Report whether `render_a1_formula` returned stored authored A1 text or generated A1 text (tachiko-sheet#693).
 - Report the same A1 error code and highlighted span when an invalid formula is typed over an existing value in a headerless grid as when it is typed into an empty cell (#1370).
