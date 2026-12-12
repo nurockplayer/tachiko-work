@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 use tachiko_formula_engine::CellFailureCode;
 use tachiko_workspace_engine::FieldType;
@@ -8,8 +11,8 @@ use super::{
     OutputProfile, REL, Result, SourceCell, SourceSheet, SourceValue, SourceWorkbook, Xml,
     cell_reference, column_name, escape, escape_xstring, fail, finding, future_ooxml_formula,
     grid_visibility, is_general_format, keep_cached_value, lookup_call, named_call,
-    native_tables_compatibility, output_style, top_level_colon, unsupported_formula_function,
-    worksheet_path, xml_part,
+    native_tables_compatibility, output_style, same_plain_tree, top_level_colon,
+    unsupported_formula_function, worksheet_path, xml_part,
 };
 use crate::interop_document::{qualified_a1_range, vertical_a1_range};
 
@@ -375,6 +378,7 @@ pub(crate) fn added_worksheet_style(
         return Ok((0, None));
     };
     let normal = normal_style_ids(&styles);
+    let normal_components = matching_normal_components(&styles, normal);
     let formats: BTreeMap<_, _> = styles
         .child("numFmts")
         .into_iter()
@@ -399,7 +403,7 @@ pub(crate) fn added_worksheet_style(
     };
     if let Some(index) = table
         .kids("xf")
-        .position(|xf| xf_is_general(xf) && xf_has_normal_formatting(xf, normal))
+        .position(|xf| xf_is_general(xf) && xf_has_normal_formatting(xf, &normal_components))
     {
         return Ok((index, None));
     }
@@ -461,14 +465,54 @@ fn normal_style_ids(styles: &Xml) -> NormalStyleIds {
     ids
 }
 
-fn xf_has_normal_formatting(xf: &Xml, normal: NormalStyleIds) -> bool {
-    style_ids(Some(xf)) == normal
-        && xf.child("alignment").is_none()
+fn matching_normal_components(styles: &Xml, normal: NormalStyleIds) -> [BTreeSet<usize>; 3] {
+    let components = [("fonts", "font"), ("fills", "fill"), ("borders", "border")];
+    std::array::from_fn(|index| {
+        let (table, element) = components[index];
+        let table = styles.child(table);
+        let id = normal[index] as usize;
+        let expected = table.and_then(|table| table.kids(element).nth(id));
+        // The writer can emit the same component at more than one index.
+        table
+            .into_iter()
+            .flat_map(|table| table.kids(element))
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                expected
+                    .is_some_and(|expected| same_plain_tree(entry, expected, &[MAIN]))
+                    .then_some(index)
+            })
+            .chain([id])
+            .collect()
+    })
+}
+
+fn xf_has_normal_formatting(xf: &Xml, normal: &[BTreeSet<usize>; 3]) -> bool {
+    style_ids(Some(xf))
+        .into_iter()
+        .zip(normal)
+        .all(|(id, matches)| matches.contains(&(id as usize)))
+        && xf.kids("alignment").all(is_default_alignment)
         && xf.child("protection").is_none()
 }
 
+fn is_default_alignment(alignment: &Xml) -> bool {
+    alignment.children.is_empty()
+        && alignment.text.trim().is_empty()
+        && alignment.attrs.iter().all(|(key, value)| {
+            let value = value.trim();
+            match key.as_ref() {
+                "horizontal" => value == "general",
+                "vertical" => value == "bottom",
+                "wrapText" | "shrinkToFit" | "justifyLastLine" => matches!(value, "0" | "false"),
+                "textRotation" | "indent" | "relativeIndent" | "readingOrder" => value == "0",
+                _ => false,
+            }
+        })
+}
+
 fn custom_named_style_count(styles: &Xml) -> usize {
-    let builtins: std::collections::BTreeSet<usize> = styles
+    let builtins: BTreeSet<usize> = styles
         .child("cellStyles")
         .into_iter()
         .flat_map(|styles| styles.kids("cellStyle"))

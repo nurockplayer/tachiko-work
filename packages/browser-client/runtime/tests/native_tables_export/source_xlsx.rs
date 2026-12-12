@@ -230,6 +230,49 @@ fn insert_total(host: &mut DesignerHost, added: &Value) -> Value {
 }
 
 #[test]
+fn xlsx_overwrite_added_sheet_reuses_visually_normal_format() {
+    let original = include_bytes!("fixtures/n24-original.xlsx");
+    let mut host = DesignerHost::new();
+    let opened = ok(&send(
+        &mut host,
+        &json!({
+            "type":"import", "format":"xlsx", "install":true, "occurrence_id":OCCURRENCE,
+            "csv_options":{"delimiter":",", "header":false},
+            "selection":{"column_types":[["text","text","date"]], "extra_columns":[[]]}
+        }),
+        original,
+    )
+    .reply);
+    let sheet = &opened["metadata"]["sheets"][0];
+    let edited = ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"edit_cells", "expected_revision":"resident/0",
+            "edits":[{
+                "target":{"entity":sheet["rows"][0]["entity_id"], "field":sheet["columns"][0]["field_id"]},
+                "input":{"kind":"text","value":"Edited XLSX"}
+            }]
+        }))
+        .unwrap(),
+    ));
+    ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"add_table", "expected_revision":edited["resulting_revision"], "name":"Summary",
+            "columns":[{"name":"Total", "field_type":"number", "required":false}]
+        }))
+        .unwrap(),
+    ));
+    let saved = overwrite(&mut host);
+    ok(&saved.reply);
+    let before = parts(original);
+    let after = parts(&saved.bytes.unwrap());
+    assert!(String::from_utf8_lossy(&after[FIRST_SHEET]).contains("Edited XLSX"));
+    assert_added_sheet_registration(&after, "xl/worksheets/sheet2.xml");
+    for path in ["_rels/.rels", "docProps/custom.xml", "xl/styles.xml"] {
+        assert!(after[path] == before[path], "{path} changed");
+    }
+}
+
+#[test]
 fn xlsx_overwrite_added_sheet_preserves_original_parts() {
     let original = import_xlsx(BUDGET).unwrap();
     let (mut host, _, _) = open(BUDGET, &original.sheets, false);
