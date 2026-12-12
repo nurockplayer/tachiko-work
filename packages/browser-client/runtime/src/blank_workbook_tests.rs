@@ -1085,6 +1085,18 @@ fn blank_a1_formula_typed_reedit_restores_previous_formula_on_undo() {
     assert_b1_formula(&mut runtime, "=A1*2", 20.0);
 }
 
+#[test]
+fn blank_a1_formula_typed_spelling_only_edit_undo_restores_original_text() {
+    let mut runtime = blank();
+    paste(&mut runtime, 1, 1, &[vec!["10"]]);
+    write(&mut runtime, 1, 2, "=A1*2");
+    assert_b1_formula(&mut runtime, "=A1*2", 20.0);
+    write(&mut runtime, 1, 2, "=A1 * 2");
+    assert_b1_formula(&mut runtime, "=A1 * 2", 20.0);
+    undo_typed_formula(&mut runtime);
+    assert_b1_formula(&mut runtime, "=A1*2", 20.0);
+}
+
 fn assert_b1_formula(runtime: &mut DesignerRuntime, source: &str, result: f64) {
     let table = window(runtime);
     let cell = grid_field(&table, 1, 2);

@@ -85,14 +85,23 @@ impl DesignerRuntime {
             .collect::<Vec<_>>();
         let publication = publish(self)?;
         let document = self.session.document();
-        inverse.extend(
-            before
-                .into_iter()
-                .filter(|(field, _, text)| document.authored_formula(field) != Some(text.as_str()))
-                .map(|(field, expression, text)| {
-                    SemanticCommand::restore_authored_formula(field, expression, text)
-                }),
-        );
+        for (field, expression, text) in before
+            .into_iter()
+            .filter(|(field, _, text)| document.authored_formula(field) != Some(text.as_str()))
+        {
+            let current = document
+                .entities
+                .get(&field.entity)
+                .and_then(|entity| entity.fields.get(&field.field));
+            // A spelling-only edit restores text without rewriting the same field value.
+            inverse.retain(|command| {
+                !matches!(command, SemanticCommand::SetFieldValue { field: target, value }
+                    if target == &field && Some(value) == current)
+            });
+            inverse.push(SemanticCommand::restore_authored_formula(
+                field, expression, text,
+            ));
+        }
         Ok(publication)
     }
 
