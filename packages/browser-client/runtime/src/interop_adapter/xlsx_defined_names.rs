@@ -236,7 +236,7 @@ fn resolve_formula<'a>(
                 let start = absolute_cell(address).ok_or(token)?;
                 let end = absolute_cell(last).ok_or(token)?;
                 // The formula parser accepts a postfix percent on numeric literals only.
-                let percent = rest.trim_start().starts_with('%');
+                let percent = percent_applies(rest);
                 reference = (start == end && !percent).then_some(first).ok_or(token)?;
             }
             output.push_str(reference);
@@ -247,6 +247,20 @@ fn resolve_formula<'a>(
         source = rest;
     }
     Ok(output)
+}
+
+/// Whether a postfix percent follows the name or any group that encloses it.
+fn percent_applies(rest: &str) -> bool {
+    let mut depth = 0_usize;
+    for (index, character) in rest.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            ')' if rest[index + 1..].trim_start().starts_with('%') => return true,
+            _ => {}
+        }
+    }
+    rest.trim_start().starts_with('%')
 }
 
 fn token_length(source: &str) -> usize {

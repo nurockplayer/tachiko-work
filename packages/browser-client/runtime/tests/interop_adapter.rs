@@ -578,6 +578,37 @@ fn corpus23_one_cell_named_range_with_percent_keeps_the_cache() {
 }
 
 #[test]
+fn corpus23_one_cell_named_range_with_parenthesized_percent_keeps_the_cache() {
+    let bytes = reviewed_names_fixture(
+        &[
+            ("Data", b"Service,Subtotal,Tax\nSupport,200,20\n"),
+            ("Rates", b"Rate plan,Value\nStandard,10\n"),
+        ],
+        &[(0, 0, 2, "B2*(TaxRate)%")],
+        r#"<definedName name="TaxRate">Rates!$B$2:$B$2</definedName>"#,
+    );
+    let source = import_xlsx(&bytes).unwrap();
+    let (runtime, imported) = import_workbook(
+        &source,
+        &corpus23_selection(),
+        "00000000-0000-4000-8000-000000000023",
+    )
+    .unwrap();
+    let projected = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    let tax = &projected.sheets[0].rows[0][2];
+    assert_eq!(tax.formula, None);
+    assert_eq!(tax.value, SourceValue::Number { value: 20.0 });
+    assert!(source.ledger.iter().any(|f| {
+        f.code == "defined_name_unrepresentable"
+            && f.category == FidelityCategory::LossyOnExport
+            && !f.blocking
+            && f.location == "Data!C2"
+    }));
+}
+
+#[test]
 fn corpus23_named_range_in_scalar_arithmetic_keeps_the_cache() {
     use ImportFieldType::{Number, Text};
 
