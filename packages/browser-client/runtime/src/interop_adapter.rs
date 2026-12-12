@@ -3600,8 +3600,7 @@ pub(crate) fn import_xlsx_profile(
         let data = xml
             .child("sheetData")
             .ok_or_else(|| InteropError::Invalid("Missing sheetData".into()))?;
-        let row_limit =
-            working_geometry::xlsx_rows(working, single_sheet, options.header, (data, skipped));
+        let row_limit = working_geometry::xlsx_rows(working, single_sheet, options, data, skipped);
         let physical_row_limit = max_physical_rows(row_limit, options, sheet_index);
         if data
             .children

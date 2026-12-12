@@ -22,8 +22,9 @@ pub(super) fn workbook_rows(workbook: &SourceWorkbook) -> usize {
 pub(super) fn xlsx_rows(
     working: bool,
     single_sheet: bool,
-    has_header: bool,
-    (data, skipped): (&Xml<'_>, usize),
+    options: &super::ImportOptions,
+    data: &Xml<'_>,
+    skipped: usize,
 ) -> usize {
     if !working {
         return MAX_TEXT_CAPACITY_ROWS;
@@ -32,7 +33,7 @@ pub(super) fn xlsx_rows(
     // reduced to scalars by the importer and must retain the lower row bound.
     working_row_limit(
         single_sheet
-            && has_header
+            && options.header
             && data
                 .kids("row")
                 // Rows above an explicit header are skipped, never imported.
