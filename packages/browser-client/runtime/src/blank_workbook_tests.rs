@@ -812,6 +812,47 @@ fn copy_formula_into_allocated_auto_keeps_lookup() {
     assert_live_formula(grid_field(&window(&mut runtime), 2, 3), 200.0);
 }
 
+#[test]
+fn copy_formula_into_allocated_auto_undo_restores_authored_lookup() {
+    let mut runtime = blank();
+    let lookup = "=XLOOKUP(20,A1:A2,B1:B2)";
+    paste(&mut runtime, 1, 1, &[vec!["10", "100"], vec!["20", "200"]]);
+    write(&mut runtime, 1, 3, "=1+2");
+    write(&mut runtime, 2, 3, lookup);
+    let table = window(&mut runtime);
+    let destination = grid_field(&table, 2, 3);
+    let render = crate::RenderA1FormulaInput {
+        expected_revision: String::new(),
+        collection_id: table.collection.id.clone(),
+        row_entity_id: destination.target.entity.clone(),
+        target_field_id: destination.target.field.clone(),
+        geometry: crate::A1GeometryInput {
+            header_row: 0,
+            rows: table.rows.into_iter().map(|row| row.id).collect(),
+            columns: table.columns.into_iter().map(|column| column.id).collect(),
+            sheets: std::collections::BTreeMap::new(),
+        },
+    };
+    let assert_destination = |runtime: &mut DesignerRuntime, formula, value| {
+        let rendered = runtime
+            .render_a1_formula(&crate::RenderA1FormulaInput {
+                expected_revision: runtime.current_revision().into(),
+                ..render.clone()
+            })
+            .unwrap();
+        assert_eq!(format!("={}", rendered.source), formula);
+        assert_live_formula(grid_field(&window(runtime), 2, 3), value);
+    };
+    assert_destination(&mut runtime, lookup, 200.0);
+    copy_formula_down(&mut runtime, 1, 3);
+    let revision = runtime.current_revision().to_owned();
+    runtime.history_edit(&revision, false).unwrap();
+    assert_destination(&mut runtime, lookup, 200.0);
+    let revision = runtime.current_revision().to_owned();
+    runtime.history_edit(&revision, true).unwrap();
+    assert_destination(&mut runtime, "=1+2", 3.0);
+}
+
 fn copy_formula_down(runtime: &mut DesignerRuntime, row: usize, column: usize) {
     let table = window(runtime);
     runtime

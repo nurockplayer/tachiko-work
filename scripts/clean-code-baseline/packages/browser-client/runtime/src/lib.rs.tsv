@@ -83,7 +83,7 @@ depth	packages/browser-client/runtime/src/lib.rs	ensure_cheap_entity_profile	4
 depth	packages/browser-client/runtime/src/lib.rs	fill_new_rows	5
 depth	packages/browser-client/runtime/src/lib.rs	native_table_row	4
 depth	packages/browser-client/runtime/src/lib.rs	process_wire_request	4
-file	packages/browser-client/runtime/src/lib.rs		12567
+file	packages/browser-client/runtime/src/lib.rs		12559
 inline-test	packages/browser-client/runtime/src/lib.rs	admission_counters[cfg(test)]	25
 inline-test	packages/browser-client/runtime/src/lib.rs	tests[cfg(test)]	2767
 inline-test	packages/browser-client/runtime/src/lib.rs	totals_cache_counters[cfg(test)]	27

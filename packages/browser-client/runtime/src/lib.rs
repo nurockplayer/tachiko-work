@@ -7285,16 +7285,8 @@ impl DesignerRuntime {
                 inverse.push(auto_input::inverse_formula(&target, Some(old)));
             }
         }
-        if forward.is_empty() {
-            return Err(PatchLifecycleError::NoChange.into());
-        }
         inverse.reverse();
-        let publication = self.publish_commands(expected, &forward)?;
-        self.record_history_entry(HistoryEntry::new(
-            HistoryAction::Commands(forward),
-            HistoryAction::Commands(inverse),
-        ));
-        Ok(publication)
+        self.record_edit(expected, forward, inverse)
     }
 
     /// The reply's publication for one invalidation. Only a working-size
