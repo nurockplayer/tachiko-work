@@ -721,6 +721,156 @@ fn copy_formula_at_keeps_text_references_into_auto_destinations() {
 }
 
 #[test]
+fn copy_formula_into_allocated_auto_keeps_shifted_text_reference() {
+    let mut runtime = blank();
+    paste(
+        &mut runtime,
+        1,
+        1,
+        &[
+            vec!["North", ""],
+            vec!["South", "=A1"],
+            vec!["allocated", ""],
+        ],
+    );
+    copy_formula_down(&mut runtime, 2, 2);
+    let table = window(&mut runtime);
+    let destination = grid_field(&table, 3, 2);
+    assert!(destination.formula.is_some());
+    assert!(matches!(
+        &destination.calculated,
+        Some(CalculationProjection::Value {
+            result: Some(StoredValueProjection::Text { value }),
+            ..
+        }) if value == "South"
+    ));
+}
+
+#[test]
+fn copy_formula_into_allocated_auto_keeps_cross_sheet_reference() {
+    let mut runtime = blank();
+    write(&mut runtime, 1, 1, "10");
+    let inputs = runtime
+        .duplicate_collection(
+            "resident/1",
+            "sheet",
+            "Inputs",
+            &std::collections::BTreeMap::new(),
+            None,
+        )
+        .unwrap();
+    let inputs = runtime.query_table(&inputs.collection.key).unwrap();
+    write(&mut runtime, 2, 2, "previous");
+    let table = window(&mut runtime);
+    let target = crate::FieldRef::new(table.rows[0].id.clone(), table.columns[1].id.clone());
+    let expression = crate::translate_a1::bound_grid_expression(
+        runtime.session.document(),
+        (&table.collection.id, &target),
+        &crate::A1GeometryInput {
+            header_row: 0,
+            rows: table.rows.into_iter().map(|row| row.id).collect(),
+            columns: table.columns.into_iter().map(|column| column.id).collect(),
+            sheets: [(
+                "Inputs".into(),
+                crate::A1SheetGeometry {
+                    collection_id: inputs.collection.id,
+                    header_row: 0,
+                    rows: inputs.rows.into_iter().map(|row| row.id).collect(),
+                    columns: inputs.columns.into_iter().map(|column| column.id).collect(),
+                },
+            )]
+            .into(),
+        },
+        "Inputs!$A$1*2",
+    )
+    .unwrap();
+    let revision = runtime.current_revision().to_owned();
+    runtime
+        .publish_commands(
+            &revision,
+            &[crate::SemanticCommand::formula_restore(target, expression)],
+        )
+        .unwrap();
+    copy_formula_down(&mut runtime, 1, 2);
+    assert_live_formula(grid_field(&window(&mut runtime), 2, 2), 20.0);
+    let revision = runtime.current_revision().to_owned();
+    runtime.history_edit(&revision, false).unwrap();
+    assert_eq!(
+        grid_field(&window(&mut runtime), 2, 2).stored,
+        Some(StoredValueProjection::Text {
+            value: "previous".into()
+        })
+    );
+}
+
+#[test]
+fn copy_formula_into_allocated_auto_keeps_lookup() {
+    let mut runtime = blank();
+    paste(&mut runtime, 1, 1, &[vec!["10", "100"], vec!["20", "200"]]);
+    write(&mut runtime, 1, 3, "=XLOOKUP(20,A1:A2,B1:B2)");
+    copy_formula_down(&mut runtime, 1, 3);
+    assert_live_formula(grid_field(&window(&mut runtime), 2, 3), 200.0);
+}
+
+#[test]
+fn copy_formula_into_allocated_auto_undo_restores_authored_lookup() {
+    let mut runtime = blank();
+    let lookup = "=XLOOKUP(20,A1:A2,B1:B2)";
+    paste(&mut runtime, 1, 1, &[vec!["10", "100"], vec!["20", "200"]]);
+    write(&mut runtime, 1, 3, "=1+2");
+    write(&mut runtime, 2, 3, lookup);
+    let table = window(&mut runtime);
+    let destination = grid_field(&table, 2, 3);
+    let render = crate::RenderA1FormulaInput {
+        expected_revision: String::new(),
+        collection_id: table.collection.id.clone(),
+        row_entity_id: destination.target.entity.clone(),
+        target_field_id: destination.target.field.clone(),
+        geometry: crate::A1GeometryInput {
+            header_row: 0,
+            rows: table.rows.into_iter().map(|row| row.id).collect(),
+            columns: table.columns.into_iter().map(|column| column.id).collect(),
+            sheets: std::collections::BTreeMap::new(),
+        },
+    };
+    let assert_destination = |runtime: &mut DesignerRuntime, formula, value| {
+        let rendered = runtime
+            .render_a1_formula(&crate::RenderA1FormulaInput {
+                expected_revision: runtime.current_revision().into(),
+                ..render.clone()
+            })
+            .unwrap();
+        assert_eq!(format!("={}", rendered.source), formula);
+        assert_live_formula(grid_field(&window(runtime), 2, 3), value);
+    };
+    assert_destination(&mut runtime, lookup, 200.0);
+    copy_formula_down(&mut runtime, 1, 3);
+    let revision = runtime.current_revision().to_owned();
+    runtime.history_edit(&revision, false).unwrap();
+    assert_destination(&mut runtime, lookup, 200.0);
+    let revision = runtime.current_revision().to_owned();
+    runtime.history_edit(&revision, true).unwrap();
+    assert_destination(&mut runtime, "=1+2", 3.0);
+}
+
+fn copy_formula_down(runtime: &mut DesignerRuntime, row: usize, column: usize) {
+    let table = window(runtime);
+    runtime
+        .handle(DesignerRequest::CopyFormula {
+            expected_revision: runtime.current_revision().into(),
+            source: grid_field(&table, row, column).target.clone(),
+            destinations: vec![crate::FieldTarget {
+                entity: table.rows[row].id.clone(),
+                field: table.columns[column - 1].id.clone(),
+            }],
+            fixed_references: vec![],
+            relative_rows: true,
+            relative_columns: false,
+        })
+        .unwrap();
+}
+
+#[test]
 fn copy_formula_at_refuses_the_same_nonnumeric_reference_as_copy_formula() {
     let mut runtime = DesignerRuntime::new_working_size_table(
         "00000000-0000-4000-8000-000000000899",

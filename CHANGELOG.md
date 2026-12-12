@@ -4,6 +4,7 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Copy formulas into existing Auto cells, including text references, cross-sheet references, and XLOOKUP (#1353).
 - Use workbook defaults for font, fill, and border disabled by Normal on worksheets added during XLSX Save in place (#1363).
 - Report a merge v2 positional-order conflict when one branch duplicates a range aggregate and the other reorders its rows (#1337).
 - Report a merge v2 positional-order conflict when one branch edits a formula
