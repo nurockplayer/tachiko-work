@@ -67,6 +67,22 @@ impl DesignerRuntime {
         column: usize,
         rows: &[Vec<PasteCellInput>],
     ) -> Result<PublicationProjection, DesignerError> {
+        self.apply_positional_cells(
+            expected,
+            collection,
+            CellPosition { row, column },
+            PositionalInput::Paste(rows),
+        )
+    }
+
+    fn apply_positional_cells(
+        &mut self,
+        expected: &str,
+        collection: &str,
+        position: CellPosition,
+        input: PositionalInput<'_>,
+    ) -> Result<PublicationProjection, DesignerError> {
+        let CellPosition { row, column } = position;
         self.check_revision(expected)?;
         let spec = self.collection_spec(collection)?.clone();
         if row == 0 || column == 0 || !spec.native_table_rows {
@@ -74,6 +90,14 @@ impl DesignerRuntime {
                 "positional paste requires 1-based positions in a native scalar table",
             ));
         }
+        let typed;
+        let (rows, typed_edit) = match input {
+            PositionalInput::Paste(rows) => (rows, false),
+            PositionalInput::TypedFormula(input) => {
+                typed = [vec![PasteCellInput::Typed(input.clone())]];
+                (typed.as_slice(), true)
+            }
+        };
         if rows.is_empty() || rows[0].is_empty() || rows.iter().any(|r| r.len() != rows[0].len()) {
             return Err(table_error("paste must be a nonempty rectangular range"));
         }
@@ -93,6 +117,7 @@ impl DesignerRuntime {
             document,
             schema,
             spec: &spec,
+            typed_edit,
         };
         let context = PasteRowsContext {
             command_context,
@@ -100,12 +125,7 @@ impl DesignerRuntime {
             fields: &fields,
             presentation: &self.presentation,
         };
-        plan.cells(
-            context,
-            CellPosition { row, column },
-            rows,
-            &mut allocation.rows,
-        )?;
+        plan.cells(context, position, rows, &mut allocation.rows)?;
         let commands = plan.into_commands(
             command_context,
             &allocation.columns,
@@ -177,12 +197,11 @@ impl DesignerRuntime {
             .last()
             .unwrap_or_else(|| &schema.fields[&spec.columns[column - 1].id]);
         if definition.field_type == FieldType::Auto && auto_input::formula_source(input).is_some() {
-            return self.paste_cells_at(
+            return self.apply_positional_cells(
                 expected,
                 collection,
-                row,
-                column,
-                &[vec![PasteCellInput::Typed(input.clone())]],
+                CellPosition { row, column },
+                PositionalInput::TypedFormula(input),
             );
         }
         let value = paste_cell_value(
@@ -282,6 +301,13 @@ struct PasteCommandContext<'a> {
     document: &'a crate::Document,
     schema: &'a crate::Schema,
     spec: &'a crate::CollectionSpec,
+    typed_edit: bool,
+}
+
+#[derive(Clone, Copy)]
+enum PositionalInput<'a> {
+    Paste(&'a [Vec<PasteCellInput>]),
+    TypedFormula(&'a ScalarEditInput),
 }
 
 struct PasteCommands {
@@ -606,7 +632,13 @@ fn positional_formula_commands(
     formulas
         .into_iter()
         .map(|(target, source)| {
-            let commands = positional_formula(&candidate, &target, grid.as_ref(), &source)?;
+            let commands = positional_formula(
+                &candidate,
+                &target,
+                grid.as_ref(),
+                &source,
+                context.typed_edit,
+            )?;
             Ok((target, commands))
         })
         .collect()
@@ -617,11 +649,17 @@ fn positional_formula(
     target: &FieldRef,
     grid: Option<&A1GeometryInput>,
     source: &str,
+    typed_edit: bool,
 ) -> Result<Vec<SemanticCommand>, DesignerError> {
     let binding = SemanticCommand::bind_formula_update(candidate, target.clone(), source);
     match (binding, grid) {
         (Ok(command), _) => Ok(vec![command]),
-        (Err(error @ crate::WorkspaceError::InvalidFormula { .. }), Some(grid)) => {
+        (Err(error @ crate::WorkspaceError::InvalidFormula { .. }), Some(grid))
+            if typed_edit
+                || !candidate.entities[&target.entity]
+                    .fields
+                    .contains_key(&target.field) =>
+        {
             let entity = &candidate.entities[&target.entity];
             let expression =
                 bound_grid_expression(candidate, (entity.schema.as_str(), target), grid, source)
