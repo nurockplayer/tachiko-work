@@ -1166,14 +1166,14 @@ fn prepare_xlsx_bounds_negative_elapsed_disclosure_to_one_finding() {
     );
 }
 
-#[test]
-fn prepare_xlsx_discloses_negative_elapsed_generated_footer() {
+fn elapsed_footer_source(bold_rows: [bool; 2]) -> SourceWorkbook {
     let mut source = import_csv(b"Item,Time\na,-0.5\nb,-0.5\n", &ImportOptions::default()).unwrap();
     let sheet = &mut source.sheets[0];
     sheet.name = "Timesheet".into();
-    for row in &mut sheet.rows {
+    for (row, bold) in sheet.rows.iter_mut().zip(bold_rows) {
         row[1].value = SourceValue::Number { value: -0.5 };
         row[1].style.number_format = Some("[h]:mm".into());
+        row[1].style.bold = bold;
     }
     let total = |value, formula: Option<&str>| SourceCell {
         value,
@@ -1191,6 +1191,12 @@ fn prepare_xlsx_discloses_negative_elapsed_generated_footer() {
     ];
     footer[1].style.number_format = Some("[h]:mm".into());
     sheet.rows.push(footer);
+    source
+}
+
+#[test]
+fn prepare_xlsx_discloses_negative_elapsed_generated_footer() {
+    let source = elapsed_footer_source([true, false]);
     let original = export_xlsx(&source).unwrap();
     assert!(
         import_xlsx(&original).unwrap().sheets[0]
@@ -1207,6 +1213,16 @@ fn prepare_xlsx_discloses_negative_elapsed_generated_footer() {
             .unwrap()
             .contains("3 negative")
     );
+}
+
+#[test]
+fn prepare_xlsx_omits_negative_elapsed_footer_written_as_general() {
+    let source = elapsed_footer_source([true, true]);
+    let findings = prepare_elapsed_ledger(&source);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0]["location"], "Timesheet!B2");
+    let message = findings[0]["message"].as_str().unwrap();
+    assert!(message.contains("2 negative"), "{message}");
 }
 
 #[test]
