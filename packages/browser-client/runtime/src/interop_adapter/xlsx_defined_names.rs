@@ -235,7 +235,9 @@ fn resolve_formula<'a>(
                 let (_, address) = first.rsplit_once('!').ok_or(token)?;
                 let start = absolute_cell(address).ok_or(token)?;
                 let end = absolute_cell(last).ok_or(token)?;
-                reference = (start == end).then_some(first).ok_or(token)?;
+                // The formula parser accepts a postfix percent on numeric literals only.
+                let percent = rest.trim_start().starts_with('%');
+                reference = (start == end && !percent).then_some(first).ok_or(token)?;
             }
             output.push_str(reference);
         } else {
