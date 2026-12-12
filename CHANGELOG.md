@@ -39,6 +39,7 @@ All notable changes to Tachiko Work are documented in this file.
 - Open XLSX formulas with sheet-qualified defined names as live references when
   representable. Otherwise, keep Excel's cached value and report the fidelity
   loss (#1330).
+- Open XLSX formulas that use explicit one-cell named ranges in scalar arithmetic as live formulas (#1325).
 - Restore stored authored formula text when undoing a cell clear, row
   insertion, or table deletion. Document merge preserves the stored text for
   the selected formula (#1259).
