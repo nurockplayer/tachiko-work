@@ -128,6 +128,7 @@ use thiserror::Error;
 
 mod cell_style;
 mod collection_copy_formula;
+mod copy_formula;
 mod imported_lifecycle;
 #[cfg(test)]
 mod imported_lifecycle_tests;
@@ -147,7 +148,10 @@ mod source_reuse;
 mod spreadsheet_overwrite;
 mod spreadsheet_request;
 mod xlsx_table_rows;
-pub use cell_style::{CellBorderTarget, CellStyleChange};
+pub use {
+    cell_style::{CellBorderTarget, CellStyleChange},
+    copy_formula::PositionalFormulaCopy,
+};
 mod table_projection;
 pub use table_projection::{
     CellStylingCapability, CellStylingUnsupportedReason, TableProjection, TableWindowProjection,
@@ -682,6 +686,11 @@ pub enum DesignerRequest {
         fixed_references: Vec<FieldTarget>,
         relative_rows: bool,
         relative_columns: bool,
+    },
+    CopyFormulaAt {
+        expected_revision: String,
+        #[serde(flatten)]
+        copy: PositionalFormulaCopy,
     },
     FormulaUpdate {
         expected_revision: String,
@@ -4424,21 +4433,9 @@ impl DesignerRuntime {
             } => Ok(DesignerResponse::Published(
                 self.commit_cleanup(&expected_revision, &preview_id)?,
             )),
-            DesignerRequest::CopyFormula {
-                expected_revision,
-                source,
-                destinations,
-                fixed_references,
-                relative_rows,
-                relative_columns,
-            } => Ok(DesignerResponse::Published(self.copy_formula(
-                &expected_revision,
-                &source,
-                &destinations,
-                &fixed_references,
-                relative_rows,
-                relative_columns,
-            )?)),
+            DesignerRequest::CopyFormula { .. } | DesignerRequest::CopyFormulaAt { .. } => {
+                copy_formula::dispatch(self, request)
+            }
             DesignerRequest::FormulaUpdate {
                 expected_revision,
                 target,
@@ -7232,7 +7229,6 @@ impl DesignerRuntime {
 
     /// Resolve private copy gestures once against the exact canonical snapshot.
     /// View order and display names never participate in formula meaning.
-    #[allow(clippy::too_many_lines)] // Keep the whole copy batch atomic in one audit trail.
     fn copy_formula(
         &mut self,
         expected: &str,
@@ -7252,42 +7248,19 @@ impl DesignerRuntime {
         let snapshot = self.session.export_snapshot();
         let document = snapshot.document();
         let source = source.as_field_ref();
-        let entity = document
-            .entities
-            .get(&source.entity)
-            .ok_or_else(|| tracker_error("formula source entity is unavailable"))?;
-        let Some(Value::Formula(expression)) = entity.fields.get(&source.field) else {
-            return Err(tracker_error("formula copy requires a formula source"));
-        };
+        let expression = copy_formula::source_expression(document, &source)?;
         let spec = self
             .collection_specs
             .values()
             .find(|spec| spec.entities.contains(&source.entity))
             .ok_or_else(|| tracker_error("formula source collection is unavailable"))?;
-        let mut rows: BTreeMap<&EntityId, usize> = BTreeMap::new();
-        for (index, entity) in spec.entities.iter().enumerate() {
-            rows.entry(entity).or_insert(index);
-        }
-        let (source_row, source_column) = copy_position(spec, &rows, &source)?;
-        let fixed = fixed_references
-            .iter()
-            .map(FieldTarget::as_field_ref)
-            .collect::<BTreeSet<_>>();
-        let mut references = BTreeSet::new();
-        let mut reference_probe = expression.clone();
-        map_copy_references(
-            &mut reference_probe,
-            &mut |reference, _, _| {
-                references.insert(reference.clone());
-                Ok(())
-            },
-            &mut |_, _| Ok(()),
+        let shift = copy_formula::CopyShift::new(
+            spec,
+            &source,
+            expression,
+            fixed_references,
+            (relative_rows, relative_columns),
         )?;
-        if fixed.len() != fixed_references.len() || !fixed.is_subset(&references) {
-            return Err(tracker_error(
-                "fixed references must be unique source dependencies",
-            ));
-        }
         let mut seen = BTreeSet::new();
         let mut forward = Vec::new();
         let mut inverse = Vec::new();
@@ -7298,53 +7271,8 @@ impl DesignerRuntime {
                     "duplicate formula copy targets are unsupported",
                 ));
             }
-            let (row, column) = copy_position(spec, &rows, &target)?;
-            require_copy_target_number(document, &target)?;
-            let old = document.entities[&target.entity].fields.get(&target.field);
-            let mut copied = expression.clone();
-            map_copy_references(
-                &mut copied,
-                &mut |reference, numeric, anchored| {
-                    if fixed.contains(reference) || !rows.contains_key(&reference.entity) {
-                        return require_copy_reference(document, reference, numeric);
-                    }
-                    let (reference_row, reference_column) = copy_position(spec, &rows, reference)?;
-                    let shifted_row = copy_index(reference_row, source_row, row, relative_rows)?;
-                    let shifted_column = copy_index(
-                        reference_column,
-                        source_column,
-                        column,
-                        relative_columns && !anchored,
-                    )?;
-                    *reference = FieldRef::new(
-                        spec.entities.get(shifted_row).cloned().ok_or_else(|| {
-                            tracker_error("relative reference row is outside the collection")
-                        })?,
-                        spec.columns
-                            .get(shifted_column)
-                            .map(|column| column.id.clone())
-                            .ok_or_else(|| {
-                                tracker_error("relative reference column is outside the collection")
-                            })?,
-                    );
-                    require_copy_reference(document, reference, numeric)
-                },
-                &mut |field, anchored| {
-                    if relative_columns && !anchored {
-                        let reference = FieldRef::new(source.entity.clone(), field.clone());
-                        let (_, reference_column) = copy_position(spec, &rows, &reference)?;
-                        let shifted = copy_index(reference_column, source_column, column, true)
-                        .map_err(|_| tracker_error(&format!("relative reference {}.{} from {}.{} to {}.{} is outside the collection", source.entity, field, source.entity, source.field, target.entity, target.field)))?;
-                        *field = spec.columns.get(shifted).ok_or_else(|| tracker_error(&format!("relative reference {}.{} from {}.{} to {}.{} is outside the collection", source.entity, field, source.entity, source.field, target.entity, target.field)))?.id.clone();
-                    }
-                    Ok(())
-                },
-            )?;
-            // `[.field]` resolves against the destination's own row, so the
-            // copied formula must prove that row can supply the field now
-            // rather than on the first evaluation.
-            require_copy_expression_numbers(document, &target, &copied)?;
-            let Some(old) = old else {
+            let copied = shift.allocated_expression(document, expression, &target)?;
+            let Some(old) = document.entities[&target.entity].fields.get(&target.field) else {
                 // A blank target takes the formula through the restore install
                 // and undoes back to the blank cell.
                 forward.push(SemanticCommand::formula_restore(target.clone(), copied));
@@ -7354,24 +7282,11 @@ impl DesignerRuntime {
             let value = Value::Formula(copied);
             if &value != old {
                 forward.push(SemanticCommand::set_field_value(target.clone(), value));
-                inverse.push(match old {
-                    Value::Number(value) => {
-                        SemanticCommand::formula_inverse_restore(target, *value)
-                    }
-                    _ => SemanticCommand::set_field_value(target, old.clone()),
-                });
+                inverse.push(auto_input::inverse_formula(&target, Some(old)));
             }
         }
-        if forward.is_empty() {
-            return Err(PatchLifecycleError::NoChange.into());
-        }
         inverse.reverse();
-        let publication = self.publish_commands(expected, &forward)?;
-        self.record_history_entry(HistoryEntry::new(
-            HistoryAction::Commands(forward),
-            HistoryAction::Commands(inverse),
-        ));
-        Ok(publication)
+        self.record_edit(expected, forward, inverse)
     }
 
     /// The reply's publication for one invalidation. Only a working-size
@@ -10524,6 +10439,9 @@ fn copy_index(
         .ok_or_else(|| tracker_error("relative reference is outside the collection"))
 }
 
+/// Validate an ID-based copy reference against the stored schema and value.
+/// The declared type must be Number for numeric dependencies on this path.
+/// A blank cell in a Number field is a supported numeric dependency.
 fn require_copy_reference(
     document: &Document,
     field: &FieldRef,
@@ -10538,40 +10456,25 @@ fn require_copy_reference(
         .get(&entity.schema)
         .and_then(|schema| schema.fields.get(&field.field));
     let value = entity.fields.get(&field.field);
-    let numeric_field =
-        definition.is_some_and(|definition| definition.field_type == FieldType::Number);
-    let supported_value = matches!(value, None | Some(Value::Number(_) | Value::Formula(_)));
-    if definition.is_none() || (numeric && (!numeric_field || !supported_value)) {
-        return Err(tracker_error(
-            "formula copy requires declared, supported references",
-        ));
-    }
-    Ok(())
+    copy_formula::require_reference_value(
+        definition.map(|definition| &definition.field_type),
+        value,
+        numeric,
+        false,
+    )
 }
 
-fn require_copy_target_number(document: &Document, field: &FieldRef) -> Result<(), DesignerError> {
-    require_copy_reference(document, field, true)?;
-    if matches!(
-        document.entities[&field.entity].fields.get(&field.field),
-        None | Some(Value::Number(_) | Value::Formula(_))
-    ) {
-        Ok(())
-    } else {
-        Err(tracker_error("formula copy target must contain a Number"))
-    }
-}
-
-/// Prove the numeric targets that `map_copy_references` does not visit:
-/// `[.field]` resolves against the destination row, and a column total names a
-/// schema column. Either must be valid now rather
-/// than on the first evaluation.
+/// Validate dependencies that shifting does not visit, including
+/// `[.field]` in the destination row and schema-wide numeric columns.
+/// Check them before publishing the copied formula.
 fn require_copy_expression_numbers(
     document: &Document,
     owner: &FieldRef,
     expression: &Expression,
+    check_reference: impl Fn(&FieldRef, bool) -> Result<(), DesignerError>,
 ) -> Result<(), DesignerError> {
     for (reference, numeric) in expression.reference_uses(owner) {
-        require_copy_reference(document, &reference, numeric)?;
+        check_reference(&reference, numeric)?;
     }
     for column in expression.numeric_columns() {
         require_copy_column_number(document, column)?;

@@ -26,6 +26,7 @@ import type {
   DuplicateCollectionProjection,
   PasteCellInput,
   PositionalCellMove,
+  PositionalFormulaCopy,
   AutoSumProjection,
   AutoSumSelection,
   CapacityProjection,
@@ -51,6 +52,7 @@ export interface ExperimentalDesignerClient extends DesignerClient {
   renderA1Formula(input: RenderA1FormulaInput): Promise<A1Translation>;
   pasteCellsAt(expectedRevision: string, collection: string, row: number, column: number, rows: PasteCellInput[][]): Promise<PublicationProjection>;
   moveCellsAt(expectedRevision: string, collection: string, moves: PositionalCellMove[]): Promise<PublicationProjection>;
+  copyFormulaAt(expectedRevision: string, request: PositionalFormulaCopy): Promise<PublicationProjection>;
   /** Write live totals just below the selection in one undoable revision. */
   autoSum(expectedRevision: string, selection: AutoSumSelection): Promise<AutoSumProjection>;
   rangeToTable(expectedRevision: string, range: SelectionStatisticsRange, name: string, hasHeader: boolean): Promise<DuplicateCollectionProjection>;
@@ -220,6 +222,7 @@ export type {
   DuplicateCollectionProjection,
   PasteCellInput,
   PositionalCellMove,
+  PositionalFormulaCopy,
   AutoSumProjection,
   AutoSumRefusalCode,
   AutoSumSelection,

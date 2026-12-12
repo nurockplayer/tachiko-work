@@ -15,7 +15,14 @@ export type SourceStyle = { number_format: string | null; bold: boolean; italic?
 export type SourceCell = { value: SourceValue; formula: string | null; style: SourceStyle };
 export type SourceWorkbook = { sheets: Array<{name: string; has_header: boolean; columns: Array<{name: string; width: number | null}>; rows: SourceCell[][]; layout?: SourceLayout}>; ledger: FidelityFinding[] };
 /** For an untouched XLSX Text suggestion, `auto` asks Work to preserve source types when safe. */
-export type ImportSelection = { column_types: (ImportFieldType | "auto")[][]; extra_columns: Array<Array<{name: string; field_type: ImportFieldType}>> };
+export type ImportSelection = {
+  column_types: (ImportFieldType | "auto")[][];
+  extra_columns: Array<Array<{name: string; field_type: ImportFieldType}>>;
+  /** CSV only. Takes precedence over the filename stem. */
+  worksheet_name?: string;
+  /** CSV only. Used to derive the worksheet name when no name is supplied. */
+  source_filename?: string;
+};
 export type InteropMetadata =
   | { version: 1; sheets: Array<{schema_id: string; name: string; has_header: boolean; columns: Array<{field_id: string; name: string; width: number | null}>; rows: Array<{entity_id: string; styles: SourceStyle[]}>}> }
   | { version: 2; sheets: Array<{schema_id: string; name: string; has_header: boolean; columns: Array<{field_id: string; name: string}>}> };
@@ -34,7 +41,7 @@ export type ImportedWindowProjection = { opened: OpenedWindowProjection; metadat
 export type SpreadsheetExport = { revision: string; bytes: ArrayBuffer; ledger: FidelityFinding[] };
 export type SpreadsheetOperation =
   | {type: "inspect"; format: SpreadsheetFormat; csv_options: ImportOptions; profile?: "working_size"}
-  | {type: "import"; format: SpreadsheetFormat; csv_options: ImportOptions; selection: ImportSelection; occurrence_id: string; install: boolean; profile?: "working_size"}
+  | {type: "import"; format: SpreadsheetFormat; csv_options: ImportOptions; selection: Omit<ImportSelection, "worksheet_name" | "source_filename">; worksheet_name?: string | undefined; source_filename?: string | undefined; occurrence_id: string; install: boolean; profile?: "working_size"}
   | {type: "inspect_project"; metadata: InteropMetadata; profile?: "working_size"}
   | {type: "open_project"; occurrence_id: string; metadata: InteropMetadata; profile?: "working_size"}
   | {type: "reopen_imported_xlsx_working_size"; expected: OccurrenceProjection; occurrence_id: string}

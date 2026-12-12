@@ -921,3 +921,606 @@ fn v2_reports_a_positional_formula_change_against_row_order_changes() {
         MergeOutcomeV2::Merged(candidate) if *candidate == edited
     ));
 }
+
+#[test]
+fn v2_conflicts_when_a_finite_range_aggregate_edit_adds_a_duplicate() {
+    use tachiko_semantic_core::{ColumnRef, RangeAggregateFunction, RowRank};
+
+    let sum = Expression::RangeAggregate {
+        function: RangeAggregateFunction::Sum,
+        column: ColumnRef::new("weapon", "damage"),
+        first_row: 1,
+        last_row: 2,
+    };
+    let mut base = ranked_lookup_document();
+    write_lookup_test_formula(&mut base, sum.clone());
+
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("spear").unwrap().rank = Some(RowRank::new("1").unwrap());
+    let mut edited = base.clone();
+    write_lookup_test_formula(
+        &mut edited,
+        Expression::Add {
+            left: Box::new(sum.clone()),
+            right: Box::new(sum),
+        },
+    );
+    let target = FieldRef::new("iron_sword", "dps");
+    assert_eq!(
+        calculate(&edited).unwrap().value(&target),
+        Some(expected(406.0))
+    );
+
+    let conflicts = match merge_v2(&base, &reordered, &edited) {
+        MergeOutcomeV2::Conflicted(conflicts) => conflicts,
+        MergeOutcomeV2::Merged(candidate) => panic!(
+            "expected a positional conflict, but the merged formula evaluates to {:?}",
+            calculate(&candidate).unwrap().value(&target)
+        ),
+        _ => panic!("expected a positional conflict"),
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+}
+
+#[test]
+fn v2_conflicts_when_schema_and_rank_changes_combine_inside_a_lookup_span() {
+    use tachiko_semantic_core::{ColumnRef, RowRank};
+
+    let mut base = ranked_lookup_document();
+    let mut reserve = base.schemas["weapon"].clone();
+    reserve.id = "reserve".into();
+    reserve.key = "reserve".into();
+    base.schemas.insert(reserve.id.clone(), reserve);
+    let bow = base.entities.get_mut("bow").unwrap();
+    bow.schema = "reserve".into();
+    bow.fields.insert("damage".into(), number(101.0));
+    let lookup = |key| Expression::Lookup {
+        key: Box::new(Expression::Number(expected(key))),
+        key_column: ColumnRef::new("weapon", "damage"),
+        result_column: ColumnRef::new("weapon", "attack_interval"),
+        if_missing: None,
+        rows: Some((1, 3)),
+    };
+    write_lookup_test_formula(&mut base, lookup(102.0));
+
+    let mut edited = base.clone();
+    edited.entities.get_mut("bow").unwrap().schema = "weapon".into();
+    write_lookup_test_formula(&mut edited, lookup(101.0));
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("bow").unwrap().rank = Some(RowRank::new("1").unwrap());
+
+    let target = FieldRef::new("iron_sword", "dps");
+    assert_eq!(
+        calculate(&edited).unwrap().value(&target),
+        Some(expected(10.0))
+    );
+    let conflicts = match merge_v2(&base, &edited, &reordered) {
+        MergeOutcomeV2::Conflicted(conflicts) => conflicts,
+        MergeOutcomeV2::Merged(merged) => panic!(
+            "expected a positional conflict, but the merged lookup evaluates to {:?}",
+            calculate(&merged).unwrap().value(&target)
+        ),
+        outcome => panic!("expected a positional conflict: {outcome:?}"),
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+}
+
+#[test]
+fn v2_conflicts_on_finite_lookup_row_order_changes() {
+    use tachiko_merge_engine::{ConflictFacetV2, ConflictFactV2, MergeValueV2};
+    use tachiko_semantic_core::{ColumnRef, RowRank};
+
+    let mut base = balance_document(8.0, 2.0);
+    let sword = base.entities.get_mut("iron_sword").unwrap();
+    sword.rank = Some(RowRank::new("A").unwrap());
+    let sword = sword.clone();
+    let row = |id: &str, rank: &str| Entity {
+        id: id.into(),
+        key: id.into(),
+        rank: Some(RowRank::new(rank).unwrap()),
+        ..sword.clone()
+    };
+    base.entities.insert("axe".into(), row("axe", "C"));
+    base.entities.insert("spear".into(), row("spear", "E"));
+    let mut inserted = base.clone();
+    inserted.entities.insert("bow".into(), row("bow", "B"));
+    let mut deleted = base.clone();
+    deleted.entities.remove("axe");
+    let mut reranked = base.clone();
+    reranked.entities.get_mut("axe").unwrap().rank = Some(RowRank::new("F").unwrap());
+
+    let write_lookup = |document: &mut Document, key, rows| {
+        let value = Value::Formula(Expression::Lookup {
+            key: Box::new(Expression::Number(Number::new(key).unwrap())),
+            key_column: ColumnRef::new("weapon", "damage"),
+            result_column: ColumnRef::new("weapon", "attack_interval"),
+            if_missing: None,
+            rows,
+        });
+        document
+            .entities
+            .get_mut("iron_sword")
+            .unwrap()
+            .fields
+            .insert("dps".into(), value.clone());
+        value
+    };
+
+    for (case, mut order) in [
+        ("insert", inserted),
+        ("delete", deleted),
+        ("re-rank", reranked),
+    ] {
+        let mut base = base.clone();
+        if case == "re-rank" {
+            write_lookup(&mut base, 4.0, Some((1, 2)));
+            write_lookup(&mut order, 4.0, Some((1, 2)));
+        }
+        let mut edited = base.clone();
+        write_lookup(&mut edited, 8.0, None);
+        let mut expected = order.clone();
+        write_lookup(&mut expected, 8.0, None);
+        assert!(
+            matches!(
+                merge_v2(&base, &order, &edited),
+                MergeOutcomeV2::Merged(candidate) if *candidate == expected
+            ),
+            "whole-column lookup during {case}"
+        );
+
+        let finite = write_lookup(&mut edited, 8.0, Some((1, 2)));
+        let MergeOutcomeV2::Conflicted(conflicts) = merge_v2(&base, &order, &edited) else {
+            panic!("finite lookup must conflict with row {case}");
+        };
+        assert_eq!(conflicts.len(), 1);
+        let conflict = &conflicts[0];
+        assert_eq!(conflict.kind(), ConflictKind::PositionalOrderChange);
+        assert_eq!(conflict.facet(), ConflictFacetV2::StoredValue);
+        assert_eq!(
+            conflict.target(),
+            &ConflictTarget::StoredEntityField {
+                entity: "iron_sword".into(),
+                schema: "weapon".into(),
+                field: "dps".into(),
+            }
+        );
+        assert_eq!(conflict.left(), conflict.base());
+        assert_eq!(
+            conflict.right(),
+            &ConflictFactV2::Present(MergeValueV2::FieldValue(finite))
+        );
+    }
+}
+
+#[test]
+fn v2_conflicts_when_a_finite_lookup_edit_adds_a_duplicate() {
+    use tachiko_semantic_core::{ColumnRef, RowRank};
+
+    let mut base = balance_document(101.0, 10.0);
+    let first = base.entities.get_mut("iron_sword").unwrap();
+    first.rank = Some(RowRank::new("A").unwrap());
+    let mut rows = Vec::new();
+    for (id, rank, key, rate) in [("axe", "B", 102.0, 4.0), ("spear", "C", 101.0, 20.0)] {
+        let mut row = first.clone();
+        row.id = id.into();
+        row.key = id.into();
+        row.rank = Some(RowRank::new(rank).unwrap());
+        row.fields.insert("damage".into(), number(key));
+        row.fields.insert("attack_interval".into(), number(rate));
+        rows.push((row.id.clone(), row));
+    }
+    base.entities.extend(rows);
+
+    let term = |factor, key| {
+        Box::new(Expression::Multiply {
+            left: Box::new(Expression::Number(expected(factor))),
+            right: Box::new(Expression::Lookup {
+                key: Box::new(Expression::Number(expected(key))),
+                key_column: ColumnRef::new("weapon", "damage"),
+                result_column: ColumnRef::new("weapon", "attack_interval"),
+                if_missing: None,
+                rows: Some((1, 2)),
+            }),
+        })
+    };
+    let write_formula = |document: &mut Document, second_key| {
+        document
+            .entities
+            .get_mut("iron_sword")
+            .unwrap()
+            .fields
+            .insert(
+                "dps".into(),
+                Value::Formula(Expression::Add {
+                    left: term(2.0, 101.0),
+                    right: term(3.0, second_key),
+                }),
+            );
+    };
+    write_formula(&mut base, 102.0);
+
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("iron_sword").unwrap().rank = Some(RowRank::new("D").unwrap());
+    let mut edited = base.clone();
+    write_formula(&mut edited, 101.0);
+    let target = FieldRef::new("iron_sword", "dps");
+    assert_eq!(
+        calculate(&edited).unwrap().value(&target),
+        Some(expected(50.0))
+    );
+
+    let conflicts = match merge_v2(&base, &reordered, &edited) {
+        MergeOutcomeV2::Conflicted(conflicts) => conflicts,
+        MergeOutcomeV2::Merged(candidate) => panic!(
+            "expected a positional conflict, but the merged formula evaluates to {:?}",
+            calculate(&candidate).unwrap().value(&target)
+        ),
+        _ => panic!("expected a positional conflict"),
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+}
+
+#[test]
+fn v2_conflicts_on_finite_lookup_edits_against_reordered_span() {
+    use tachiko_semantic_core::{ColumnRef, RowRank};
+
+    let mut base = balance_document(101.0, 10.0);
+    let first = base.entities.get_mut("iron_sword").unwrap();
+    first.rank = Some(RowRank::new("A").unwrap());
+    let mut rows = Vec::new();
+    for (id, rank, key, rate) in [("axe", "B", 102.0, 4.0), ("spear", "C", 101.0, 20.0)] {
+        let mut row = first.clone();
+        row.id = id.into();
+        row.key = id.into();
+        row.rank = Some(RowRank::new(rank).unwrap());
+        row.fields.insert("damage".into(), number(key));
+        row.fields.insert("attack_interval".into(), number(rate));
+        rows.push((row.id.clone(), row));
+    }
+    base.entities.extend(rows);
+
+    let term = |factor, key| {
+        Box::new(Expression::Multiply {
+            left: Box::new(Expression::Number(expected(factor))),
+            right: Box::new(Expression::Lookup {
+                key: Box::new(Expression::Number(expected(key))),
+                key_column: ColumnRef::new("weapon", "damage"),
+                result_column: ColumnRef::new("weapon", "attack_interval"),
+                if_missing: None,
+                rows: Some((1, 2)),
+            }),
+        })
+    };
+    let write_formula = |document: &mut Document, factor, left_key, right_key| {
+        document
+            .entities
+            .get_mut("iron_sword")
+            .unwrap()
+            .fields
+            .insert(
+                "dps".into(),
+                Value::Formula(Expression::Add {
+                    left: term(factor, left_key),
+                    right: term(3.0, right_key),
+                }),
+            );
+    };
+    write_formula(&mut base, 2.0, 101.0, 102.0);
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("iron_sword").unwrap().rank = Some(RowRank::new("D").unwrap());
+    let target = FieldRef::new("iron_sword", "dps");
+
+    // Lookup identity is not tracked across edits: even a coefficient-only edit conflicts
+    // with a reorder inside the lookup span (#1347 lead decision).
+    let mut edited = base.clone();
+    write_formula(&mut edited, 4.0, 101.0, 102.0);
+    let MergeOutcomeV2::Conflicted(conflicts) = merge_v2(&base, &reordered, &edited) else {
+        panic!("an edit to a formula reading a reordered finite span must conflict");
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+
+    write_formula(&mut edited, 2.0, 102.0, 101.0);
+    assert_eq!(
+        calculate(&edited).unwrap().value(&target),
+        Some(expected(38.0))
+    );
+    let conflicts = match merge_v2(&base, &reordered, &edited) {
+        MergeOutcomeV2::Conflicted(conflicts) => conflicts,
+        MergeOutcomeV2::Merged(merged) => panic!(
+            "expected a positional conflict, but the merged formula evaluates to {:?}",
+            calculate(&merged).unwrap().value(&target)
+        ),
+        _ => panic!("expected a positional conflict"),
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+}
+
+fn ranked_lookup_document() -> Document {
+    use tachiko_semantic_core::RowRank;
+
+    let mut document = balance_document(101.0, 10.0);
+    let first = document.entities.get_mut("iron_sword").unwrap();
+    first.rank = Some(RowRank::new("A").unwrap());
+    let mut rows = Vec::new();
+    for (id, rank, key, rate) in [
+        ("axe", "B", 102.0, 4.0),
+        ("spear", "C", 101.0, 20.0),
+        ("bow", "D", 103.0, 8.0),
+    ] {
+        let mut row = first.clone();
+        row.id = id.into();
+        row.key = id.into();
+        row.rank = Some(RowRank::new(rank).unwrap());
+        row.fields.insert("damage".into(), number(key));
+        row.fields.insert("attack_interval".into(), number(rate));
+        rows.push((row.id.clone(), row));
+    }
+    document.entities.extend(rows);
+    document
+}
+
+fn finite_rate_lookup(key: f64) -> Expression {
+    use tachiko_semantic_core::ColumnRef;
+
+    Expression::Lookup {
+        key: Box::new(Expression::Number(expected(key))),
+        key_column: ColumnRef::new("weapon", "damage"),
+        result_column: ColumnRef::new("weapon", "attack_interval"),
+        if_missing: None,
+        rows: Some((1, 2)),
+    }
+}
+
+fn write_lookup_test_formula(document: &mut Document, formula: Expression) {
+    document
+        .entities
+        .get_mut("iron_sword")
+        .unwrap()
+        .fields
+        .insert("dps".into(), Value::Formula(formula));
+}
+
+#[test]
+fn v2_merges_lookup_after_removing_arithmetic_wrapper() {
+    use tachiko_semantic_core::RowRank;
+
+    let mut base = ranked_lookup_document();
+    write_lookup_test_formula(
+        &mut base,
+        Expression::Multiply {
+            left: Box::new(Expression::Number(expected(2.0))),
+            right: Box::new(finite_rate_lookup(101.0)),
+        },
+    );
+
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("spear").unwrap().rank = Some(RowRank::new("D").unwrap());
+    reordered.entities.get_mut("bow").unwrap().rank = Some(RowRank::new("C").unwrap());
+    let mut edited = base.clone();
+    write_lookup_test_formula(&mut edited, finite_rate_lookup(101.0));
+
+    let outcome = merge_v2(&base, &reordered, &edited);
+    let MergeOutcomeV2::Merged(merged) = outcome else {
+        panic!("removing the coefficient must merge with the row swap: {outcome:?}");
+    };
+    assert_eq!(
+        calculate(&merged)
+            .unwrap()
+            .value(&FieldRef::new("iron_sword", "dps")),
+        Some(expected(10.0))
+    );
+}
+
+#[test]
+fn v2_conflicts_when_finite_lookups_shift_between_countifs_columns() {
+    use tachiko_semantic_core::{
+        ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate, RowRank,
+    };
+
+    let mut base = ranked_lookup_document();
+    let schema = base.schemas.get_mut("weapon").unwrap();
+    for column in ["a", "b", "c"] {
+        schema
+            .fields
+            .insert(column.into(), optional_number_field(column));
+    }
+    let matching_row = base.entities.get_mut("axe").unwrap();
+    matching_row.fields.insert("b".into(), number(10.0));
+    matching_row.fields.insert("c".into(), number(4.0));
+
+    let countifs = |keys: [Option<f64>; 3]| Expression::ColumnConditional {
+        aggregate: Box::new(ConditionalAggregate::Count),
+        criteria: ["a", "b", "c"]
+            .into_iter()
+            .zip(keys)
+            .map(|(column, key)| ColumnCriterion {
+                column: ColumnRef::new("weapon", column),
+                operator: ComparisonOperator::Equal,
+                value: key.map(|key| Box::new(finite_rate_lookup(key))),
+            })
+            .collect(),
+    };
+    write_lookup_test_formula(&mut base, countifs([Some(101.0), Some(102.0), None]));
+
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("iron_sword").unwrap().rank = Some(RowRank::new("E").unwrap());
+    let mut edited = base.clone();
+    write_lookup_test_formula(&mut edited, countifs([None, Some(101.0), Some(102.0)]));
+    let target = FieldRef::new("iron_sword", "dps");
+    assert_eq!(
+        calculate(&edited).unwrap().value(&target),
+        Some(expected(1.0))
+    );
+
+    let conflicts = match merge_v2(&base, &reordered, &edited) {
+        MergeOutcomeV2::Conflicted(conflicts) => conflicts,
+        MergeOutcomeV2::Merged(merged) => panic!(
+            "expected a positional conflict, but the merged count is {:?}",
+            calculate(&merged).unwrap().value(&target)
+        ),
+        _ => panic!("expected a positional conflict"),
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+}
+
+fn swap_rows_outside_lookup_span(base: &Document) -> Document {
+    use tachiko_semantic_core::RowRank;
+
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("spear").unwrap().rank = Some(RowRank::new("D").unwrap());
+    reordered.entities.get_mut("bow").unwrap().rank = Some(RowRank::new("C").unwrap());
+    reordered
+}
+
+#[test]
+fn v2_conflicts_when_lookup_moves_to_the_denominator_against_an_in_span_reorder() {
+    use tachiko_semantic_core::RowRank;
+
+    let mut base = ranked_lookup_document();
+    let divide = |left, right| Expression::Divide {
+        left: Box::new(left),
+        right: Box::new(right),
+    };
+    write_lookup_test_formula(
+        &mut base,
+        divide(
+            Expression::Number(expected(100.0)),
+            finite_rate_lookup(101.0),
+        ),
+    );
+    // Moving spear (101 → 20) into rows 1-2 ahead of iron_sword changes the lookup to 20.
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("spear").unwrap().rank = Some(RowRank::new("1").unwrap());
+    let mut edited = base.clone();
+    write_lookup_test_formula(
+        &mut edited,
+        divide(
+            finite_rate_lookup(101.0),
+            Expression::Number(expected(100.0)),
+        ),
+    );
+    let target = FieldRef::new("iron_sword", "dps");
+
+    let conflicts = match merge_v2(&base, &reordered, &edited) {
+        MergeOutcomeV2::Conflicted(conflicts) => conflicts,
+        MergeOutcomeV2::Merged(merged) => panic!(
+            "expected a positional conflict, but the merged formula evaluates to {:?}",
+            calculate(&merged).unwrap().value(&target)
+        ),
+        _ => panic!("expected a positional conflict"),
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+}
+
+#[test]
+fn v2_merges_multiplier_reference_edit_with_a_reorder_outside_the_span() {
+    let mut base = ranked_lookup_document();
+    let multiply = |right| Expression::Multiply {
+        left: Box::new(finite_rate_lookup(101.0)),
+        right: Box::new(right),
+    };
+    write_lookup_test_formula(&mut base, multiply(Expression::Number(expected(2.0))));
+    let reordered = swap_rows_outside_lookup_span(&base);
+    let mut edited = base.clone();
+    write_lookup_test_formula(
+        &mut edited,
+        multiply(Expression::Reference(FieldRef::new("axe", "damage"))),
+    );
+
+    let outcome = merge_v2(&base, &reordered, &edited);
+    let MergeOutcomeV2::Merged(merged) = outcome else {
+        panic!("a reorder outside the lookup span must merge: {outcome:?}");
+    };
+    assert_eq!(
+        calculate(&merged)
+            .unwrap()
+            .value(&FieldRef::new("iron_sword", "dps")),
+        Some(expected(1020.0))
+    );
+}
+
+#[test]
+fn v2_merges_added_blank_countifs_criterion_with_a_reorder_outside_the_span() {
+    use tachiko_semantic_core::{
+        ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate,
+    };
+
+    let mut base = ranked_lookup_document();
+    let schema = base.schemas.get_mut("weapon").unwrap();
+    for column in ["a", "b"] {
+        schema
+            .fields
+            .insert(column.into(), optional_number_field(column));
+    }
+    let criterion = |column, value: Option<Expression>| ColumnCriterion {
+        column: ColumnRef::new("weapon", column),
+        operator: ComparisonOperator::Equal,
+        value: value.map(Box::new),
+    };
+    let countifs = |criteria| Expression::ColumnConditional {
+        aggregate: Box::new(ConditionalAggregate::Count),
+        criteria,
+    };
+    write_lookup_test_formula(
+        &mut base,
+        countifs(vec![criterion("a", Some(finite_rate_lookup(101.0)))]),
+    );
+    let reordered = swap_rows_outside_lookup_span(&base);
+    let mut edited = base.clone();
+    write_lookup_test_formula(
+        &mut edited,
+        countifs(vec![
+            criterion("b", None),
+            criterion("a", Some(finite_rate_lookup(101.0))),
+        ]),
+    );
+
+    let outcome = merge_v2(&base, &reordered, &edited);
+    assert!(
+        matches!(outcome, MergeOutcomeV2::Merged(_)),
+        "a reorder outside the lookup span must merge: {outcome:?}"
+    );
+}
+
+#[test]
+fn v2_conflicts_when_both_branches_reorders_combine_inside_the_span() {
+    use tachiko_semantic_core::RowRank;
+
+    let mut base = ranked_lookup_document();
+    base.entities
+        .get_mut("bow")
+        .unwrap()
+        .fields
+        .insert("damage".into(), number(101.0));
+    write_lookup_test_formula(&mut base, finite_rate_lookup(102.0));
+    // Moving bow ahead of spear leaves this branch's rows 1-2 unchanged.
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("bow").unwrap().rank = Some(RowRank::new("Bz").unwrap());
+    // The formula branch moves iron_sword last, so it reads axe and spear (101 → 20).
+    let mut edited = base.clone();
+    edited.entities.get_mut("iron_sword").unwrap().rank = Some(RowRank::new("E").unwrap());
+    write_lookup_test_formula(&mut edited, finite_rate_lookup(101.0));
+    let target = FieldRef::new("iron_sword", "dps");
+    assert_eq!(
+        calculate(&edited).unwrap().value(&target),
+        Some(expected(20.0))
+    );
+
+    let conflicts = match merge_v2(&base, &reordered, &edited) {
+        MergeOutcomeV2::Conflicted(conflicts) => conflicts,
+        MergeOutcomeV2::Merged(merged) => panic!(
+            "expected a positional conflict, but the merged lookup evaluates to {:?}",
+            calculate(&merged).unwrap().value(&target)
+        ),
+        _ => panic!("expected a positional conflict"),
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+}
