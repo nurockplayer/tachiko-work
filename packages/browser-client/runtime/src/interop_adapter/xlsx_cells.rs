@@ -346,7 +346,19 @@ fn normal_style_ids(styles: &Xml) -> NormalStyleIds {
             .and_then(|index| xfs.kids("xf").nth(index))
             .or_else(|| xfs.kids("xf").next())
     });
-    style_ids(normal)
+    let mut ids = style_ids(normal);
+    if let Some(xf) = normal {
+        // In cellStyleXfs, omitted apply flags default to true.
+        for (id, flag) in ids
+            .iter_mut()
+            .zip(["applyFont", "applyFill", "applyBorder"])
+        {
+            if matches!(xf.attr(flag).map(str::trim), Some("0" | "false")) {
+                *id = 0;
+            }
+        }
+    }
+    ids
 }
 
 fn xf_has_normal_formatting(xf: &Xml, normal: NormalStyleIds) -> bool {
