@@ -6,6 +6,7 @@ All notable changes to Tachiko Work are documented in this file.
 
 - Disclose in Prepare XLSX each negative elapsed time that Excel will show as
   `#####`; the exported value and format are unchanged (#1252).
+- Report whether `render_a1_formula` returned stored authored A1 text or generated A1 text (tachiko-sheet#693).
 - Re-edit A1 formulas and type them over existing values in headerless grids, with Undo restoring the previous cell contents (#1324).
 - Report a merge v2 positional-order conflict when separate schema and rank edits move a row into an edited formula's finite lookup span (#1354).
 - Copy formulas into existing Auto cells, including text references, cross-sheet references, and XLOOKUP (#1353).
@@ -41,6 +42,7 @@ All notable changes to Tachiko Work are documented in this file.
 - Open XLSX formulas with sheet-qualified defined names as live references when
   representable. Otherwise, keep Excel's cached value and report the fidelity
   loss (#1330).
+- Open XLSX formulas that use explicit one-cell named ranges in scalar arithmetic as live formulas (#1325).
 - Restore stored authored formula text when undoing a cell clear, row
   insertion, or table deletion. Document merge preserves the stored text for
   the selected formula (#1259).
