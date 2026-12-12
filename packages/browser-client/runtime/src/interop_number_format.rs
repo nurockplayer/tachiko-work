@@ -1,6 +1,10 @@
 //! Closed classification of retained spreadsheet number-format strings.
 //! This does not render formats or select a sign/conditional section.
 
+use crate::interop_adapter::{
+    FidelityCategory, FidelityFinding, SourceCell, SourceSheet, SourceValue, SourceWorkbook,
+    column_name,
+};
 use tachiko_workspace_engine::{
     NumberFormat, NumberFormatKind as StoredNumberFormatKind, TimeFormatPattern,
 };
@@ -242,6 +246,42 @@ pub(crate) fn to_excel(format: &NumberFormat) -> String {
         StoredNumberFormatKind::Currency { code } => format!("\"{code}\" {numeric}"),
         StoredNumberFormatKind::Time { pattern } => pattern.as_str().to_owned(),
     }
+}
+
+/// Excel's default 1900 date system shows `#####` for a negative time. The
+/// exported value and elapsed format are unchanged, so this only discloses it.
+pub(crate) fn negative_elapsed_findings(workbook: &SourceWorkbook) -> Vec<FidelityFinding> {
+    let mut findings = Vec::new();
+    for sheet in &workbook.sheets {
+        for (row, cells) in sheet.rows.iter().enumerate() {
+            let row =
+                sheet.layout.rows_above_header as usize + usize::from(sheet.has_header) + row + 1;
+            let negative = cells
+                .iter()
+                .enumerate()
+                .filter(|(column, cell)| is_negative_elapsed(sheet, *column, cell));
+            findings.extend(negative.map(|(column, _)| FidelityFinding {
+                category: FidelityCategory::NativeEquivalent,
+                code: "xlsx_negative_elapsed_time".into(),
+                location: format!("{}!{}{row}", sheet.name, column_name(column)),
+                message: "Excel shows ##### for this negative elapsed time; the exported value and format are unchanged.".into(),
+                blocking: false,
+            }));
+        }
+    }
+    findings
+}
+
+fn is_negative_elapsed(sheet: &SourceSheet, column: usize, cell: &SourceCell) -> bool {
+    let format = cell.style.number_format.clone().or_else(|| {
+        let format = sheet.columns.get(column)?.number_format.as_ref()?;
+        Some(to_excel(format))
+    });
+    matches!(cell.value, SourceValue::Number { value } if value < 0.0)
+        && format
+            .as_deref()
+            .and_then(time_pattern)
+            .is_some_and(TimeFormatPattern::is_elapsed)
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]

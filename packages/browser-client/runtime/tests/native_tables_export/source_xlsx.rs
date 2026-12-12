@@ -1032,8 +1032,11 @@ fn prepare_xlsx_discloses_omitted_notes_and_chart_drawings() {
 
 #[test]
 fn prepare_xlsx_discloses_negative_elapsed_time() {
-    let mut source = import_csv(b"Elapsed,Plain\n-1.25,-1.25\n1.25,1.25\n", &ImportOptions::default())
-        .unwrap();
+    let mut source = import_csv(
+        b"Elapsed,Plain\n-1.25,-1.25\n1.25,1.25\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
     let sheet = &mut source.sheets[0];
     sheet.name = "Timesheet".into();
     for (row, value) in sheet.rows.iter_mut().zip([-1.25, 1.25]) {
