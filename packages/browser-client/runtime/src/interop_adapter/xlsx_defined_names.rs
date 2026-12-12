@@ -227,9 +227,15 @@ fn resolve_formula<'a>(
             .filter(|_| !rest.trim_start().starts_with('('))
         {
             name.used = true;
-            let reference = name.reference.as_deref().ok_or(token)?;
-            if reference.contains(':') && !context.permits_range(rest) {
-                return Err(token);
+            let mut reference = name.reference.as_deref().ok_or(token)?;
+            if let Some((first, last)) = reference
+                .rsplit_once(':')
+                .filter(|_| !context.permits_range(rest))
+            {
+                let (_, address) = first.rsplit_once('!').ok_or(token)?;
+                let start = absolute_cell(address).ok_or(token)?;
+                let end = absolute_cell(last).ok_or(token)?;
+                reference = (start == end).then_some(first).ok_or(token)?;
             }
             output.push_str(reference);
         } else {
