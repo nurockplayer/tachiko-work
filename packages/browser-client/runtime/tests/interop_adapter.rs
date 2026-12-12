@@ -354,6 +354,49 @@ fn corpus23_one_cell_named_range_in_sum_recalculates() {
 }
 
 #[test]
+fn corpus23_one_cell_named_range_in_scalar_arithmetic_opens_live() {
+    use tachiko_designer_runtime::interop_adapter::import_xlsx_with;
+
+    let options = ImportOptions {
+        header: false,
+        ..ImportOptions::default()
+    };
+    let mut book = import_csv(b"Service,0,0\nSupport,200,20\n", &options).unwrap();
+    let mut rates = import_csv(b"Standard,0.10\nReduced,0.08\n", &options)
+        .unwrap()
+        .sheets
+        .remove(0);
+    book.sheets[0].name = "Data".into();
+    rates.name = "Rates".into();
+    book.sheets.push(rates);
+    for sheet in &mut book.sheets {
+        for row in &mut sheet.rows {
+            number_cells(&mut row[1..]);
+        }
+    }
+    book.sheets[0].rows[1][2].formula = Some("B2*TaxRate".into());
+    let bytes = mutate(&export_xlsx(&book).unwrap(), "xl/workbook.xml", |xml| {
+        xml.replace(
+            "</workbook>",
+            r#"<definedNames><definedName name="TaxRate">Rates!$B$1:$B$1</definedName></definedNames></workbook>"#,
+        )
+    });
+    let source = import_xlsx_with(&bytes, &options).unwrap();
+    let (runtime, imported) = import_workbook(
+        &source,
+        &corpus23_selection(),
+        "00000000-0000-4000-8000-000000000023",
+    )
+    .unwrap();
+    let projected = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    let tax = &projected.sheets[0].rows[1][2];
+    assert!(tax.formula.is_some());
+    assert_eq!(tax.value, SourceValue::Number { value: 20.0 });
+}
+
+#[test]
 fn corpus23_named_range_in_scalar_arithmetic_keeps_the_cache() {
     use ImportFieldType::{Number, Text};
 
