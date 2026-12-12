@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use tachiko_designer_runtime::{
     host_bridge::{DesignerHost, HostReply},
     interop_adapter::{
-        ImportOptions, SourceCell, SourceSheet, SourceValue, import_xlsx, import_xlsx_with,
+        ImportOptions, SourceCell, SourceSheet, SourceValue, SourceWorkbook, export_xlsx,
+        import_csv, import_xlsx, import_xlsx_with,
     },
 };
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
@@ -1070,6 +1071,142 @@ fn prepare_xlsx_discloses_omitted_notes_and_chart_drawings() {
             );
         }
     }
+}
+
+#[test]
+fn prepare_xlsx_discloses_negative_elapsed_time() {
+    let mut source = import_csv(
+        b"Elapsed,Plain\n-1.25,-1.25\n1.25,1.25\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let sheet = &mut source.sheets[0];
+    sheet.name = "Timesheet".into();
+    for (row, value) in sheet.rows.iter_mut().zip([-1.25, 1.25]) {
+        for cell in row.iter_mut() {
+            cell.value = SourceValue::Number { value };
+        }
+        row[0].style.number_format = Some("[h]:mm".into());
+    }
+    let original = export_xlsx(&source).unwrap();
+    let imported = import_xlsx(&original).unwrap();
+    let (mut host, opened, _) = open(&original, &imported.sheets, false);
+    let prepared = send(
+        &mut host,
+        &json!({
+            "type":"export", "expected_revision":"resident/0", "format":"xlsx",
+            "metadata":opened["metadata"], "collection":"sheet_1"
+        }),
+        &[],
+    );
+    let receipt = ok(&prepared.reply);
+    let findings: Vec<_> = receipt["ledger"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["message"].as_str().unwrap().contains("#####"))
+        .collect();
+    assert_eq!(findings.len(), 1, "{receipt}");
+    assert_eq!(findings[0]["location"], "Timesheet!A2");
+    assert_eq!(findings[0]["blocking"], false);
+    assert!(findings[0]["message"].as_str().unwrap().contains("Excel"));
+
+    let exported = import_xlsx(&prepared.bytes.unwrap()).unwrap();
+    let negative = &exported.sheets[0].rows[0][0];
+    assert_eq!(negative.value, SourceValue::Number { value: -1.25 });
+    assert_eq!(negative.style.number_format.as_deref(), Some("[h]:mm"));
+}
+
+fn prepare_elapsed_ledger(source: &SourceWorkbook) -> Vec<Value> {
+    let original = export_xlsx(source).unwrap();
+    let imported = import_xlsx(&original).unwrap();
+    let (mut host, opened, _) = open(&original, &imported.sheets, false);
+    let prepared = send(
+        &mut host,
+        &json!({
+            "type":"export", "expected_revision":"resident/0", "format":"xlsx",
+            "metadata":opened["metadata"], "collection":"sheet_1"
+        }),
+        &[],
+    );
+    let receipt = ok(&prepared.reply);
+    assert!(prepared.bytes.is_some(), "{receipt}");
+    receipt["ledger"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["message"].as_str().unwrap().contains("#####"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn prepare_xlsx_bounds_negative_elapsed_disclosure_to_one_finding() {
+    // Small enough to open in the ordinary profile; many cells per column.
+    let mut csv = String::from("A,B,C,D,E,F,G,H\n");
+    for _ in 0..12 {
+        csv.push_str("-1.25,-1.25,-1.25,-1.25,-1.25,-1.25,-1.25,-1.25\n");
+    }
+    let mut source = import_csv(csv.as_bytes(), &ImportOptions::default()).unwrap();
+    let sheet = &mut source.sheets[0];
+    sheet.name = "Timesheet".into();
+    for row in &mut sheet.rows {
+        for cell in row.iter_mut() {
+            cell.value = SourceValue::Number { value: -1.25 };
+            cell.style.number_format = Some("[h]:mm".into());
+        }
+    }
+    let findings = prepare_elapsed_ledger(&source);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0]["location"], "Timesheet!A2");
+    let message = findings[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("96 negative") && message.contains("8 column"),
+        "{message}"
+    );
+}
+
+#[test]
+fn prepare_xlsx_discloses_negative_elapsed_generated_footer() {
+    let mut source = import_csv(b"Item,Time\na,-0.5\nb,-0.5\n", &ImportOptions::default()).unwrap();
+    let sheet = &mut source.sheets[0];
+    sheet.name = "Timesheet".into();
+    for row in &mut sheet.rows {
+        row[1].value = SourceValue::Number { value: -0.5 };
+        row[1].style.number_format = Some("[h]:mm".into());
+    }
+    let total = |value, formula: Option<&str>| SourceCell {
+        value,
+        formula: formula.map(Into::into),
+        ..SourceCell::default()
+    };
+    let mut footer = vec![
+        total(
+            SourceValue::Text {
+                value: "Total".into(),
+            },
+            None,
+        ),
+        total(SourceValue::Number { value: -1.0 }, Some("SUM(B2:B3)")),
+    ];
+    footer[1].style.number_format = Some("[h]:mm".into());
+    sheet.rows.push(footer);
+    let original = export_xlsx(&source).unwrap();
+    assert!(
+        import_xlsx(&original).unwrap().sheets[0]
+            .layout
+            .summary_row
+            .is_some()
+    );
+    let findings = prepare_elapsed_ledger(&source);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(findings[0]["location"], "Timesheet!B2");
+    assert!(
+        findings[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("3 negative")
+    );
 }
 
 #[test]
