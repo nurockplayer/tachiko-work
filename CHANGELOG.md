@@ -4,6 +4,7 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Preserve `xl/styles.xml` byte for byte when an added worksheet can reuse an existing Normal-looking General format on XLSX Save in place (#1378).
 - Report whether `render_a1_formula` returned stored authored A1 text or generated A1 text (tachiko-sheet#693).
 - Report the same A1 error code and highlighted span when an invalid formula is typed over an existing value in a headerless grid as when it is typed into an empty cell (#1370).
 - Re-edit A1 formulas and type them over existing values in headerless grids, with Undo restoring the previous cell contents (#1324).
