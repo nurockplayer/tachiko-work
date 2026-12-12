@@ -964,6 +964,50 @@ fn v2_conflicts_when_a_finite_range_aggregate_edit_adds_a_duplicate() {
 }
 
 #[test]
+fn v2_conflicts_when_schema_and_rank_changes_combine_inside_a_lookup_span() {
+    use tachiko_semantic_core::{ColumnRef, RowRank};
+
+    let mut base = ranked_lookup_document();
+    let mut reserve = base.schemas["weapon"].clone();
+    reserve.id = "reserve".into();
+    reserve.key = "reserve".into();
+    base.schemas.insert(reserve.id.clone(), reserve);
+    let bow = base.entities.get_mut("bow").unwrap();
+    bow.schema = "reserve".into();
+    bow.fields.insert("damage".into(), number(101.0));
+    let lookup = |key| Expression::Lookup {
+        key: Box::new(Expression::Number(expected(key))),
+        key_column: ColumnRef::new("weapon", "damage"),
+        result_column: ColumnRef::new("weapon", "attack_interval"),
+        if_missing: None,
+        rows: Some((1, 3)),
+    };
+    write_lookup_test_formula(&mut base, lookup(102.0));
+
+    let mut edited = base.clone();
+    edited.entities.get_mut("bow").unwrap().schema = "weapon".into();
+    write_lookup_test_formula(&mut edited, lookup(101.0));
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("bow").unwrap().rank = Some(RowRank::new("1").unwrap());
+
+    let target = FieldRef::new("iron_sword", "dps");
+    assert_eq!(
+        calculate(&edited).unwrap().value(&target),
+        Some(expected(10.0))
+    );
+    let conflicts = match merge_v2(&base, &edited, &reordered) {
+        MergeOutcomeV2::Conflicted(conflicts) => conflicts,
+        MergeOutcomeV2::Merged(merged) => panic!(
+            "expected a positional conflict, but the merged lookup evaluates to {:?}",
+            calculate(&merged).unwrap().value(&target)
+        ),
+        outcome => panic!("expected a positional conflict: {outcome:?}"),
+    };
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].kind(), ConflictKind::PositionalOrderChange);
+}
+
+#[test]
 fn v2_conflicts_on_finite_lookup_row_order_changes() {
     use tachiko_merge_engine::{ConflictFacetV2, ConflictFactV2, MergeValueV2};
     use tachiko_semantic_core::{ColumnRef, RowRank};
