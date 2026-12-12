@@ -1144,32 +1144,36 @@ fn undo_typed_formula(runtime: &mut DesignerRuntime) {
 }
 
 #[test]
-fn blank_a1_formula_typed_into_occupied_cell_preserves_refusal_type() {
-    let mut runtime = blank();
-    write(&mut runtime, 1, 2, "5");
-    let revision = runtime.current_revision().to_owned();
-    for input in ["=INDIRECT(\"A1\")", "=X99*2"] {
-        let error = runtime
-            .handle(DesignerRequest::WriteCellAt {
-                expected_revision: revision.clone(),
-                collection: "sheet".into(),
-                row: 1,
-                column: 2,
-                input: ScalarEditInput::Auto {
-                    input: input.into(),
-                    date_order: None,
-                },
-            })
-            .unwrap_err();
+fn blank_a1_formula_typed_into_occupied_cell_reports_same_refusal_as_empty() {
+    for input in ["=X99*2", "=INDIRECT(\"A1\")"] {
+        let mut runtime = blank();
+        write(&mut runtime, 1, 3, "7");
+        let type_formula = |runtime: &mut DesignerRuntime| {
+            let revision = runtime.current_revision().to_owned();
+            let error = runtime
+                .handle(DesignerRequest::WriteCellAt {
+                    expected_revision: revision.clone(),
+                    collection: "sheet".into(),
+                    row: 1,
+                    column: 2,
+                    input: ScalarEditInput::Auto {
+                        input: input.into(),
+                        date_order: None,
+                    },
+                })
+                .unwrap_err();
+            assert_eq!(runtime.current_revision(), revision);
+            let failure = error.failure_projection(&revision);
+            (failure.code, failure.span)
+        };
+        let empty = type_formula(&mut runtime);
         assert!(
-            matches!(
-                error,
-                crate::DesignerError::Workspace(crate::WorkspaceError::InvalidFormula { .. })
-            ),
-            "{error:?}"
+            empty.1.is_some_and(|span| span.start < span.end),
+            "{empty:?}"
         );
+        write(&mut runtime, 1, 2, "5");
+        assert_eq!(type_formula(&mut runtime), empty, "{input}");
     }
-    assert_eq!(runtime.current_revision(), revision);
 }
 
 #[test]
