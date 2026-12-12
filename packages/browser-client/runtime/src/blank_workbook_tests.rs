@@ -1074,6 +1074,105 @@ fn blank_a1_formula_writes_into_unallocated_c3_and_renders() {
 }
 
 #[test]
+fn blank_a1_formula_typed_reedit_restores_previous_formula_on_undo() {
+    let mut runtime = blank();
+    paste(&mut runtime, 1, 1, &[vec!["10"]]);
+    write(&mut runtime, 1, 2, "=A1*2");
+    assert_live_formula(grid_field(&window(&mut runtime), 1, 2), 20.0);
+    write(&mut runtime, 1, 2, "=A1*3");
+    assert_b1_formula(&mut runtime, "=A1*3", 30.0);
+    undo_typed_formula(&mut runtime);
+    assert_b1_formula(&mut runtime, "=A1*2", 20.0);
+}
+
+#[test]
+fn blank_a1_formula_typed_spelling_only_edit_undo_restores_original_text() {
+    let mut runtime = blank();
+    paste(&mut runtime, 1, 1, &[vec!["10"]]);
+    write(&mut runtime, 1, 2, "=A1*2");
+    assert_b1_formula(&mut runtime, "=A1*2", 20.0);
+    write(&mut runtime, 1, 2, "=A1 * 2");
+    assert_b1_formula(&mut runtime, "=A1 * 2", 20.0);
+    undo_typed_formula(&mut runtime);
+    assert_b1_formula(&mut runtime, "=A1*2", 20.0);
+}
+
+fn assert_b1_formula(runtime: &mut DesignerRuntime, source: &str, result: f64) {
+    let table = window(runtime);
+    let cell = grid_field(&table, 1, 2);
+    assert_live_formula(cell, result);
+    let target = crate::FieldRef::new(cell.target.entity.as_str(), cell.target.field.as_str());
+    assert_eq!(
+        runtime.session.document().authored_formula(&target),
+        source.strip_prefix('=')
+    );
+    let rendered = runtime
+        .render_a1_formula(&crate::RenderA1FormulaInput {
+            expected_revision: runtime.current_revision().into(),
+            collection_id: table.collection.id.clone(),
+            row_entity_id: cell.target.entity.clone(),
+            target_field_id: cell.target.field.clone(),
+            geometry: crate::A1GeometryInput {
+                header_row: 0,
+                rows: table.rows.into_iter().map(|row| row.id).collect(),
+                columns: table.columns.into_iter().map(|column| column.id).collect(),
+                sheets: std::collections::BTreeMap::new(),
+            },
+        })
+        .unwrap();
+    assert_eq!(format!("={}", rendered.source), source);
+}
+
+#[test]
+fn blank_a1_formula_typed_over_value_restores_previous_value_on_undo() {
+    let mut runtime = blank();
+    paste(&mut runtime, 1, 1, &[vec!["10"]]);
+    write(&mut runtime, 2, 2, "5");
+    let before = grid_field(&window(&mut runtime), 2, 2).clone();
+    write(&mut runtime, 2, 2, "=A1+1");
+    assert_live_formula(grid_field(&window(&mut runtime), 2, 2), 11.0);
+    undo_typed_formula(&mut runtime);
+    assert_eq!(grid_field(&window(&mut runtime), 2, 2), &before);
+}
+
+fn undo_typed_formula(runtime: &mut DesignerRuntime) {
+    runtime
+        .handle(DesignerRequest::Undo {
+            expected_revision: runtime.current_revision().into(),
+        })
+        .unwrap();
+}
+
+#[test]
+fn blank_a1_formula_typed_into_occupied_cell_preserves_refusal_type() {
+    let mut runtime = blank();
+    write(&mut runtime, 1, 2, "5");
+    let revision = runtime.current_revision().to_owned();
+    for input in ["=INDIRECT(\"A1\")", "=X99*2"] {
+        let error = runtime
+            .handle(DesignerRequest::WriteCellAt {
+                expected_revision: revision.clone(),
+                collection: "sheet".into(),
+                row: 1,
+                column: 2,
+                input: ScalarEditInput::Auto {
+                    input: input.into(),
+                    date_order: None,
+                },
+            })
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                crate::DesignerError::Workspace(crate::WorkspaceError::InvalidFormula { .. })
+            ),
+            "{error:?}"
+        );
+    }
+    assert_eq!(runtime.current_revision(), revision);
+}
+
+#[test]
 fn blank_a1_formula_paste_survives_native_and_xlsx_reopen() {
     let mut runtime = blank();
     paste(
