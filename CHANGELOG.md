@@ -4,6 +4,7 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Keep empty table totals consistent after XLSX recalculation (#1151).
 - Disclose in Prepare XLSX, in one finding, negative elapsed times that Excel
   will show as `#####`, including generated footers written with an elapsed
   format (#1252, #1380).

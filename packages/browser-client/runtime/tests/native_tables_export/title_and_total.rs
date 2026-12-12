@@ -1,5 +1,10 @@
-use super::{DesignerHost, HostReply, Json, NEXT, OCCURRENCE, export, xml};
+use super::source_xlsx::check_libreoffice;
+use super::{DesignerHost, HostReply, Json, NEXT, OCCURRENCE, add_table, export, field, xml};
 use serde_json::json;
+use tachiko_storage::{encode_portable_package_v1, encode_roproj_v3_with_presentation};
+use tachiko_workspace_engine::{
+    Document, FieldType, FooterAggregate, PresentationStore, TablePresentation,
+};
 
 fn import(host: &mut DesignerHost, bytes: &[u8], types: &[&str], header_rows: &[u32]) -> Json {
     let reply = host.spreadsheet(
@@ -40,6 +45,66 @@ fn assert_cell(sheet: &str, address: &str, body: &str) {
         cell.split_once("</c>").unwrap().0.contains(body),
         "{address}: {sheet}"
     );
+}
+
+#[test]
+fn empty_native_table_exports_recalculable_footer_aggregates() {
+    let cases = [
+        ("a-sum", FooterAggregate::Sum, "A2", "0", "0"),
+        ("b-min", FooterAggregate::Minimum, "B2", "0", "0"),
+        ("c-max", FooterAggregate::Maximum, "C2", "0", "0"),
+        ("d-count", FooterAggregate::Count, "D2", "0", "0"),
+        (
+            "e-average",
+            FooterAggregate::Average,
+            "E2",
+            "0/0",
+            "#DIV/0!",
+        ),
+    ];
+    let mut document = Document::empty("empty-footer", "Empty footer");
+    add_table(
+        &mut document,
+        "items",
+        "items",
+        "Items",
+        cases
+            .iter()
+            .map(|(id, ..)| field(id, FieldType::Number, false))
+            .collect(),
+        vec![],
+    );
+    let mut presentation = PresentationStore::default();
+    presentation.tables.insert(
+        "items".into(),
+        TablePresentation {
+            footer: cases
+                .iter()
+                .map(|(id, aggregate, ..)| ((*id).into(), *aggregate))
+                .collect(),
+            ..TablePresentation::default()
+        },
+    );
+    let tree = encode_roproj_v3_with_presentation(&document, &presentation).unwrap();
+    let project = encode_portable_package_v1(&tree).unwrap();
+    let mut host = DesignerHost::new();
+    let opened: Json =
+        serde_json::from_slice(&host.open_portable_ro(&project, OCCURRENCE.as_bytes())).unwrap();
+    assert_eq!(opened["status"], "ok", "{opened}");
+    let (reply, bytes) = export(&mut host, "resident/0", "items", "xlsx");
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let bytes = bytes.unwrap();
+    let path = "xl/worksheets/sheet1.xml";
+    let sheet = xml(&bytes, path);
+    for (_, _, address, formula, value) in cases {
+        assert_cell(&sheet, address, &format!("<f>{formula}</f><v>{value}</v>"));
+    }
+    if let Some(recalculated) = check_libreoffice(&bytes) {
+        let sheet = xml(&recalculated, path);
+        for (_, _, address, _, value) in cases {
+            assert_cell(&sheet, address, &format!("<v>{value}</v>"));
+        }
+    }
 }
 
 #[test]

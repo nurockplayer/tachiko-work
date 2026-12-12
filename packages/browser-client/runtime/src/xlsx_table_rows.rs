@@ -138,6 +138,13 @@ fn footer_label(column: usize) -> SourceCell {
 }
 
 fn footer_formula(sheet: &SourceSheet, column: usize, aggregate: FooterAggregate) -> String {
+    if sheet.rows.is_empty() {
+        return match aggregate {
+            FooterAggregate::Average => "0/0",
+            _ => "0",
+        }
+        .into();
+    }
     let function = match aggregate {
         FooterAggregate::Sum => "SUM",
         FooterAggregate::Average => "AVERAGE",
@@ -145,9 +152,6 @@ fn footer_formula(sheet: &SourceSheet, column: usize, aggregate: FooterAggregate
         FooterAggregate::Minimum => "MIN",
         FooterAggregate::Maximum => "MAX",
     };
-    if sheet.rows.is_empty() {
-        return format!("{function}(\"\")");
-    }
     let letter = column_name(column);
     let first = sheet.layout.rows_above_header as usize + usize::from(sheet.has_header) + 1;
     let last = first + sheet.rows.len() - 1;
