@@ -4,6 +4,7 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Use workbook defaults for font, fill, and border disabled by Normal on worksheets added during XLSX Save in place (#1363).
 - Report a merge v2 positional-order conflict when one branch edits a formula
   that reads a finite lookup span and the other reorders rows inside that span (#1339).
 - Share a lookup index across formulas that read the same finite row span
