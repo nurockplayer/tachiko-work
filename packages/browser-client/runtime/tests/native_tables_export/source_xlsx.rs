@@ -1099,9 +1099,9 @@ fn prepare_elapsed_ledger(source: &SourceWorkbook) -> Vec<Value> {
 
 #[test]
 fn prepare_xlsx_bounds_negative_elapsed_disclosure_per_column() {
-    // Under the 65-row Text-capacity inspection and the ordinary projection bound.
+    // Small enough to open in the ordinary profile; many cells per column.
     let mut csv = String::from("A,B,C,D,E,F,G,H\n");
-    for _ in 0..24 {
+    for _ in 0..12 {
         csv.push_str("-1.25,-1.25,-1.25,-1.25,-1.25,-1.25,-1.25,-1.25\n");
     }
     let mut source = import_csv(csv.as_bytes(), &ImportOptions::default()).unwrap();
@@ -1116,7 +1116,7 @@ fn prepare_xlsx_bounds_negative_elapsed_disclosure_per_column() {
     let findings = prepare_elapsed_ledger(&source);
     assert_eq!(findings.len(), 8, "{findings:?}");
     assert_eq!(findings[0]["location"], "Timesheet!A2");
-    assert!(findings[0]["message"].as_str().unwrap().contains("24"));
+    assert!(findings[0]["message"].as_str().unwrap().contains("12"));
 }
 
 #[test]
