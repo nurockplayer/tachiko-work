@@ -161,6 +161,47 @@ fn working_title_summary_import_and_refusal_use_data_rows() {
 }
 
 #[test]
+fn working_xlsx_formula_row_limit_ignores_explicit_title_rows() {
+    let options = ImportOptions {
+        header_rows: vec![Some(3)],
+        ..ImportOptions::default()
+    };
+    let maximum = crate::capacity::WORKING_LIMITS.table_rows;
+    let attempted = maximum + 1;
+    let title = "<row r=\"1\"><c r=\"A1\"><f>1+1</f><v>2</v></c></row>";
+    let header = "<row r=\"3\"><c r=\"A3\" t=\"inlineStr\"><is><t>Amount</t></is></c></row>";
+    let mut xml = format!(
+        "<worksheet xmlns=\"{}\"><sheetData>{title}{header}",
+        super::MAIN
+    );
+    for row in 4..=attempted + 3 {
+        write!(xml, "<row r=\"{row}\"><c r=\"A{row}\"><v>2</v></c></row>").unwrap();
+    }
+    xml.push_str("</sheetData></worksheet>");
+
+    let workbook = import_xlsx_source(&xlsx_with_sheet(&xml), &options, true).unwrap();
+    assert_eq!(workbook.sheets[0].rows.len(), attempted);
+    assert_eq!(workbook.sheets[0].layout.rows_above_header, 2);
+    assert!(!workbook.ledger.iter().any(|finding| finding.blocking));
+
+    let xml = xml.replacen(
+        "<c r=\"A4\"><v>2</v></c>",
+        "<c r=\"A4\"><f>1+1</f><v>2</v></c>",
+        1,
+    );
+    let error = import_xlsx_source(&xlsx_with_sheet(&xml), &options, true).unwrap_err();
+    assert_eq!(
+        error,
+        InteropError::Capacity(CapacityExceeded {
+            limit: CapacityLimit::TableRows,
+            maximum,
+            attempted,
+            collection: Some("Imported table".into()),
+        })
+    );
+}
+
+#[test]
 fn raw_csv_inspection_defers_capacity_output_until_explicit_number_selection() {
     use crate::{ImportFieldType, ImportSelection, StoredValueProjection, import_workbook};
 

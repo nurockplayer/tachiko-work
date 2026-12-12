@@ -23,7 +23,7 @@ pub(super) fn xlsx_rows(
     working: bool,
     single_sheet: bool,
     has_header: bool,
-    data: &Xml<'_>,
+    (data, skipped): (&Xml<'_>, usize),
 ) -> usize {
     if !working {
         return MAX_TEXT_CAPACITY_ROWS;
@@ -35,6 +35,12 @@ pub(super) fn xlsx_rows(
             && has_header
             && data
                 .kids("row")
+                // Rows above an explicit header are skipped, never imported.
+                .filter(|row| {
+                    row.attr("r")
+                        .and_then(|r| r.parse::<usize>().ok())
+                        .is_none_or(|r| r > skipped)
+                })
                 .flat_map(|row| row.kids("c"))
                 .all(|cell| cell.child("f").is_none()),
     )
