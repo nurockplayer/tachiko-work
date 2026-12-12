@@ -16,7 +16,7 @@ args	packages/browser-client/runtime/src/interop_document.rs	keep_import_cache	6
 args	packages/browser-client/runtime/src/interop_document.rs	translate_a1	7
 args	packages/browser-client/runtime/src/interop_document.rs	translate_conditional_call	7
 args	packages/browser-client/runtime/src/interop_document.rs	translate_conditional_criterion	6
-body	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::export_imported_workbook_with_maps	69
+body	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::export_imported_workbook_with_maps	67
 body	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::prepare_cleanup	76
 body	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::rebuild_workbook_from_metadata	100
 body	packages/browser-client/runtime/src/interop_document.rs	bind_import_formula	93
@@ -71,7 +71,7 @@ depth	packages/browser-client/runtime/src/interop_document.rs	promote_import_pre
 depth	packages/browser-client/runtime/src/interop_document.rs	translate_a1_inner	8
 depth	packages/browser-client/runtime/src/interop_document.rs	validate_exact_import_metadata	5
 depth	packages/browser-client/runtime/src/interop_document.rs	validate_tracker_rows	4
-file	packages/browser-client/runtime/src/interop_document.rs		5362
+file	packages/browser-client/runtime/src/interop_document.rs		5360
 pub	packages/browser-client/runtime/src/interop_document.rs		74
 reason	packages/browser-client/runtime/src/interop_document.rs	<DesignerRuntime>::rebuild_workbook_from_metadata allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/src/interop_document.rs	bind_import_formula allow(clippy::too_many_arguments)	1

@@ -3913,11 +3913,9 @@ impl DesignerRuntime {
             ImportedOutput::Xlsx => {
                 super::interop_adapter::validate_xlsx_compatibility(&workbook)
                     .map_err(|finding| DesignerError::ImportedSpreadsheetExport { finding })?;
-                workbook
-                    .ledger
-                    .extend(super::interop_adapter::native_tables_xlsx_number_findings(
-                        &workbook,
-                    ));
+                let time = super::interop_number_format::negative_elapsed_findings(&workbook);
+                let found = super::interop_adapter::native_tables_xlsx_number_findings(&workbook);
+                workbook.ledger.extend(found.into_iter().chain(time));
             }
             ImportedOutput::Csv(_) => {
                 if profile == OutputProfile::Shared && workbook.sheets[0].rows.len() > MAX_DATA_ROWS
