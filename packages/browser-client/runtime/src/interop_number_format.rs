@@ -5,6 +5,8 @@ use crate::interop_adapter::{
     FidelityCategory, FidelityFinding, SourceCell, SourceSheet, SourceValue, SourceWorkbook,
     column_name,
 };
+use std::collections::BTreeMap;
+
 use tachiko_workspace_engine::{
     NumberFormat, NumberFormatKind as StoredNumberFormatKind, TimeFormatPattern,
 };
@@ -250,26 +252,40 @@ pub(crate) fn to_excel(format: &NumberFormat) -> String {
 
 /// Excel's default 1900 date system shows `#####` for a negative time. The
 /// exported value and elapsed format are unchanged, so this only discloses it.
+/// One finding per sheet column keeps the ledger bounded however many cells
+/// are affected. Generated footer cells are written with the column format.
 pub(crate) fn negative_elapsed_findings(workbook: &SourceWorkbook) -> Vec<FidelityFinding> {
     let mut findings = Vec::new();
     for sheet in &workbook.sheets {
-        for (row, cells) in sheet.rows.iter().enumerate() {
-            let row =
-                sheet.layout.rows_above_header as usize + usize::from(sheet.has_header) + row + 1;
-            let negative = cells
-                .iter()
-                .enumerate()
-                .filter(|(column, cell)| is_negative_elapsed(sheet, *column, cell));
-            findings.extend(negative.map(|(column, _)| FidelityFinding {
-                category: FidelityCategory::NativeEquivalent,
-                code: "xlsx_negative_elapsed_time".into(),
-                location: format!("{}!{}{row}", sheet.name, column_name(column)),
-                message: "Excel shows ##### for this negative elapsed time; the exported value and format are unchanged.".into(),
-                blocking: false,
-            }));
-        }
+        let first_row = sheet.layout.rows_above_header as usize + usize::from(sheet.has_header) + 1;
+        let rows = sheet.rows.iter().map(|cells| cells.as_slice());
+        let rows = rows.chain(std::iter::once(sheet.layout.export_footer.as_slice()));
+        let columns = negative_elapsed_columns(sheet, rows, first_row);
+        findings.extend(columns.into_iter().map(|(column, (row, count))| FidelityFinding {
+            category: FidelityCategory::NativeEquivalent,
+            code: "xlsx_negative_elapsed_time".into(),
+            location: format!("{}!{}{row}", sheet.name, column_name(column)),
+            message: format!("Excel shows ##### for {count} negative elapsed-time cell(s) in this column, the first at this location; the exported values and format are unchanged."),
+            blocking: false,
+        }));
     }
     findings
+}
+
+/// Per column: the first affected row and how many cells are affected.
+fn negative_elapsed_columns<'a>(
+    sheet: &SourceSheet,
+    rows: impl Iterator<Item = &'a [SourceCell]>,
+    first_row: usize,
+) -> BTreeMap<usize, (usize, usize)> {
+    let mut columns = BTreeMap::new();
+    let cells = rows.enumerate().flat_map(|(offset, cells)| {
+        cells.iter().enumerate().map(move |(column, cell)| (offset, column, cell))
+    });
+    for (offset, column, cell) in cells.filter(|(_, column, cell)| is_negative_elapsed(sheet, *column, cell)) {
+        columns.entry(column).or_insert((first_row + offset, 0)).1 += 1;
+    }
+    columns
 }
 
 fn is_negative_elapsed(sheet: &SourceSheet, column: usize, cell: &SourceCell) -> bool {
