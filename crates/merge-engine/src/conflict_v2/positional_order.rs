@@ -1,11 +1,26 @@
 use std::collections::BTreeSet;
 use tachiko_semantic_core::{
     ColumnRef, Document, Entity, EntityId, Expression, FieldRef, RowRank, SchemaId, Value,
-    compare_row_order,
 };
 
-use super::{ConflictFacetV2, MergeConflictV2, MergeValueV2};
-use crate::{ConflictKind, ConflictTarget};
+use super::{ConflictFacetV2, MergeConflictV2, MergeValueV2, entity_ids};
+use crate::{ConflictKind, ConflictTarget, choose};
+
+struct Row<'a> {
+    id: &'a EntityId,
+    schema: &'a SchemaId,
+    rank: Option<&'a RowRank>,
+}
+
+impl<'a> From<&'a Entity> for Row<'a> {
+    fn from(entity: &'a Entity) -> Self {
+        Self {
+            id: &entity.id,
+            schema: &entity.schema,
+            rank: entity.rank.as_ref(),
+        }
+    }
+}
 
 pub(super) fn add_conflicts(
     base: &Document,
@@ -98,35 +113,44 @@ fn edits_reordered_lookup(
         return false;
     }
     let merged = merged_rows(base, order, formula);
-    let written = formula.entities.values().collect::<Vec<_>>();
+    let written = formula.entities.values().map(Row::from).collect::<Vec<_>>();
     finite_lookups(expression).any(|(column, first, last)| {
         span_rows(&merged, column, first, last) != span_rows(&written, column, first, last)
     })
 }
 
-/// Rows with the membership and rank the merge keeps: the order branch's where it changed
-/// them, the formula branch's otherwise.
-fn merged_rows<'a>(
-    base: &'a Document,
-    order: &'a Document,
-    formula: &'a Document,
-) -> Vec<&'a Entity> {
-    let ids = base
-        .entities
-        .keys()
-        .chain(order.entities.keys())
-        .chain(formula.entities.keys())
-        .collect::<BTreeSet<_>>();
-    ids.into_iter()
+fn merged_rows<'a>(base: &'a Document, order: &'a Document, formula: &'a Document) -> Vec<Row<'a>> {
+    entity_ids(base, order, formula)
+        .into_iter()
         .filter_map(|id| {
-            let ordered = order.entities.get(id);
-            if row_fact(ordered) == row_fact(base.entities.get(id)) {
-                formula.entities.get(id)
-            } else {
-                ordered
-            }
+            merged_row(
+                base.entities.get(id),
+                order.entities.get(id),
+                formula.entities.get(id),
+            )
         })
         .collect()
+}
+
+fn merged_row<'a>(
+    base: Option<&'a Entity>,
+    order: Option<&'a Entity>,
+    formula: Option<&'a Entity>,
+) -> Option<Row<'a>> {
+    if let (Some(base), Some(order), Some(formula)) = (base, order, formula) {
+        let (base, order, formula) = (Row::from(base), Row::from(order), Row::from(formula));
+        // A divergent facet already conflicts. Keep the order branch's fact for this comparison.
+        return Some(Row {
+            id: order.id,
+            schema: choose(&base.schema, &order.schema, &formula.schema).unwrap_or(order.schema),
+            rank: choose(&base.rank, &order.rank, &formula.rank).unwrap_or(order.rank),
+        });
+    }
+    if row_fact(order) == row_fact(base) {
+        formula.map(Row::from)
+    } else {
+        order.map(Row::from)
+    }
 }
 
 fn finite_lookups(expression: &Expression) -> impl Iterator<Item = (&ColumnRef, u32, u32)> {
@@ -144,24 +168,18 @@ fn row_fact(row: Option<&Entity>) -> Option<(&SchemaId, Option<&RowRank>)> {
     row.map(|row| (&row.schema, row.rank.as_ref()))
 }
 
-fn span_rows<'a>(
-    rows: &[&'a Entity],
-    column: &ColumnRef,
-    first: u32,
-    last: u32,
-) -> Vec<&'a EntityId> {
+fn span_rows<'a>(rows: &[Row<'a>], column: &ColumnRef, first: u32, last: u32) -> Vec<&'a EntityId> {
     let mut rows = rows
         .iter()
-        .copied()
-        .filter(|row| row.schema == column.schema)
+        .filter(|row| row.schema == &column.schema)
         .collect::<Vec<_>>();
-    rows.sort_unstable_by(|left, right| compare_row_order(left, right));
+    rows.sort_unstable_by_key(|row| (row.rank.is_none(), row.rank, row.id));
     let first = usize::try_from(first.saturating_sub(1)).unwrap_or(usize::MAX);
     let last = usize::try_from(last).unwrap_or(usize::MAX);
     rows.into_iter()
         .take(last)
         .skip(first)
-        .map(|row| &row.id)
+        .map(|row| row.id)
         .collect()
 }
 

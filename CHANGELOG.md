@@ -4,6 +4,7 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Report a merge v2 positional-order conflict when separate schema and rank edits move a row into an edited formula's finite lookup span (#1354).
 - Report a merge v2 positional-order conflict when one branch duplicates a range aggregate and the other reorders its rows (#1337).
 - Report a merge v2 positional-order conflict when one branch edits a formula
   that reads a finite lookup span and the other reorders rows inside that span (#1339).
