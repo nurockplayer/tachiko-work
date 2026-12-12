@@ -310,14 +310,14 @@ fn xlsx_overwrite_added_sheet_preserves_original_parts() {
         .collect();
     assert_eq!(added_parts.len(), 1);
     assert_added_sheet_registration(&after, added_parts[0]);
-    check_libreoffice(&bytes);
+    drop(check_libreoffice(&bytes));
 }
 
-fn check_libreoffice(bytes: &[u8]) {
+pub(super) fn check_libreoffice(bytes: &[u8]) -> Option<Vec<u8>> {
     use std::{fs, io::ErrorKind, process::Command};
 
     match Command::new("soffice").arg("--version").output() {
-        Err(error) if error.kind() == ErrorKind::NotFound => return,
+        Err(error) if error.kind() == ErrorKind::NotFound => return None,
         output => assert!(output.unwrap().status.success()),
     }
     let thread = std::thread::current();
@@ -342,7 +342,9 @@ fn check_libreoffice(bytes: &[u8]) {
     let converted = fs::read(dir.join("converted/saved.xlsx"));
     fs::remove_dir_all(dir).unwrap();
     assert!(result.status.success(), "{result:?}");
-    assert!(!converted.unwrap().is_empty(), "{result:?}");
+    let converted = converted.unwrap();
+    assert!(!converted.is_empty(), "{result:?}");
+    Some(converted)
 }
 
 fn date_default_source(count: usize) -> Vec<u8> {
@@ -421,7 +423,7 @@ fn xlsx_overwrite_added_sheet_keeps_numbers_with_a_date_default() {
     let original_formats = xml_entries(&before["xl/styles.xml"], b"xf");
     assert_eq!(xfs[0]["count"].parse::<usize>().unwrap(), formats.len() - 1);
     assert!(formats.starts_with(&original_formats));
-    check_libreoffice(&bytes_saved);
+    drop(check_libreoffice(&bytes_saved));
 }
 
 #[test]
