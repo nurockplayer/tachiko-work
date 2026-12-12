@@ -4,6 +4,43 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Report a merge v2 positional-order conflict when separate schema and rank edits move a row into an edited formula's finite lookup span (#1354).
+- Copy formulas into existing Auto cells, including text references, cross-sheet references, and XLOOKUP (#1353).
+- Use workbook defaults for font, fill, and border disabled by Normal on worksheets added during XLSX Save in place (#1363).
+- Report a merge v2 positional-order conflict when one branch duplicates a range aggregate and the other reorders its rows (#1337).
+- Report a merge v2 positional-order conflict when one branch edits a formula
+  that reads a finite lookup span and the other reorders rows inside that span (#1339).
+- Share a lookup index across formulas that read the same finite row span
+  during recalculation (#1258).
+- Replace forbidden characters in imported CSV worksheet names with underscores
+  so filenames and explicit names no longer prevent those CSV files from opening (#1338).
+- Request workbook-wide recalculation after appending to an Excel table in
+  a multi-sheet workbook. Save in place offers Save a copy when a trailing
+  summary, calculated table column, table sort state, or invalid merged range
+  makes the append unsafe (#1340).
+- Extend Excel tables and their filters when rows are appended directly below
+  a table without totals and the XLSX is saved in place (#1158).
+- Reject shifted nonnumeric dependencies when copying formulas into
+  unallocated cells (#1333).
+- Report a positional-order conflict when one branch changes row order and the
+  other adds or edits a finite lookup against that order (#1258).
+- Name imported CSV worksheets from an explicit name or the source filename
+  when the caller supplies one (#1154).
+- Save added worksheets in place in an opened XLSX while preserving untouched
+  package parts (#1152).
+- Keep plain numbers on added worksheets when saving into an XLSX whose
+  default cell format is a date or another non-General format (#1331).
+- Keep added worksheets visually plain when saving in place to an XLSX with
+  styled General formats (#1346).
+- Keep the template's Normal look on added worksheets when saving an XLSX in place (#1351).
+- Open XLSX formulas that use static workbook names as live references and
+  disclose unused or unrepresentable names (#1318).
+- Open XLSX formulas with sheet-qualified defined names as live references when
+  representable. Otherwise, keep Excel's cached value and report the fidelity
+  loss (#1330).
+- Restore stored authored formula text when undoing a cell clear, row
+  insertion, or table deletion. Document merge preserves the stored text for
+  the selected formula (#1259).
 - Enter or paste A1 formulas into empty cells of a blank workbook, including
   positions that need new rows and columns. One Undo reverses the entire edit
   (#944).

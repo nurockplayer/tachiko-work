@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::{
     CalculatedValue, CalculationFailure, ColumnRef, CriterionCell, CriterionKey, EntityId,
-    Evaluation, Expression, FieldRef, FieldType, Number, ValueStore, exact_key, lookup_key,
+    Evaluation, Expression, FieldRef, FieldType, Number, ValueStore, exact_key,
 };
 
 #[derive(Clone, Copy)]
@@ -64,14 +64,15 @@ impl<V: ValueStore> Evaluation<'_, V> {
     }
 
     fn lookup_column_failure(
-        &self,
+        &mut self,
         column: &ColumnRef,
         rows: Option<(u32, u32)>,
     ) -> Option<FieldRef> {
-        if let Some((first, last)) = rows {
-            return crate::range_aggregate::rows(self.document, column, first, last)
-                .into_iter()
-                .find_map(|row| lookup_key::cell_key(&row.id, row, column, self.values).err());
+        if let Some(rows) = rows {
+            return self
+                .columns
+                .finite_lookup_error(self.document, self.values, column, rows)
+                .cloned();
         }
         let values = self.columns.entry(column);
         values
@@ -107,21 +108,13 @@ impl<V: ValueStore> Evaluation<'_, V> {
             }
             expression => exact_key(CriterionCell::Number(self.number(expression)?.get())),
         };
-        if let Some((first, last)) = rows {
-            for row in crate::range_aggregate::rows(self.document, column, first, last) {
-                let candidate = lookup_key::cell_key(&row.id, row, column, self.values)
-                    .map_err(|reference| failed_key_dependency(&reference))?;
-                if candidate.as_ref() == Some(&key) {
-                    return Ok(Some(row.id.clone()));
-                }
-            }
-            return Ok(None);
-        }
-        self.columns
-            .lookup_index(self.document, self.values, column);
-        match &self.columns.lookup_indexes[column] {
-            Ok(index) => Ok(index.get(&key).cloned()),
-            Err(reference) => Err(failed_key_dependency(reference)),
+        let (index, error) = self
+            .columns
+            .lookup_index(self.document, self.values, column, rows);
+        match (index.get(&key), error) {
+            (Some(entity), _) if rows.is_some() => Ok(Some(entity.clone())),
+            (_, Some(reference)) => Err(failed_key_dependency(reference)),
+            (entity, None) => Ok(entity.cloned()),
         }
     }
 

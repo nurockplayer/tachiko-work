@@ -1,5 +1,6 @@
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use tachiko_semantic_core::{
     ColumnCriterion, ColumnRef, ComparisonOperator, ConditionalAggregate, CriterionCell,
@@ -7,6 +8,7 @@ use tachiko_semantic_core::{
     FieldRef, Number,
 };
 
+use crate::range_aggregate;
 use crate::{CalculationFailure, CellFailures, FailureMap, ValueStore, column_cells};
 
 #[cfg(test)]
@@ -15,6 +17,9 @@ use super::conditional::{ConditionalCriteria, reduce};
 use super::{
     Evaluation, bypass_caches, criterion_cell, lookup_key, merge_ids, record_row, record_walk,
 };
+
+#[cfg(test)]
+mod tests;
 
 /// One pass's read of one column, in entity order.
 pub(super) struct ColumnValues {
@@ -54,6 +59,97 @@ enum AggregateKey {
     Average(ColumnRef),
 }
 
+type LookupScope = (ColumnRef, Option<(u32, u32)>);
+
+#[derive(Default)]
+struct LookupColumn {
+    index: Option<LookupIndex>,
+    first_error: Option<Result<(), FieldRef>>,
+    first_failed: Option<Result<(), FieldRef>>,
+}
+
+#[derive(Default)]
+pub(super) struct LookupIndex {
+    text: LookupTextIndex,
+    other: BTreeMap<CriterionKey, EntityId>,
+}
+
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+struct SharedText(Rc<String>);
+
+impl Borrow<str> for SharedText {
+    fn borrow(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+#[derive(Default)]
+struct LookupTextIndex {
+    owned: BTreeMap<String, EntityId>,
+    shared: BTreeMap<SharedText, EntityId>,
+}
+
+impl LookupTextIndex {
+    fn get_key_value(&self, key: &str) -> Option<(&str, &EntityId)> {
+        if self.shared.is_empty() {
+            self.owned
+                .get_key_value(key)
+                .map(|(text, id)| (text.as_str(), id))
+        } else {
+            self.shared
+                .get_key_value(key)
+                .map(|(text, id)| (text.borrow(), id))
+        }
+    }
+
+    fn share(&mut self, pool: &mut BTreeSet<SharedText>) {
+        for (text, id) in std::mem::take(&mut self.owned) {
+            self.shared.insert(intern_text_key(text, pool), id);
+        }
+    }
+}
+
+impl LookupIndex {
+    fn insert(
+        &mut self,
+        key: CriterionKey,
+        id: &EntityId,
+        text_keys: Option<&mut BTreeSet<SharedText>>,
+    ) {
+        match (key, text_keys) {
+            (CriterionKey::Text(text), Some(text_keys)) => {
+                self.text
+                    .shared
+                    .entry(intern_text_key(text, text_keys))
+                    .or_insert_with(|| id.clone());
+            }
+            (CriterionKey::Text(text), None) => {
+                self.text.owned.entry(text).or_insert_with(|| id.clone());
+            }
+            (key, _) => {
+                self.other.entry(key).or_insert_with(|| id.clone());
+            }
+        }
+    }
+
+    pub(super) fn get(&self, key: &CriterionKey) -> Option<&EntityId> {
+        match key {
+            CriterionKey::Text(text) => self.text.get_key_value(text).map(|(_, id)| id),
+            _ => self.other.get(key),
+        }
+    }
+}
+
+fn intern_text_key(text: String, text_keys: &mut BTreeSet<SharedText>) -> SharedText {
+    if let Some(shared) = text_keys.get(text.as_str()) {
+        shared.clone()
+    } else {
+        let shared = SharedText(Rc::new(text));
+        text_keys.insert(shared.clone());
+        shared
+    }
+}
+
 impl AggregateKey {
     fn new(aggregate: &ConditionalAggregate) -> Self {
         match aggregate {
@@ -76,8 +172,8 @@ pub(crate) struct ColumnCache {
     entries: BTreeMap<ColumnRef, ColumnValues>,
     indexes: BTreeMap<ColumnRef, CriterionIndex>,
     conditionals: BTreeMap<ConditionalKey, Result<Number, CalculationFailure>>,
-    pub(super) lookup_indexes:
-        BTreeMap<ColumnRef, Result<BTreeMap<CriterionKey, EntityId>, FieldRef>>,
+    lookup_columns: BTreeMap<LookupScope, LookupColumn>,
+    lookup_text_keys: BTreeMap<ColumnRef, BTreeSet<SharedText>>,
 }
 
 impl ColumnCache {
@@ -123,29 +219,113 @@ impl ColumnCache {
         document: &Document,
         values: &impl ValueStore,
         column: &ColumnRef,
-    ) {
-        if self.lookup_indexes.contains_key(column) {
+        rows: Option<(u32, u32)>,
+    ) -> (&LookupIndex, Option<&FieldRef>) {
+        let scope = (column.clone(), rows);
+        if self
+            .lookup_columns
+            .get(&scope)
+            .is_none_or(|entry| entry.index.is_none())
+        {
+            self.share_lookup_text_keys(column);
+        }
+        let entry = self.lookup_columns.entry(scope).or_default();
+        let index = entry.index.get_or_insert_with(|| {
+            let mut index = LookupIndex::default();
+            let mut text_keys = self.lookup_text_keys.get_mut(column);
+            let add = |(id, entity): (&EntityId, &Entity)| {
+                if let Some(key) = lookup_key::cell_key(id, entity, column, values)? {
+                    index.insert(key, id, text_keys.as_deref_mut());
+                }
+                Ok(())
+            };
+            // A finite scan used to stop at the first hit or error. Keep
+            // the matches before that error for fallback dependency checks.
+            let result = if let Some((first, last)) = rows {
+                range_aggregate::rows(document, column, first, last)
+                    .into_iter()
+                    .map(|row| (&row.id, row))
+                    .try_for_each(add)
+            } else {
+                document
+                    .entities
+                    .iter()
+                    .filter(|(_, row)| row.schema == column.schema)
+                    .try_for_each(add)
+            };
+            #[cfg(test)]
+            if result.is_ok() {
+                LOOKUP_INDEX_BUILDS.with(|builds| builds.set(builds.get() + 1));
+            }
+            entry.first_error = Some(result);
+            index
+        });
+        (
+            index,
+            entry
+                .first_error
+                .as_ref()
+                .and_then(|result| result.as_ref().err()),
+        )
+    }
+
+    fn share_lookup_text_keys(&mut self, column: &ColumnRef) {
+        if self.lookup_text_keys.contains_key(column) {
             return;
         }
-        let mut index = BTreeMap::new();
-        for (entity_id, entity) in &document.entities {
-            if entity.schema != column.schema {
-                continue;
-            }
-            match lookup_key::cell_key(entity_id, entity, column, values) {
-                Ok(Some(key)) => {
-                    index.entry(key).or_insert_with(|| entity_id.clone());
-                }
-                Ok(None) => {}
-                Err(reference) => {
-                    self.lookup_indexes.insert(column.clone(), Err(reference));
-                    return;
-                }
-            }
+        // Only a second built index can share keys with the first.
+        let first_index = self
+            .lookup_columns
+            .range_mut((column.clone(), None)..)
+            .take_while(|((candidate, _), _)| candidate == column)
+            .find_map(|(_, entry)| entry.index.as_mut());
+        if let Some(index) = first_index {
+            index
+                .text
+                .share(self.lookup_text_keys.entry(column.clone()).or_default());
         }
-        self.lookup_indexes.insert(column.clone(), Ok(index));
-        #[cfg(test)]
-        LOOKUP_INDEX_BUILDS.with(|builds| builds.set(builds.get() + 1));
+    }
+
+    pub(super) fn finite_lookup_error(
+        &mut self,
+        document: &Document,
+        values: &impl ValueStore,
+        column: &ColumnRef,
+        (first, last): (u32, u32),
+    ) -> Option<&FieldRef> {
+        self.lookup_columns
+            .entry((column.clone(), Some((first, last))))
+            .or_default()
+            .first_error
+            .get_or_insert_with(|| {
+                range_aggregate::rows(document, column, first, last)
+                    .into_iter()
+                    .try_for_each(|row| {
+                        lookup_key::cell_key(&row.id, row, column, values).map(|_| ())
+                    })
+            })
+            .as_ref()
+            .err()
+    }
+
+    pub(super) fn finite_lookup_failed_reference(
+        &mut self,
+        document: &Document,
+        column: &ColumnRef,
+        (first, last): (u32, u32),
+        is_failed: impl Fn(&FieldRef) -> bool,
+    ) -> Option<&FieldRef> {
+        self.lookup_columns
+            .entry((column.clone(), Some((first, last))))
+            .or_default()
+            .first_failed
+            .get_or_insert_with(|| {
+                range_aggregate::cells(document, column, first, last)
+                    .find(is_failed)
+                    .map_or(Ok(()), Err)
+            })
+            .as_ref()
+            .err()
     }
 
     pub(crate) fn fill(

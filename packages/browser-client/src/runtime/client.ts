@@ -2,6 +2,7 @@ import type { A1Translation, AuthoredFormulaInput, RenderA1FormulaInput, Transla
 import type { CleanupOperation, CleanupPreview, ImportedProjection, ImportedWindowProjection, ImportOptions, ImportSelection, InteropMetadata, NativeBudgetExportPresentation, NativeTrackerExportPresentation, SourceWorkbook, SpreadsheetExport, SpreadsheetFormat } from "./interop-protocol.ts";
 import type {
   FormulaCopy,
+  PositionalFormulaCopy,
   TrackerCommand,
   ScalarEditInput,
   PasteCellInput,
@@ -71,6 +72,7 @@ export interface DesignerClient {
   previewCleanup?(expectedRevision: string, operation: CleanupOperation): Promise<CleanupPreview>;
   commitCleanup?(expectedRevision: string, previewId: string): Promise<PublicationProjection>;
   copyFormula?(expectedRevision: string, request: FormulaCopy): Promise<PublicationProjection>;
+  copyFormulaAt?(expectedRevision: string, request: PositionalFormulaCopy): Promise<PublicationProjection>;
   newTracker?(): Promise<OpenedProjection>;
   newTrackerWorkingSize?(): Promise<OpenedWindowProjection>;
   newBudget?(): Promise<OpenedProjection>;

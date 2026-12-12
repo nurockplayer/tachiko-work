@@ -193,6 +193,562 @@ fn parts(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+fn add_sheet(host: &mut DesignerHost, name: &str) -> Value {
+    ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"add_table", "expected_revision":"resident/0", "name":name,
+            "columns":[{"name":"Total", "field_type":"number", "required":false}]
+        }))
+        .unwrap(),
+    ))
+}
+
+fn overwrite(host: &mut DesignerHost) -> HostReply {
+    let expected = ok(&host.observe_occurrence());
+    send(
+        host,
+        &json!({"type":"export_xlsx_overwrite", "expected":expected}),
+        &[],
+    )
+}
+
+fn insert_total(host: &mut DesignerHost, added: &Value) -> Value {
+    let sheet = added["publication"]["import_metadata"]["sheets"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"insert_row", "expected_revision":added["publication"]["resulting_revision"],
+            "collection":added["collection"]["id"],
+            "initializers":[{"field":sheet["columns"][0]["field_id"],
+                "input":{"kind":"number","input":"42"}}]
+        }))
+        .unwrap(),
+    ))
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_preserves_original_parts() {
+    let original = import_xlsx(BUDGET).unwrap();
+    let (mut host, _, _) = open(BUDGET, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    insert_total(&mut host, &added);
+    let saved = overwrite(&mut host);
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+    let reopened = import_xlsx(&bytes).unwrap();
+    let (summary, originals) = reopened.sheets.split_last().unwrap();
+    assert_eq!(originals, original.sheets);
+    assert_eq!(summary.name, "Summary");
+    assert_eq!(summary.columns[0].name, "Total");
+    assert_eq!(
+        summary.rows[0][0].value,
+        SourceValue::Number { value: 42.0 }
+    );
+    let before = parts(BUDGET);
+    let after = parts(&bytes);
+    let changed = [
+        "[Content_Types].xml",
+        "xl/_rels/workbook.xml.rels",
+        "xl/workbook.xml",
+    ];
+    for (path, source) in &before {
+        assert_eq!(
+            after[path] != *source,
+            changed.contains(&path.as_str()),
+            "{path}"
+        );
+    }
+    let added_parts: Vec<_> = after
+        .keys()
+        .filter(|path| !before.contains_key(*path))
+        .collect();
+    assert_eq!(added_parts.len(), 1);
+    assert_added_sheet_registration(&after, added_parts[0]);
+    check_libreoffice(&bytes);
+}
+
+fn check_libreoffice(bytes: &[u8]) {
+    use std::{fs, io::ErrorKind, process::Command};
+
+    match Command::new("soffice").arg("--version").output() {
+        Err(error) if error.kind() == ErrorKind::NotFound => return,
+        output => assert!(output.unwrap().status.success()),
+    }
+    let thread = std::thread::current();
+    let dir = std::env::temp_dir().join(format!(
+        "tachiko-{}-{}",
+        std::process::id(),
+        thread.name().unwrap()
+    ));
+    fs::create_dir_all(dir.join("converted")).unwrap();
+    let source = dir.join("saved.xlsx");
+    fs::write(&source, bytes).unwrap();
+    let result = Command::new("soffice")
+        .arg(format!(
+            "-env:UserInstallation=file://{}/profile",
+            dir.display()
+        ))
+        .args(["--headless", "--convert-to", "xlsx", "--outdir"])
+        .arg(dir.join("converted"))
+        .arg(source)
+        .output()
+        .unwrap();
+    let converted = fs::read(dir.join("converted/saved.xlsx"));
+    fs::remove_dir_all(dir).unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(!converted.unwrap().is_empty(), "{result:?}");
+}
+
+fn date_default_source(count: usize) -> Vec<u8> {
+    let mut source = parts(BUDGET);
+    let styles = source.get_mut("xl/styles.xml").unwrap();
+    let xml = std::str::from_utf8(styles).unwrap();
+    let (before, cells) = xml.split_once("<cellXfs count=\"5\">").unwrap();
+    let (xfs, after) = cells.split_once("</cellXfs>").unwrap();
+    *styles = format!(
+        "{before}<cellXfs count=\"{count}\">{}{}</cellXfs>{after}",
+        xfs.replacen("numFmtId=\"0\"", "numFmtId=\"164\"", 2),
+        "<xf numFmtId=\"164\"/>".repeat(count - 5)
+    )
+    .into_bytes();
+    pack(source)
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_keeps_numbers_with_a_date_default() {
+    let bytes = date_default_source(5);
+    let original = import_xlsx(&bytes).unwrap();
+    let (mut host, _, _) = open(&bytes, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    let inserted = insert_total(&mut host, &added);
+    let sheet = added["publication"]["import_metadata"]["sheets"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"insert_row", "expected_revision":inserted["resulting_revision"],
+            "collection":added["collection"]["id"],
+            "initializers":[{"field":sheet["columns"][0]["field_id"],
+                "input":{"kind":"number","input":"3.5"}}]
+        }))
+        .unwrap(),
+    ));
+    let saved = overwrite(&mut host);
+    ok(&saved.reply);
+    let bytes_saved = saved.bytes.unwrap();
+    let reopened = import_xlsx(&bytes_saved).unwrap();
+    let (summary, originals) = reopened.sheets.split_last().unwrap();
+    assert_eq!(originals, original.sheets);
+    let values: Vec<_> = summary
+        .rows
+        .iter()
+        .map(|row| row[0].value.clone())
+        .collect();
+    assert_eq!(values.len(), 2);
+    assert!(
+        values.contains(&SourceValue::Number { value: 42.0 }),
+        "{values:?}"
+    );
+    assert!(
+        values.contains(&SourceValue::Number { value: 3.5 }),
+        "{values:?}"
+    );
+    let before = parts(&bytes);
+    let after = parts(&bytes_saved);
+    for (path, original) in &before {
+        if ![
+            "[Content_Types].xml",
+            "xl/workbook.xml",
+            "xl/_rels/workbook.xml.rels",
+            "xl/styles.xml",
+        ]
+        .contains(&path.as_str())
+        {
+            assert_eq!(&after[path], original, "{path}");
+        }
+    }
+    let styles = &after["xl/styles.xml"];
+    let xfs = xml_entries(styles, b"cellXfs");
+    let formats = xml_entries(styles, b"xf");
+    let original_formats = xml_entries(&before["xl/styles.xml"], b"xf");
+    assert_eq!(xfs[0]["count"].parse::<usize>().unwrap(), formats.len() - 1);
+    assert!(formats.starts_with(&original_formats));
+    check_libreoffice(&bytes_saved);
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_skips_a_styled_general_format() {
+    let mut source = parts(BUDGET);
+    let styles = source.get_mut("xl/styles.xml").unwrap();
+    let xml = std::str::from_utf8(styles).unwrap();
+    let (before, table) = xml.split_once("<cellXfs").unwrap();
+    *styles = format!(
+        "{before}<cellXfs{}",
+        table.replacen("numFmtId=\"0\"", "numFmtId=\"164\"", 1)
+    )
+    .into_bytes();
+    let bytes = pack(source.clone());
+    let original = import_xlsx(&bytes).unwrap();
+    let (mut host, _, _) = open(&bytes, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    insert_total(&mut host, &added);
+    let saved = overwrite(&mut host);
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+    let reopened = import_xlsx(&bytes).unwrap();
+    let (summary, originals) = reopened.sheets.split_last().unwrap();
+    assert_eq!(originals, original.sheets);
+    assert_eq!(
+        summary.rows[0][0].value,
+        SourceValue::Number { value: 42.0 }
+    );
+
+    let after = parts(&bytes);
+    let original_xfs = table_for_cell_formats(&source["xl/styles.xml"]);
+    let saved_xfs = table_for_cell_formats(&after["xl/styles.xml"]);
+    let appended = saved_xfs.strip_prefix(original_xfs).unwrap();
+    let appended_formats = xml_entries(appended.as_bytes(), b"xf");
+    assert_eq!(
+        appended_formats.len(),
+        1,
+        "expected one new plain General xf"
+    );
+    let plain = &appended_formats[0];
+    for attribute in ["numFmtId", "fontId", "fillId", "borderId"] {
+        assert_eq!(plain[attribute], "0");
+    }
+    assert_eq!(
+        xml_entries(appended.as_bytes(), b"alignment"),
+        [] as [BTreeMap<String, String>; 0]
+    );
+    assert_eq!(
+        xml_entries(appended.as_bytes(), b"protection"),
+        [] as [BTreeMap<String, String>; 0]
+    );
+    let (_, sheet) = after
+        .iter()
+        .find(|(path, _)| !source.contains_key(*path))
+        .unwrap();
+    let appended_index = xml_entries(original_xfs.as_bytes(), b"xf").len();
+    for cell in xml_entries(sheet, b"c") {
+        assert_eq!(cell["s"].parse::<usize>().unwrap(), appended_index);
+    }
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_uses_the_normal_style_font() {
+    // The Normal cell style points at font 1, so the font-0 General xf is not plain.
+    let mut source = parts(BUDGET);
+    let styles = source.get_mut("xl/styles.xml").unwrap();
+    let xml = std::str::from_utf8(styles).unwrap();
+    let (before, normal) = xml.split_once("<cellStyleXfs").unwrap();
+    *styles = format!(
+        "{before}<cellStyleXfs{}",
+        normal.replacen("fontId=\"0\"", "fontId=\"1\"", 1)
+    )
+    .into_bytes();
+    let bytes = pack(source.clone());
+    let original = import_xlsx(&bytes).unwrap();
+    let (mut host, _, _) = open(&bytes, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    insert_total(&mut host, &added);
+    let saved = overwrite(&mut host);
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+
+    let after = parts(&bytes);
+    let original_xfs = table_for_cell_formats(&source["xl/styles.xml"]);
+    let saved_xfs = table_for_cell_formats(&after["xl/styles.xml"]);
+    let appended = saved_xfs.strip_prefix(original_xfs).unwrap();
+    let appended_formats = xml_entries(appended.as_bytes(), b"xf");
+    assert_eq!(
+        appended_formats.len(),
+        1,
+        "expected one new Normal-style xf"
+    );
+    let plain = &appended_formats[0];
+    // cellStyleXfs is optional, so the appended xf never names a base style record.
+    assert!(!plain.contains_key("xfId"), "appended xf must not set xfId");
+    for (attribute, value) in [
+        ("numFmtId", "0"),
+        ("fontId", "1"),
+        ("fillId", "0"),
+        ("borderId", "0"),
+    ] {
+        assert_eq!(plain[attribute], value, "{attribute}");
+    }
+    let (_, sheet) = after
+        .iter()
+        .find(|(path, _)| !source.contains_key(*path))
+        .unwrap();
+    let appended_index = xml_entries(original_xfs.as_bytes(), b"xf").len();
+    for cell in xml_entries(sheet, b"c") {
+        assert_eq!(cell["s"].parse::<usize>().unwrap(), appended_index);
+    }
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_uses_normal_builtin_and_preserves_fallbacks() {
+    let source = parts(BUDGET);
+    let styles = std::str::from_utf8(&source["xl/styles.xml"]).unwrap();
+    let original_base = concat!(
+        r#"<cellStyleXfs count="1">"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" />"#,
+        "</cellStyleXfs>"
+    );
+    let original_named = r#"<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0" hidden="0" /></cellStyles>"#;
+    let base_formats = concat!(
+        r#"<cellStyleXfs count="2">"#,
+        r#"<xf numFmtId="0" fontId="1" fillId="2" borderId="0"/>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="1"/>"#,
+        "</cellStyleXfs>"
+    );
+    let heading = r#"<cellStyle name="Heading" xfId="0"/>"#;
+    let normal = r#"<cellStyle name="Normal" xfId="1" builtinId="0"/>"#;
+    let named = format!(r#"<cellStyles count="2">{heading}{normal}</cellStyles>"#);
+    let heading_only = format!(r#"<cellStyles count="1">{heading}</cellStyles>"#);
+    let template = styles
+        .replace(r#"<borders count="1">"#, r#"<borders count="2">"#)
+        .replace(
+            "</borders>",
+            r#"<border><bottom style="thin"/></border></borders>"#,
+        )
+        .replace(original_base, base_formats);
+    for (name, styles, expected) in [
+        (
+            "Normal at index 1",
+            template.replace(original_named, &named),
+            ["0", "0", "1"],
+        ),
+        (
+            "no named styles",
+            template.replace(original_named, ""),
+            ["1", "2", "0"],
+        ),
+        (
+            "no Normal builtin",
+            template.replace(original_named, &heading_only),
+            ["1", "2", "0"],
+        ),
+        (
+            "no base formats",
+            template
+                .replace(base_formats, "")
+                .replace(original_named, "")
+                .replace(r#" xfId="0""#, ""),
+            ["0", "0", "0"],
+        ),
+    ] {
+        assert_added_sheet_style(source.clone(), styles, expected, name);
+    }
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_honors_normal_style_apply_flags() {
+    let source = parts(BUDGET);
+    let styles = std::str::from_utf8(&source["xl/styles.xml"]).unwrap();
+    let original = r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" />"#;
+    let (before, base_formats) = styles.split_once("<cellStyleXfs").unwrap();
+    let before = before
+        .replace(r#"<borders count="1">"#, r#"<borders count="2">"#)
+        .replace(
+            "</borders>",
+            r#"<border><bottom style="thin"/></border></borders>"#,
+        );
+    for (flags, expected) in [
+        (
+            r#"applyFont="0" applyFill="false" applyBorder="0""#,
+            ["0", "0", "0"],
+        ),
+        (
+            r#"applyFont="1" applyFill="true" applyBorder="1""#,
+            ["1", "2", "1"],
+        ),
+    ] {
+        let normal = format!(r#"<xf numFmtId="0" fontId="1" fillId="2" borderId="1" {flags}/>"#);
+        let styles = format!(
+            "{before}<cellStyleXfs{}",
+            base_formats.replacen(original, &normal, 1)
+        );
+        assert_added_sheet_style(source.clone(), styles, expected, flags);
+    }
+}
+
+fn assert_added_sheet_style(
+    mut source: BTreeMap<String, Vec<u8>>,
+    styles: String,
+    expected: [&str; 3],
+    case: &str,
+) {
+    source.insert("xl/styles.xml".into(), styles.into_bytes());
+    let bytes = pack(source.clone());
+    let original = import_xlsx(&bytes).unwrap();
+    let (mut host, _, _) = open(&bytes, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    insert_total(&mut host, &added);
+    let saved = overwrite(&mut host);
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+    let reopened = import_xlsx(&bytes).unwrap();
+    let summary = reopened.sheets.last().unwrap();
+    assert_eq!(
+        summary.rows[0][0].value,
+        SourceValue::Number { value: 42.0 }
+    );
+
+    let after = parts(&bytes);
+    let formats = xml_entries(
+        table_for_cell_formats(&after["xl/styles.xml"]).as_bytes(),
+        b"xf",
+    );
+    let (_, sheet) = after
+        .iter()
+        .find(|(path, _)| !source.contains_key(*path))
+        .unwrap();
+    for cell in xml_entries(sheet, b"c") {
+        let style = cell.get("s").map_or(0, |id| id.parse::<usize>().unwrap());
+        let xf = &formats[style];
+        assert_eq!(
+            ["fontId", "fillId", "borderId"].map(|attribute| xf[attribute].as_str()),
+            expected,
+            "{case}"
+        );
+    }
+}
+
+fn table_for_cell_formats(styles: &[u8]) -> &str {
+    let xml = std::str::from_utf8(styles).unwrap();
+    let (_, table) = xml.split_once("<cellXfs").unwrap();
+    let (_, entries) = table.split_once('>').unwrap();
+    entries.split_once("</cellXfs>").unwrap().0
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_refuses_when_the_style_table_is_full() {
+    let bytes = date_default_source(65_430);
+    let original = import_xlsx(&bytes).unwrap();
+    let (mut host, _, _) = open(&bytes, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    insert_total(&mut host, &added);
+    let saved = overwrite(&mut host);
+    assert_added_sheet_refusal(&saved, "xlsx_source_added_sheet_styles");
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert!(
+        wire["error"]["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Save a copy")
+    );
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_refuses_caseless_collision() {
+    let mut source = parts(BUDGET);
+    let workbook = source.get_mut("xl/workbook.xml").unwrap();
+    *workbook = String::from_utf8_lossy(workbook)
+        .replace("Budget", "Budgetß")
+        .into_bytes();
+    let bytes = pack(source);
+    let original = import_xlsx(&bytes).unwrap();
+    let (mut host, _, _) = open(&bytes, &original.sheets, false);
+    add_sheet(&mut host, "BudgetSS");
+    assert_added_sheet_refusal(&overwrite(&mut host), "xlsx_source_added_sheet_name");
+}
+
+#[test]
+fn xlsx_overwrite_added_sheet_refuses_formula_into_unmapped_source_sheet() {
+    let original = import_xlsx(BUDGET).unwrap();
+    let (mut host, opened, _) = open(BUDGET, &original.sheets, false);
+    let added = add_sheet(&mut host, "Summary");
+    let inserted = insert_total(&mut host, &added);
+    let sheet = &added["publication"]["import_metadata"]["sheets"][1];
+    let source = &opened["opened"]["table"];
+    let schema = source["collection"]["key"].as_str().unwrap();
+    let column = source["columns"][1]["key"].as_str().unwrap();
+    ok(&host.request(
+        &serde_json::to_vec(&json!({
+            "type":"formula_update", "expected_revision":inserted["resulting_revision"],
+            "target":{"entity":inserted["entities"][0],"field":sheet["columns"][0]["field_id"]},
+            "source":format!("[{schema}.{column}:total]")
+        }))
+        .unwrap(),
+    ));
+    assert_added_sheet_refusal(
+        &overwrite(&mut host),
+        "xlsx_source_added_sheet_unrepresentable",
+    );
+}
+
+fn assert_added_sheet_refusal(saved: &HostReply, code: &str) {
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert_eq!(wire["status"], "error", "{wire}");
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    assert_eq!(wire["error"]["diagnostics"][0]["code"], code, "{wire}");
+    assert!(saved.bytes.is_none());
+}
+
+fn assert_added_sheet_registration(parts: &BTreeMap<String, Vec<u8>>, path: &str) {
+    let sheets = xml_entries(&parts["xl/workbook.xml"], b"sheet");
+    let relationships = xml_entries(&parts["xl/_rels/workbook.xml.rels"], b"Relationship");
+    let overrides = xml_entries(&parts["[Content_Types].xml"], b"Override");
+    for (entries, key) in [
+        (&sheets, "sheetId"),
+        (&sheets, "r:id"),
+        (&relationships, "Id"),
+    ] {
+        let ids: std::collections::BTreeSet<_> = entries.iter().map(|entry| &entry[key]).collect();
+        assert_eq!(ids.len(), entries.len(), "{key}");
+    }
+    let new_sheet = sheets.last().unwrap();
+    assert_eq!(new_sheet["name"], "Summary");
+    let relationship = relationships
+        .iter()
+        .find(|rel| rel["Id"] == new_sheet["r:id"])
+        .unwrap();
+    assert_eq!(relationship["Target"], path.strip_prefix("xl/").unwrap());
+    assert!(relationship["Type"].ends_with("/worksheet"));
+    assert!(overrides.iter().any(|entry| {
+        entry["PartName"] == format!("/{path}")
+            && entry["ContentType"]
+                == "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
+    }));
+    assert!(
+        xml_entries(&parts[path], b"c")
+            .iter()
+            .any(|cell| cell["t"] == "inlineStr")
+    );
+}
+
+fn xml_entries(bytes: &[u8], local: &[u8]) -> Vec<BTreeMap<String, String>> {
+    use quick_xml::{Reader, events::Event};
+    let mut reader = Reader::from_reader(bytes);
+    let mut entries = Vec::new();
+    loop {
+        match reader.read_event().unwrap() {
+            Event::Start(tag) | Event::Empty(tag) if tag.local_name().as_ref() == local => {
+                entries.push(
+                    tag.attributes()
+                        .map(|attribute| {
+                            let attribute = attribute.unwrap();
+                            (
+                                String::from_utf8(attribute.key.as_ref().to_vec()).unwrap(),
+                                attribute.unescape_value().unwrap().into_owned(),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            Event::Eof => return entries,
+            _ => {}
+        }
+    }
+}
+
 fn check_saved(original: &[u8], column: usize, text: String, saved: HostReply) {
     let receipt = ok(&saved.reply);
     let output = saved.bytes.unwrap();
@@ -798,7 +1354,25 @@ fn append_and_save(host: &mut DesignerHost, field: &Value, revision: &Value) -> 
     )
 }
 
+const TABLE_PART: &str = "xl/tables/table1.xml";
+
 fn budget_with_table() -> Vec<u8> {
+    let mut members = parts(&budget_with_table_without_totals());
+    let table = std::str::from_utf8(&members[TABLE_PART])
+        .unwrap()
+        .replace(
+            "totalsRowShown=\"0\"",
+            "totalsRowShown=\"1\" totalsRowCount=\"1\"",
+        )
+        .replace(
+            r#"<autoFilter ref="A1:E4"/>"#,
+            r#"<autoFilter ref="A1:E3"/>"#,
+        );
+    members.insert(TABLE_PART.into(), table.into_bytes());
+    pack(members)
+}
+
+fn budget_with_table_without_totals() -> Vec<u8> {
     let mut members = parts(BUDGET);
     let worksheet = std::str::from_utf8(&members[FIRST_SHEET]).unwrap().replace(
         "</worksheet>",
@@ -811,7 +1385,7 @@ fn budget_with_table() -> Vec<u8> {
     members.insert(FIRST_SHEET.into(), worksheet.into_bytes());
     members.insert("[Content_Types].xml".into(), types.into_bytes());
     members.insert("xl/worksheets/_rels/sheet1.xml.rels".into(), br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>"#.to_vec());
-    members.insert("xl/tables/table1.xml".into(), br#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="BudgetTable" displayName="BudgetTable" ref="A1:E4" totalsRowShown="0">
+    members.insert(TABLE_PART.into(), br#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="BudgetTable" displayName="BudgetTable" ref="A1:E4" totalsRowShown="0">
 <autoFilter ref="A1:E4"/><tableColumns count="5"><tableColumn id="1" name="Cost centre"/><tableColumn id="2" name="Budget"/><tableColumn id="3" name="Spent"/><tableColumn id="4" name="Used"/><tableColumn id="5" name="Review"/></tableColumns></table>"#.to_vec());
     pack(members)
 }
@@ -842,6 +1416,242 @@ fn xlsx_overwrite_refuses_table_append_but_saves_cell_edits() {
             .as_str()
             .unwrap()
             .contains("Save a copy")
+    );
+}
+
+#[test]
+fn xlsx_overwrite_extends_table_on_append() {
+    let mut members = parts(&budget_with_table_without_totals());
+    let worksheet = std::str::from_utf8(&members[FIRST_SHEET])
+        .unwrap()
+        .replace(r#"ref="A1:E4""#, r#"ref="A1:F4""#)
+        .replacen(
+            "</row>",
+            r#"<c r="F1" t="inlineStr"><is><t>Total budget</t></is></c></row>"#,
+            1,
+        )
+        .replace(
+            "</row></sheetData>",
+            r#"<c r="F4"><f>SUM(BudgetTable[Budget])</f><v>820000</v></c></row></sheetData>"#,
+        );
+    members.insert(FIRST_SHEET.into(), worksheet.into_bytes());
+    let workbook = std::str::from_utf8(&members["xl/workbook.xml"])
+        .unwrap()
+        .replace(r#" fullCalcOnLoad="1""#, "");
+    members.insert("xl/workbook.xml".into(), workbook.into_bytes());
+    let original = pack(members.clone());
+
+    let source = import_xlsx(&original).unwrap();
+    let (mut host, opened, _) = open(&original, &source.sheets, false);
+    let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+    let saved = append_and_save(&mut host, field, &json!("resident/0"));
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+    let reopened = import_xlsx(&bytes).unwrap();
+    assert_eq!(
+        reopened.sheets[0].rows[3][1].value,
+        SourceValue::Number { value: 456.0 }
+    );
+    assert!(!reopened.ledger.iter().any(|entry| entry.blocking));
+    let mut after = parts(&bytes);
+    let worksheet = std::str::from_utf8(&after[FIRST_SHEET]).unwrap();
+    assert!(worksheet.contains("<f>SUM(BudgetTable[Budget])</f>"));
+    let table = after.remove(TABLE_PART).unwrap();
+    let table = std::str::from_utf8(&table).unwrap();
+    let expected = std::str::from_utf8(&members.remove(TABLE_PART).unwrap())
+        .unwrap()
+        .replace(r#"ref="A1:E4""#, r#"ref="A1:E5""#);
+    assert_eq!(table, expected);
+    members.remove(FIRST_SHEET).unwrap();
+    after.remove(FIRST_SHEET).unwrap();
+    assert_eq!(members, after);
+}
+
+#[test]
+fn xlsx_overwrite_table_append_and_other_sheet_edit_recalculate_workbook() {
+    check_multisheet_table_append(false);
+}
+
+#[test]
+fn xlsx_overwrite_two_table_appends_recalculate_workbook() {
+    check_multisheet_table_append(true);
+}
+
+fn check_multisheet_table_append(second_table: bool) {
+    let original = workbook_with_second_sheet(second_table);
+    let source = import_xlsx(&original).unwrap();
+    let (mut host, opened, _) = open(&original, &source.sheets, false);
+    let second = &opened["metadata"]["sheets"][1];
+    let field = &second["columns"][1]["field_id"];
+    let request = if second_table {
+        json!({"type":"insert_row", "expected_revision":"resident/0", "collection":"sheet_2",
+            "initializers":[{"field":field, "input":{"kind":"number","input":"789"}}]})
+    } else {
+        json!({"type":"edit_cells", "expected_revision":"resident/0", "edits":[
+            {"target":{"entity":second["rows"][0]["entity_id"],"field":field},
+             "input":{"kind":"number","input":"789"}}
+        ]})
+    };
+    let changed = ok(&host.request(&serde_json::to_vec(&request).unwrap()));
+    let first_field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+    let saved = append_and_save(&mut host, first_field, &changed["resulting_revision"]);
+    ok(&saved.reply);
+    let bytes = saved.bytes.unwrap();
+    let reopened = import_xlsx(&bytes).unwrap();
+    assert_eq!(
+        reopened.sheets[0].rows[3][1].value,
+        SourceValue::Number { value: 456.0 }
+    );
+    let second_row = if second_table { 3 } else { 0 };
+    assert_eq!(
+        reopened.sheets[1].rows[second_row][1].value,
+        SourceValue::Number { value: 789.0 }
+    );
+    let saved_parts = parts(&bytes);
+    let workbook = std::str::from_utf8(&saved_parts["xl/workbook.xml"]).unwrap();
+    assert!(
+        workbook.contains(r#"<calcPr calcId="124519" fullCalcOnLoad="1""#),
+        "{workbook}"
+    );
+    let first_table = std::str::from_utf8(&saved_parts[TABLE_PART]).unwrap();
+    assert_eq!(first_table.matches(r#"ref="A1:E5""#).count(), 2);
+    if second_table {
+        let table = std::str::from_utf8(&saved_parts["xl/tables/table2.xml"]).unwrap();
+        assert_eq!(table.matches(r#"ref="A1:E5""#).count(), 2);
+    }
+}
+
+fn workbook_with_second_sheet(second_table: bool) -> Vec<u8> {
+    let mut members = parts(&budget_with_table_without_totals());
+    let workbook = std::str::from_utf8(&members["xl/workbook.xml"])
+        .unwrap()
+        .replace(r#" fullCalcOnLoad="1""#, "")
+        .replace(
+            "</sheets>",
+            r#"<sheet name="Forecast" sheetId="2" r:id="rId4"/></sheets>"#,
+        );
+    members.insert("xl/workbook.xml".into(), workbook.into_bytes());
+    let rels = std::str::from_utf8(&members["xl/_rels/workbook.xml.rels"]).unwrap().replace(
+        "</Relationships>",
+        r#"<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>"#,
+    );
+    members.insert("xl/_rels/workbook.xml.rels".into(), rels.into_bytes());
+    let mut worksheet = std::str::from_utf8(&members[FIRST_SHEET]).unwrap().replace(
+        "<v>0.7164700000000001</v>",
+        "<f>C2/B2</f><v>0.7164700000000001</v>",
+    );
+    let mut types = std::str::from_utf8(&members["[Content_Types].xml"]).unwrap().replace(
+        "</Types>",
+        r#"<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#,
+    );
+    if second_table {
+        let table = std::str::from_utf8(&members[TABLE_PART])
+            .unwrap()
+            .replacen(r#"id="1""#, r#"id="2""#, 1)
+            .replace("BudgetTable", "ForecastTable");
+        members.insert("xl/tables/table2.xml".into(), table.into_bytes());
+        let rels = std::str::from_utf8(&members["xl/worksheets/_rels/sheet1.xml.rels"])
+            .unwrap()
+            .replace("table1.xml", "table2.xml");
+        members.insert(
+            "xl/worksheets/_rels/sheet2.xml.rels".into(),
+            rels.into_bytes(),
+        );
+        types = types.replace(
+            "</Types>",
+            r#"<Override PartName="/xl/tables/table2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/></Types>"#,
+        );
+    } else {
+        worksheet.truncate(worksheet.find("<tableParts").unwrap());
+        worksheet.push_str("</worksheet>");
+    }
+    members.insert("xl/worksheets/sheet2.xml".into(), worksheet.into_bytes());
+    members.insert("[Content_Types].xml".into(), types.into_bytes());
+    pack(members)
+}
+
+#[test]
+fn xlsx_overwrite_refuses_append_after_manual_table_summary() {
+    check_table_append_refused(
+        FIRST_SHEET,
+        "<v>80000</v>",
+        "<f>SUM(B2:B3)</f><v>740000</v>",
+        "xlsx_source_summary_append",
+    );
+}
+
+#[test]
+fn xlsx_overwrite_refuses_append_to_calculated_table_column() {
+    check_table_append_refused(
+        TABLE_PART,
+        r#"<tableColumn id="4" name="Used"/>"#,
+        r#"<tableColumn id="4" name="Used"><calculatedColumnFormula>[@Spent]/[@Budget]</calculatedColumnFormula></tableColumn>"#,
+        "xlsx_source_table_append",
+    );
+}
+
+#[test]
+fn xlsx_overwrite_refuses_append_to_sorted_table() {
+    check_table_append_refused(
+        TABLE_PART,
+        "<tableColumns",
+        r#"<sortState ref="A2:E4"><sortCondition ref="B2:B4"/></sortState><tableColumns"#,
+        "xlsx_source_table_append",
+    );
+}
+
+#[test]
+fn xlsx_overwrite_refuses_append_with_invalid_merge_range() {
+    check_table_append_refused(
+        FIRST_SHEET,
+        "<pageMargins",
+        r#"<mergeCells count="1"><mergeCell ref="F4:broken"/></mergeCells><pageMargins"#,
+        "xlsx_source_table_append",
+    );
+}
+
+fn check_table_append_refused(part: &str, from: &str, to: &str, code: &str) {
+    let mut members = parts(&budget_with_table_without_totals());
+    let xml = std::str::from_utf8(&members[part]).unwrap();
+    let changed = xml.replace(from, to);
+    assert_ne!(changed, xml);
+    members.insert(part.into(), changed.into_bytes());
+    let original = pack(members);
+    let source = import_xlsx_with(
+        &original,
+        &ImportOptions {
+            keep_summary_rows: true,
+            ..ImportOptions::default()
+        },
+    )
+    .unwrap();
+    let (mut host, opened, _) = open(&original, &source.sheets, true);
+    let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+    let saved = append_and_save(&mut host, field, &json!("resident/0"));
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    assert!(saved.bytes.is_none(), "{wire}");
+    assert_eq!(wire["error"]["diagnostics"][0]["code"], code, "{wire}");
+}
+
+#[test]
+fn xlsx_overwrite_refuses_table_append_after_gap() {
+    let mut members = parts(&budget_with_table_without_totals());
+    let worksheet = std::str::from_utf8(&members[FIRST_SHEET])
+        .unwrap()
+        .replace("</sheetData>", r#"<row r="5"/></sheetData>"#);
+    members.insert(FIRST_SHEET.into(), worksheet.into_bytes());
+    let original = pack(members);
+    let source = import_xlsx(&original).unwrap();
+    let (mut host, opened, _) = open(&original, &source.sheets, false);
+    let field = &opened["metadata"]["sheets"][0]["columns"][1]["field_id"];
+    let saved = append_and_save(&mut host, field, &json!("resident/0"));
+    let wire: Value = serde_json::from_slice(&saved.reply).unwrap();
+    assert!(saved.bytes.is_none(), "{wire}");
+    assert_eq!(wire["error"]["code"], "xlsx_overwrite_refused", "{wire}");
+    assert_eq!(
+        wire["error"]["diagnostics"][0]["code"], "xlsx_source_table_append",
+        "{wire}"
     );
 }
 

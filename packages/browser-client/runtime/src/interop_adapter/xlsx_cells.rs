@@ -7,10 +7,36 @@ use super::{
     FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck, NumberFormatKind,
     OutputProfile, REL, Result, SourceCell, SourceSheet, SourceValue, SourceWorkbook, Xml,
     cell_reference, column_name, escape, escape_xstring, fail, finding, future_ooxml_formula,
-    grid_visibility, keep_cached_value, lookup_call, named_call, native_tables_compatibility,
-    output_style, top_level_colon, unsupported_formula_function, worksheet_path, xml_part,
+    grid_visibility, is_general_format, keep_cached_value, lookup_call, named_call,
+    native_tables_compatibility, output_style, top_level_colon, unsupported_formula_function,
+    worksheet_path, xml_part,
 };
 use crate::interop_document::{qualified_a1_range, vertical_a1_range};
+
+fn external_reference(formula: &str) -> bool {
+    formula.contains('[') && !local_table_sum(formula)
+}
+
+fn formula_needs_cache(raw: &str, source: &str) -> bool {
+    local_table_sum(raw) || unsupported_formula_function(source, true)
+}
+
+// A simple local table column can be retained as a cache without executing the formula.
+fn local_table_sum(formula: &str) -> bool {
+    let Some((function, argument)) = formula.split_once('(') else {
+        return false;
+    };
+    let Some((table, column)) = argument.strip_suffix("])").and_then(|s| s.split_once('[')) else {
+        return false;
+    };
+    function.eq_ignore_ascii_case("SUM")
+        && table.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+        && table
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'_' | b'.'))
+        && !column.is_empty()
+        && !column.contains(['[', ']', '@', '#', '\''])
+}
 
 fn formula_format_supported(format: NumberFormatKind, date_cache: bool) -> bool {
     matches!(
@@ -64,7 +90,7 @@ pub(super) fn inspect_formula(
             "TRUE()/FALSE() converted to Boolean",
             false,
         ));
-    } else if formula.text.contains('[')
+    } else if external_reference(&formula.text)
         || formula
             .text
             .as_bytes()
@@ -79,8 +105,10 @@ pub(super) fn inspect_formula(
             true,
         ));
         source.value = SourceValue::Empty;
-    } else if unsupported_formula_function(source.formula.as_deref().unwrap_or(&formula.text), true)
-    {
+    } else if formula_needs_cache(
+        &formula.text,
+        source.formula.as_deref().unwrap_or(&formula.text),
+    ) {
         keep_cached_value(
             &mut source.value,
             &mut source.formula,
@@ -217,7 +245,7 @@ pub(super) fn write_sheet_rows(
     xml: &mut String,
     sheet: &SourceSheet,
     profile: OutputProfile,
-    style_keys: &[String],
+    (style_keys, default_style): (&[String], usize),
     errors: Option<&CachedErrors>,
 ) -> Result<()> {
     let offset = sheet.layout.rows_above_header as usize;
@@ -234,7 +262,7 @@ pub(super) fn write_sheet_rows(
         if row == 0 || row as usize > offset {
             return fail("XLSX title row is outside the leading rows");
         }
-        write!(xml, "<row r=\"{row}\"><c r=\"A{row}\" s=\"0\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{text}</t></is></c></row>")
+        write!(xml, "<row r=\"{row}\"><c r=\"A{row}\" s=\"{default_style}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{text}</t></is></c></row>")
             .expect("worksheet XML sink is infallible");
     }
     let header = sheet
@@ -268,7 +296,7 @@ pub(super) fn write_sheet_rows(
             xml,
             row,
             (index, number),
-            (sheet, profile, style_keys),
+            (sheet, profile, (style_keys, default_style)),
             errors,
         )?;
         xml.push_str("</row>");
@@ -277,11 +305,28 @@ pub(super) fn write_sheet_rows(
     Ok(())
 }
 
+pub(crate) fn added_worksheet_xml(
+    sheet: &SourceSheet,
+    profile: OutputProfile,
+    errors: &CachedErrors,
+    general_style: usize,
+) -> Result<Vec<u8>> {
+    let mut xml = format!("<worksheet xmlns=\"{MAIN}\">");
+    grid_visibility::write_grid_columns(sheet, &mut xml)?;
+    write_sheet_rows(&mut xml, sheet, profile, (&[], general_style), Some(errors))?;
+    xml.push_str("</worksheet>");
+    Ok(xml.into_bytes())
+}
+
 fn write_sheet_cells(
     xml: &mut String,
     row: &[SourceCell],
     (index, number): (usize, usize),
-    (sheet, profile, style_keys): (&SourceSheet, OutputProfile, &[String]),
+    (sheet, profile, (style_keys, default_style)): (
+        &SourceSheet,
+        OutputProfile,
+        (&[String], usize),
+    ),
     errors: Option<&CachedErrors>,
 ) -> Result<()> {
     for (column, cell) in row.iter().enumerate() {
@@ -297,7 +342,7 @@ fn write_sheet_cells(
         let style = style_keys
             .iter()
             .position(|candidate| candidate == &key)
-            .unwrap_or(0);
+            .unwrap_or(default_style);
         let error = errors
             .and_then(|sheet| sheet.get(&(index, column)))
             .copied();
@@ -309,6 +354,134 @@ fn write_sheet_cells(
         .expect("worksheet XML sink is infallible");
     }
     Ok(())
+}
+
+/// Font, fill and border IDs of the workbook's Normal cell style.
+pub(crate) type NormalStyleIds = [u32; 3];
+
+const STYLE_ID_ATTRS: [&str; 3] = ["fontId", "fillId", "borderId"];
+
+/// The cell format for cells of an added worksheet, and the Normal style IDs when that
+/// format must first be appended to `cellXfs`.
+pub(crate) fn added_worksheet_style(
+    parts: &BTreeMap<String, Vec<u8>>,
+    working: bool,
+) -> Result<(usize, Option<NormalStyleIds>)> {
+    if !parts.contains_key("xl/styles.xml") {
+        return Ok((0, None));
+    }
+    let styles = xml_part(parts, "xl/styles.xml", "styleSheet", MAIN, working)?;
+    let Some(table) = styles.child("cellXfs") else {
+        return Ok((0, None));
+    };
+    let normal = normal_style_ids(&styles);
+    let formats: BTreeMap<_, _> = styles
+        .child("numFmts")
+        .into_iter()
+        .flat_map(|formats| formats.kids("numFmt"))
+        .filter_map(|fmt| {
+            Some((
+                fmt.attr("numFmtId")?.parse::<u32>().ok()?,
+                fmt.attr("formatCode")?,
+            ))
+        })
+        .collect();
+    let general = |id: u32| {
+        formats
+            .get(&id)
+            .map_or(id == 0, |code| is_general_format(code))
+    };
+    let xf_is_general = |xf: &Xml| {
+        xf.attr("numFmtId")
+            .unwrap_or("0")
+            .parse()
+            .is_ok_and(general)
+    };
+    if let Some(index) = table
+        .kids("xf")
+        .position(|xf| xf_is_general(xf) && xf_has_normal_formatting(xf, normal))
+    {
+        return Ok((index, None));
+    }
+    let count = table.kids("xf").count();
+    if count == 0 {
+        return Ok((0, None));
+    }
+    if count + custom_named_style_count(&styles) >= 65_430 {
+        return fail("The original XLSX has reached Excel's cell format limit.");
+    }
+    if table.children.len() != count
+        || styles.kids("cellXfs").count() != 1
+        || table
+            .attr("count")
+            .is_some_and(|value| value.parse() != Ok(count))
+        || !general(0)
+    {
+        return fail("The original XLSX style table cannot be extended safely.");
+    }
+    Ok((count, Some(normal)))
+}
+
+fn style_ids(xf: Option<&Xml>) -> NormalStyleIds {
+    STYLE_ID_ATTRS.map(|name| {
+        xf.and_then(|xf| xf.attr(name))
+            .and_then(|id| id.parse().ok())
+            .unwrap_or(0)
+    })
+}
+
+fn normal_style_ids(styles: &Xml) -> NormalStyleIds {
+    let normal_index = styles
+        .child("cellStyles")
+        .and_then(|named| {
+            named.kids("cellStyle").find(|style| {
+                style
+                    .attr("builtinId")
+                    .is_some_and(|id| id.parse::<u32>() == Ok(0))
+            })
+        })
+        .and_then(|style| style.attr("xfId")?.parse::<usize>().ok());
+    let normal = styles.child("cellStyleXfs").and_then(|xfs| {
+        normal_index
+            .and_then(|index| xfs.kids("xf").nth(index))
+            .or_else(|| xfs.kids("xf").next())
+    });
+    let mut ids = style_ids(normal);
+    if let Some(xf) = normal {
+        // In cellStyleXfs, omitted apply flags default to true.
+        for (id, flag) in ids
+            .iter_mut()
+            .zip(["applyFont", "applyFill", "applyBorder"])
+        {
+            if matches!(xf.attr(flag).map(str::trim), Some("0" | "false")) {
+                *id = 0;
+            }
+        }
+    }
+    ids
+}
+
+fn xf_has_normal_formatting(xf: &Xml, normal: NormalStyleIds) -> bool {
+    style_ids(Some(xf)) == normal
+        && xf.child("alignment").is_none()
+        && xf.child("protection").is_none()
+}
+
+fn custom_named_style_count(styles: &Xml) -> usize {
+    let builtins: std::collections::BTreeSet<usize> = styles
+        .child("cellStyles")
+        .into_iter()
+        .flat_map(|styles| styles.kids("cellStyle"))
+        .filter(|style| style.attr("builtinId").is_some())
+        .filter_map(|style| style.attr("xfId")?.parse().ok())
+        .collect();
+    styles
+        .child("cellStyleXfs")
+        .into_iter()
+        .flat_map(|styles| styles.kids("xf"))
+        .enumerate()
+        .filter(|(index, _)| !builtins.contains(index))
+        .count()
 }
 
 pub(crate) fn source_sheet_paths(

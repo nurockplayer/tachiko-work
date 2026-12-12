@@ -48,10 +48,11 @@ impl<V: ValueStore> Evaluation<'_, V> {
         } = operands;
         pending.push(key);
         for column in [key_column, result_column] {
-            if let Some((first, last)) = rows {
+            if let Some(rows) = rows {
                 references.extend(
-                    crate::range_aggregate::cells(self.document, column, first, last)
-                        .find(&is_failed),
+                    self.columns
+                        .finite_lookup_failed_reference(self.document, column, rows, &is_failed)
+                        .cloned(),
                 );
             } else {
                 references.extend(self.columns.entry(column).first_failed.iter().cloned());

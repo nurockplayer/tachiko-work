@@ -2,14 +2,20 @@
 use std::borrow::Cow;
 
 use serde::Deserialize;
+use tachiko_workspace_engine::{DisplayNameFailure, display_name_failures};
 
-use crate::interop_adapter::{ImportOptions, SourceWorkbook};
+use crate::interop_adapter::{
+    ImportOptions, SourceWorkbook, native_tables_caseless_key, native_tables_trim_worksheet_name,
+    st_xstring,
+};
 use crate::source_reuse::InspectedSource;
 use crate::{
     DesignerError, DesignerProfile, DesignerResponse, DesignerRuntime, ImportFieldType,
     ImportSelection, InteropMetadata, NativeBudgetExportPresentation,
-    NativeTrackerExportPresentation, import_workbook,
-    interop_document::import_admitted_workbook_working_size,
+    NativeTrackerExportPresentation,
+    interop_document::{
+        import_admitted_workbook_working_size, import_capacity_refusal, import_workbook_candidate,
+    },
 };
 
 mod mixed_xlsx;
@@ -98,6 +104,8 @@ pub(super) struct SpreadsheetImport {
     pub(super) format: SpreadsheetFormat,
     pub(super) csv_options: ImportOptions,
     pub(super) selection: ImportSelection,
+    worksheet_name: Option<String>,
+    source_filename: Option<String>,
     pub(super) occurrence_id: String,
     pub(super) install: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -107,7 +115,7 @@ pub(super) struct SpreadsheetImport {
 impl SpreadsheetImport {
     pub(super) fn candidate(
         &self,
-        workbook: SourceWorkbook,
+        mut workbook: SourceWorkbook,
     ) -> Result<(DesignerRuntime, DesignerResponse), DesignerError> {
         if self
             .selection
@@ -134,18 +142,35 @@ impl SpreadsheetImport {
             }
             return mixed_xlsx::admit(self, &workbook);
         }
-        self.admit(Cow::Owned(workbook), &self.selection)
+        let worksheet_name = match self.format {
+            SpreadsheetFormat::Csv => self.csv_worksheet_name(),
+            SpreadsheetFormat::Xlsx => None,
+        };
+        if let Some(name) = &worksheet_name {
+            workbook.sheets[0].name.clone_from(name);
+        }
+        self.admit(
+            Cow::Owned(workbook),
+            &self.selection,
+            worksheet_name.as_deref(),
+        )
     }
 
     fn admit(
         &self,
         workbook: Cow<'_, SourceWorkbook>,
         selection: &ImportSelection,
+        worksheet_name: Option<&str>,
     ) -> Result<(DesignerRuntime, DesignerResponse), DesignerError> {
         match self.profile {
             None => {
-                let (candidate, opened) =
-                    import_workbook(&workbook, selection, &self.occurrence_id)?;
+                let (candidate, opened) = import_workbook_candidate(
+                    &workbook,
+                    selection,
+                    &self.occurrence_id,
+                    worksheet_name,
+                )
+                .map_err(import_capacity_refusal)?;
                 Ok((candidate, DesignerResponse::Imported(Box::new(opened))))
             }
             Some(DesignerProfile::WorkingSize) => {
@@ -153,6 +178,7 @@ impl SpreadsheetImport {
                     workbook,
                     selection,
                     &self.occurrence_id,
+                    worksheet_name,
                 )?;
                 Ok((
                     candidate,
@@ -203,5 +229,36 @@ impl SpreadsheetImport {
             || read(self.format, &self.csv_options, working),
             |workbook| Ok(*workbook),
         )
+    }
+
+    fn csv_worksheet_name(&self) -> Option<String> {
+        let name = self.worksheet_name.as_deref().or_else(|| {
+            self.source_filename
+                .as_deref()
+                .map(|filename| filename.rsplit_once('.').map_or(filename, |(stem, _)| stem))
+        })?;
+        let mut units = 0;
+        let cleaned: String = native_tables_trim_worksheet_name(name)
+            .chars()
+            .map(|c| {
+                if matches!(
+                    c,
+                    ':' | '\\' | '/' | '?' | '*' | '[' | ']' | '\u{fffe}' | '\u{ffff}'
+                ) || display_name_failures(c.encode_utf8(&mut [0; 4]))
+                    .contains(&DisplayNameFailure::ForbiddenScalar)
+                {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .take_while(|c| {
+                units += c.len_utf16();
+                units <= 31
+            })
+            .collect();
+        let name = native_tables_trim_worksheet_name(&cleaned);
+        (!name.is_empty() && native_tables_caseless_key(name) != "history" && !st_xstring(name))
+            .then(|| name.to_owned())
     }
 }
