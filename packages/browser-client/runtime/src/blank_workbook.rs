@@ -106,18 +106,18 @@ impl DesignerRuntime {
         check_dimensions(self.profile, collection, last_row, last_column)?;
         let snapshot = self.session.export_snapshot();
         let document = snapshot.document();
-        let schema_id = SchemaId::from(spec.summary.id.clone());
-        let schema = &document.schemas[&schema_id];
+        let schema = &document.schemas[&SchemaId::from(spec.summary.id.clone())];
         let mut allocation =
             self.allocate_paste_positions(&spec, document, last_row, last_column)?;
         let fields = paste_fields(&spec, schema, &allocation.columns);
-        let mut plan = PasteCellPlan::default();
-        let row_count = spec.entities.len();
+        let mut plan = PasteCellPlan {
+            typed_edit,
+            ..PasteCellPlan::default()
+        };
         let command_context = PasteCommandContext {
             document,
             schema,
             spec: &spec,
-            typed_edit,
         };
         let context = PasteRowsContext {
             command_context,
@@ -130,7 +130,7 @@ impl DesignerRuntime {
             command_context,
             &allocation.columns,
             allocation.rows,
-            row_count,
+            spec.entities.len(),
         )?;
         let publication = self.record_input_edit(
             expected,
@@ -301,7 +301,6 @@ struct PasteCommandContext<'a> {
     document: &'a crate::Document,
     schema: &'a crate::Schema,
     spec: &'a crate::CollectionSpec,
-    typed_edit: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -323,6 +322,7 @@ struct PasteCellPlan {
     added_values: BTreeMap<crate::FieldId, BTreeMap<crate::EntityId, crate::Value>>,
     displays: Vec<auto_input::CellDisplay>,
     formulas: Vec<(FieldRef, String)>,
+    typed_edit: bool,
 }
 
 impl PasteCellPlan {
@@ -423,7 +423,7 @@ impl PasteCellPlan {
         existing_row_count: usize,
     ) -> Result<PasteCommands, DesignerError> {
         let formula_commands =
-            positional_formula_commands(context, added, &new_rows, self.formulas)?;
+            positional_formula_commands(context, added, &new_rows, self.formulas, self.typed_edit)?;
         let (document, schema) = (context.document, context.schema);
         let schema_id = &schema.id;
         let mut forward = Vec::new();
@@ -599,6 +599,7 @@ fn positional_formula_commands(
     added: &[FieldDefinition],
     new_rows: &[crate::Entity],
     formulas: Vec<(FieldRef, String)>,
+    typed_edit: bool,
 ) -> Result<Vec<(FieldRef, Vec<SemanticCommand>)>, DesignerError> {
     if formulas.is_empty() {
         return Ok(Vec::new());
@@ -632,13 +633,8 @@ fn positional_formula_commands(
     formulas
         .into_iter()
         .map(|(target, source)| {
-            let commands = positional_formula(
-                &candidate,
-                &target,
-                grid.as_ref(),
-                &source,
-                context.typed_edit,
-            )?;
+            let commands =
+                positional_formula(&candidate, &target, grid.as_ref(), &source, typed_edit)?;
             Ok((target, commands))
         })
         .collect()
