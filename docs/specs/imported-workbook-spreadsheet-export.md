@@ -294,7 +294,8 @@ stored as a same-row reference, while a `$`-row or other-row reference
 stays a fixed identity.
 
 `translateA1Formula({expectedRevision, collectionId, rowEntityId, targetFieldId,
-text, geometry})` returns `{revision, source, notes}`. Text has no leading `=`.
+text, geometry})` returns `{revision, source, notes, origin}` with `origin`
+set to `"generated"`. Text has no leading `=`.
 The ordinary worker/WASM/host request is `translate_a1_formula`; its fields
 use snake_case, and its success response is `a1_translation`.
 
@@ -311,6 +312,9 @@ must be representable; zero is accepted only for a headerless schema.
 `renderA1Formula({expectedRevision, collectionId, rowEntityId, targetFieldId,
 geometry})` (wire `render_a1_formula`) renders the stored formula using the same
 geometry and returns `a1_translation` with A1 text in `source` and empty `notes`.
+`origin` is `"authored"` when `source` is the stored authored text and
+`"generated"` when the runtime renders the semantic formula, including when
+stored text no longer matches the formula in the supplied geometry.
 It is read-only and revision-pinned. Same-row references render relatively;
 legacy fixed identities render with an absolute row and relative column, matching
 their sideways-copy behavior. Stored column anchors render with `$` before the

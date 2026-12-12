@@ -123,11 +123,34 @@ impl A1RefusalCode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum A1SourceOrigin {
+    Authored,
+    Generated,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct A1Translation {
     pub revision: String,
     pub source: String,
     pub notes: Vec<A1TranslationNote>,
+    pub origin: A1SourceOrigin,
+}
+
+impl A1Translation {
+    fn from_generated_source(
+        revision: String,
+        source: String,
+        notes: Vec<A1TranslationNote>,
+    ) -> Self {
+        Self {
+            revision,
+            source,
+            notes,
+            origin: A1SourceOrigin::Generated,
+        }
+    }
 }
 
 pub(super) fn refusal(code: A1RefusalCode) -> DesignerError {
@@ -526,16 +549,17 @@ impl DesignerRuntime {
                 revision: self.current_revision().to_owned(),
                 source: source.to_owned(),
                 notes: Vec::new(),
+                origin: A1SourceOrigin::Authored,
             });
         }
         let (addresses, columns) = render_grid(document, &current, &input.geometry.sheets)?;
         let source = render_expression(expression, &target, &addresses, &columns)
             .map_err(|_| refusal(A1RefusalCode::OutOfBounds))?;
-        Ok(A1Translation {
-            revision: self.current_revision().to_owned(),
+        Ok(A1Translation::from_generated_source(
+            self.current_revision().to_owned(),
             source,
-            notes: Vec::new(),
-        })
+            Vec::new(),
+        ))
     }
 
     /// Translate explicit grid coordinates without changing the resident occurrence.
@@ -570,11 +594,11 @@ impl DesignerRuntime {
         {
             let source = project_expression(document, &target, expression)
                 .map_err(|_| refusal(FormulaSyntax))?;
-            return Ok(A1Translation {
-                revision: input.expected_revision.clone(),
+            return Ok(A1Translation::from_generated_source(
+                input.expected_revision.clone(),
                 source,
-                notes: Vec::new(),
-            });
+                Vec::new(),
+            ));
         }
         let locator = TranslationErrorLocator {
             document,
@@ -663,11 +687,11 @@ impl DesignerRuntime {
                     == "field_constraint_violation" => {}
             Err(error) => return Err(locate(error)),
         }
-        Ok(A1Translation {
-            revision: self.current_revision().to_owned(),
+        Ok(A1Translation::from_generated_source(
+            self.current_revision().to_owned(),
             source,
-            notes: geometry.notes.into_iter().collect(),
-        })
+            geometry.notes.into_iter().collect(),
+        ))
     }
 }
 

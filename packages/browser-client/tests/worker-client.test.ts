@@ -357,7 +357,7 @@ describe("A1 translation transport", () => {
     const { WorkerDesignerClient } = await import("../src/runtime/worker-client.ts");
     let receive: ((event: MessageEvent) => void) | undefined;
     const requests: unknown[] = [];
-    const rendered = {revision: "resident/0", source: "$A$1", notes: []};
+    const rendered = {revision: "resident/0", source: "$A$1", notes: [], origin: "generated"};
     const published = {base_revision: "resident/0", resulting_revision: "resident/1"};
     const worker = {
       addEventListener: (type: string, callback: (event: MessageEvent) => void) => { if (type === "message") receive = callback; },
@@ -390,7 +390,7 @@ describe("A1 translation transport", () => {
         expect(request.request.type).toBe("translate_a1_formula");
         expect(request.request.geometry).toEqual({header_row: 1, rows: ["r1", "r2", "r3"], columns: ["name", "qty", "price", "total"]});
         const reply = request.request.text === "B3*C3"
-          ? {status: "ok", response: {type: "a1_translation", payload: {revision: "resident/0", source: "[.qty]*[.price]", notes: []}}}
+          ? {status: "ok", response: {type: "a1_translation", payload: {revision: "resident/0", source: "[.qty]*[.price]", notes: [], origin: "generated"}}}
           : {status: "error", error: {code: "unsupported_range", message: "Unsupported range", current_revision: "resident/0", diagnostics: [], span: {start: 0, end: 10}}};
         receive?.({data: {id: request.id, ...reply}} as MessageEvent);
       },
@@ -398,7 +398,7 @@ describe("A1 translation transport", () => {
     const client = new WorkerDesignerClient(() => worker);
     const input = {expectedRevision: "resident/0", collectionId: "Items", rowEntityId: "r2", targetFieldId: "total",
       geometry: {headerRow: 1, rows: ["r1", "r2", "r3"], columns: ["name", "qty", "price", "total"]}};
-    await expect(client.translateA1Formula({...input, text: "B3*C3"})).resolves.toEqual({revision: "resident/0", source: "[.qty]*[.price]", notes: []});
+    await expect(client.translateA1Formula({...input, text: "B3*C3"})).resolves.toEqual({revision: "resident/0", source: "[.qty]*[.price]", notes: [], origin: "generated"});
     await expect(client.translateA1Formula({...input, text: "SUM(B2:B3)"})).rejects.toMatchObject({failure: {code: "unsupported_range", span: {start: 0, end: 10}}});
   });
 });
