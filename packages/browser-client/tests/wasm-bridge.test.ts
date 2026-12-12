@@ -181,7 +181,7 @@ describe("A1 translation WASM wire transport", () => {
       row_entity_id: "r2", target_field_id: "total", text,
       geometry: {header_row: 1, rows: ["r1", "r2", "r3"], columns: ["name", "qty", "price", "total"]}};
     const reply = text === "B3*C3"
-      ? {status: "ok", response: {type: "a1_translation", payload: {revision: "resident/0", source: "[.qty]*[.price]", notes: []}}}
+      ? {status: "ok", response: {type: "a1_translation", payload: {revision: "resident/0", source: "[.qty]*[.price]", notes: [], origin: "generated"}}}
       : {status: "error", error: {code: "unsupported_range", message: "Unsupported range", current_revision: "resident/0", diagnostics: [], span: {start: 0, end: 10}}};
     const encoded = new TextEncoder().encode(JSON.stringify(reply));
     let length = 0;

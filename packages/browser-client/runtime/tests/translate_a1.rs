@@ -360,6 +360,88 @@ fn headerless_cross_sheet_a1_starts_at_row_one() {
     let rendered = call(&mut runtime, &input);
     assert_eq!(rendered["status"], "ok", "{rendered}");
     assert_eq!(rendered["response"]["payload"]["source"], "'Other'!$A$1");
+    assert_eq!(rendered["response"]["payload"]["origin"], "generated");
+}
+
+#[test]
+fn blank_workbook_render_reports_authored_origin_through_history_and_column_move() {
+    let mut runtime = None;
+    call_ok(
+        &mut runtime,
+        json!({"type": "new_blank_workbook", "profile": "working_size",
+            "occurrence_id": "00000000-0000-4000-8000-000000000937"}),
+    );
+    for (column, input) in [(1, "5"), (2, "=A1*2")] {
+        call_ok(
+            &mut runtime,
+            json!({"type": "write_cell_at", "collection": "sheet", "row": 1, "column": column,
+                "input": {"kind": "auto", "input": input}}),
+        );
+    }
+    let table = call_ok(
+        &mut runtime,
+        json!({"type": "query_table_window", "collection": "sheet", "start": 0, "count": 1}),
+    );
+    let row = &table["rows"][0]["id"];
+    let a = &table["columns"][0]["id"];
+    let b = &table["columns"][1]["id"];
+    let geometry = json!({"header_row": 0, "rows": [row], "columns": [a, b]});
+    let update = |runtime: &mut _, text: &str| {
+        let translated = call_ok(
+            runtime,
+            json!({
+                "type": "translate_a1_formula", "collection_id": "sheet", "row_entity_id": row,
+                "target_field_id": b, "text": text.strip_prefix('=').unwrap(), "geometry": geometry,
+            }),
+        );
+        call_ok(
+            runtime,
+            json!({
+                "type": "formula_update", "target": {"entity": row, "field": b},
+                "source": translated["source"], "authored": {"text": text, "geometry": geometry},
+            }),
+        );
+    };
+    let render = |runtime: &mut _, geometry: &Json| {
+        call_ok(
+            runtime,
+            json!({
+                "type": "render_a1_formula", "collection_id": "sheet", "row_entity_id": row,
+                "target_field_id": b, "geometry": geometry,
+            }),
+        )
+    };
+    let original = render(&mut runtime, &geometry);
+    update(&mut runtime, "=A1*3");
+    call_ok(&mut runtime, json!({"type": "undo"}));
+    let undone = render(&mut runtime, &geometry);
+    call_ok(&mut runtime, json!({"type": "redo"}));
+    let redone = render(&mut runtime, &geometry);
+    call_ok(
+        &mut runtime,
+        json!({"type": "move_column", "collection": "sheet", "field": a, "to_index": 1}),
+    );
+    let moved = render(
+        &mut runtime,
+        &json!({"header_row": 0, "rows": [row], "columns": [b, a]}),
+    );
+    assert_eq!(original["source"], "A1*2");
+    assert_eq!(undone["source"], "A1*2");
+    assert_eq!(redone["source"], "A1*3");
+    assert_eq!(moved["source"], "B1*3");
+    assert_eq!(
+        [original, undone, redone, moved].map(|payload| payload["origin"].clone()),
+        ["authored", "authored", "authored", "generated"].map(Json::from),
+    );
+}
+
+fn call_ok(runtime: &mut Option<DesignerRuntime>, mut request: Json) -> Json {
+    if let Some(current) = runtime.as_ref() {
+        request["expected_revision"] = current.observe_occurrence().revision.into();
+    }
+    let reply = call(runtime, &request);
+    assert_eq!(reply["status"], "ok", "{request}: {reply}");
+    reply["response"]["payload"].clone()
 }
 
 fn request(text: &str) -> Json {

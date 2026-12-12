@@ -21,8 +21,8 @@ mod translate_a1;
 mod window_totals;
 mod working_admission;
 pub use translate_a1::{
-    A1GeometryInput, A1RefusalCode, A1SheetGeometry, A1TokenSpan, A1Translation, A1TranslationNote,
-    AuthoredFormulaInput, RenderA1FormulaInput, TranslateA1FormulaInput,
+    A1GeometryInput, A1RefusalCode, A1SheetGeometry, A1SourceOrigin, A1TokenSpan, A1Translation,
+    A1TranslationNote, AuthoredFormulaInput, RenderA1FormulaInput, TranslateA1FormulaInput,
 };
 
 mod capacity;

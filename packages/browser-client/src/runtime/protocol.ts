@@ -728,7 +728,7 @@ export type A1TranslationNote = "relative_copy_semantics_changed" | "range_track
 export type A1RefusalCode = "unknown_sheet" | "out_of_bounds" | "header_reference" | "unsupported_range"
   | "unsupported_criterion" | "unsupported_function" | "unsupported_operator" | "formula_syntax"
   | "formula_type_mismatch" | "formula_cycle" | "invalid_geometry" | "stale_revision" | "authored_formula_mismatch";
-export type A1Translation = {revision: string; source: string; notes: A1TranslationNote[]};
+export type A1Translation = {revision: string; source: string; notes: A1TranslationNote[]; origin: "authored" | "generated"};
 
 export type DesignerRequest =
   | {type: "render_a1_formula"; expected_revision: string; collection_id: string; row_entity_id: string; target_field_id: string; geometry: A1WireGeometry}

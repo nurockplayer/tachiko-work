@@ -4,6 +4,7 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Report whether `render_a1_formula` returned stored authored A1 text or generated A1 text (tachiko-sheet#693).
 - Report a merge v2 positional-order conflict when separate schema and rank edits move a row into an edited formula's finite lookup span (#1354).
 - Copy formulas into existing Auto cells, including text references, cross-sheet references, and XLOOKUP (#1353).
 - Use workbook defaults for font, fill, and border disabled by Normal on worksheets added during XLSX Save in place (#1363).
