@@ -7,11 +7,11 @@ use tachiko_formula_engine::CellFailureCode;
 use tachiko_workspace_engine::FieldType;
 
 use super::{
-    FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck, NumberFormatKind,
-    OutputProfile, REL, Result, SourceCell, SourceSheet, SourceValue, SourceWorkbook, Xml,
-    cell_reference, column_name, escape, escape_xstring, fail, finding, future_ooxml_formula,
-    grid_visibility, is_general_format, keep_cached_value, lookup_call, named_call,
-    native_tables_compatibility, output_style, same_plain_tree, top_level_colon,
+    CellStyle, FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck,
+    NumberFormatKind, OutputProfile, REL, Result, SourceCell, SourceSheet, SourceValue,
+    SourceWorkbook, Xml, cell_reference, column_name, escape, escape_xstring, fail, finding,
+    future_ooxml_formula, grid_visibility, is_general_format, keep_cached_value, lookup_call,
+    named_call, native_tables_compatibility, output_style, same_plain_tree, top_level_colon,
     unsupported_formula_function, worksheet_path, xml_part,
 };
 use crate::interop_document::{qualified_a1_range, vertical_a1_range};
@@ -244,11 +244,41 @@ fn scalar(cell: &SourceCell, profile: OutputProfile, formula: String) -> (&'stat
     }
 }
 
+pub(crate) const DEFAULT_STYLE_INDEX: usize = 0;
+
+pub(crate) fn output_styles(workbook: &SourceWorkbook, profile: OutputProfile) -> Vec<CellStyle> {
+    let mut styles = vec![CellStyle::default()];
+    let rows = workbook
+        .sheets
+        .iter()
+        .filter(|_| profile != OutputProfile::TextCapacity)
+        .flat_map(|sheet| sheet.rows.iter().map(move |row| (sheet, row)));
+    for (sheet, row) in rows {
+        for (column, cell) in row.iter().enumerate() {
+            let style = output_style(sheet, column, cell);
+            if !styles.contains(&style) {
+                styles.push(style);
+            }
+        }
+    }
+    styles
+}
+
+pub(crate) fn resolved_style_index(
+    style: &CellStyle,
+    (styles, default_style): (&[CellStyle], usize),
+) -> usize {
+    styles
+        .iter()
+        .position(|candidate| candidate == style)
+        .unwrap_or(default_style)
+}
+
 pub(super) fn write_sheet_rows(
     xml: &mut String,
     sheet: &SourceSheet,
     profile: OutputProfile,
-    (style_keys, default_style): (&[String], usize),
+    (styles, default_style): (&[CellStyle], usize),
     errors: Option<&CachedErrors>,
 ) -> Result<()> {
     let offset = sheet.layout.rows_above_header as usize;
@@ -299,9 +329,9 @@ pub(super) fn write_sheet_rows(
             xml,
             row,
             (index, number),
-            (sheet, profile, (style_keys, default_style)),
+            (sheet, profile, (styles, default_style)),
             errors,
-        )?;
+        );
         xml.push_str("</row>");
     }
     xml.push_str("</sheetData>");
@@ -325,27 +355,12 @@ fn write_sheet_cells(
     xml: &mut String,
     row: &[SourceCell],
     (index, number): (usize, usize),
-    (sheet, profile, (style_keys, default_style)): (
-        &SourceSheet,
-        OutputProfile,
-        (&[String], usize),
-    ),
+    (sheet, profile, styles): (&SourceSheet, OutputProfile, (&[CellStyle], usize)),
     errors: Option<&CachedErrors>,
-) -> Result<()> {
+) {
     for (column, cell) in row.iter().enumerate() {
         let address = format!("{}{number}", column_name(column));
-        let key = serde_json::to_string(&output_style(
-            cell,
-            sheet
-                .columns
-                .get(column)
-                .and_then(|column| column.number_format.as_ref()),
-        ))
-        .map_err(|error| InteropError::Invalid(error.to_string()))?;
-        let style = style_keys
-            .iter()
-            .position(|candidate| candidate == &key)
-            .unwrap_or(default_style);
+        let style = resolved_style_index(&output_style(sheet, column, cell), styles);
         let error = errors
             .and_then(|sheet| sheet.get(&(index, column)))
             .copied();
@@ -356,7 +371,6 @@ fn write_sheet_cells(
         )
         .expect("worksheet XML sink is infallible");
     }
-    Ok(())
 }
 
 /// Font, fill and border IDs of the workbook's Normal cell style.

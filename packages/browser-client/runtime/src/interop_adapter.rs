@@ -1086,13 +1086,7 @@ pub(crate) fn validate_xlsx_compatibility(
                     NativeTablesCheck::Style(cell),
                     &format!("{location}/style"),
                 )?;
-                let style = output_style(
-                    cell,
-                    sheet
-                        .columns
-                        .get(column)
-                        .and_then(|column| column.number_format.as_ref()),
-                );
+                let style = output_style(sheet, column, cell);
                 if !styles.contains(&style) {
                     styles.push(style);
                 }
@@ -5721,11 +5715,12 @@ fn xml_text_valid(text: &str) -> bool {
         (c < ' ' && !matches!(c, '\t' | '\n' | '\r')) || matches!(c, '\u{fffe}' | '\u{ffff}')
     })
 }
-fn output_style(
-    cell: &SourceCell,
-    column_format: Option<&tachiko_workspace_engine::NumberFormat>,
-) -> CellStyle {
+pub(crate) fn output_style(sheet: &SourceSheet, column: usize, cell: &SourceCell) -> CellStyle {
     let mut style = cell.style.clone();
+    let column_format = sheet
+        .columns
+        .get(column)
+        .and_then(|column| column.number_format.as_ref());
     if let Some(format) = column_format.filter(|_| style.number_format.is_none()) {
         style.number_format = Some(crate::interop_number_format::to_excel(format));
     }
@@ -5760,33 +5755,7 @@ pub(crate) fn export_xlsx_for_profile<'a>(
         })?;
     }
     validate_output_for_profile(workbook, profile)?;
-    let mut style_keys = vec![
-        serde_json::to_string(&CellStyle::default())
-            .map_err(|e| InteropError::Invalid(e.to_string()))?,
-    ];
-    let mut styles = vec![CellStyle::default()];
-    for s in workbook
-        .sheets
-        .iter()
-        .filter(|_| profile != OutputProfile::TextCapacity)
-    {
-        for row in &s.rows {
-            for (column, c) in row.iter().enumerate() {
-                let style = output_style(
-                    c,
-                    s.columns
-                        .get(column)
-                        .and_then(|column| column.number_format.as_ref()),
-                );
-                let key = serde_json::to_string(&style)
-                    .map_err(|e| InteropError::Invalid(e.to_string()))?;
-                if !style_keys.contains(&key) {
-                    style_keys.push(key);
-                    styles.push(style);
-                }
-            }
-        }
-    }
+    let styles = xlsx_cells::output_styles(workbook, profile);
     let mut fonts = String::new();
     let mut fills = String::from(
         "<fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>",
@@ -5873,7 +5842,13 @@ pub(crate) fn export_xlsx_for_profile<'a>(
         }
         let mut xml = format!("<worksheet xmlns=\"{MAIN}\">");
         write_grid_columns(s, &mut xml)?;
-        xlsx_cells::write_sheet_rows(&mut xml, s, profile, (&style_keys, 0), errors.get(index))?;
+        xlsx_cells::write_sheet_rows(
+            &mut xml,
+            s,
+            profile,
+            (&styles, xlsx_cells::DEFAULT_STYLE_INDEX),
+            errors.get(index),
+        )?;
         xml.push_str("</worksheet>");
         parts.insert(format!("xl/worksheets/sheet{n}.xml"), xml);
     }

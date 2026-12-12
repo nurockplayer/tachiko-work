@@ -2,8 +2,9 @@
 //! This does not render formats or select a sign/conditional section.
 
 use crate::interop_adapter::{
-    FidelityCategory, FidelityFinding, SourceCell, SourceSheet, SourceValue, SourceWorkbook,
-    column_name,
+    CellStyle, FidelityCategory, FidelityFinding, OutputProfile, SourceCell, SourceSheet,
+    SourceValue, SourceWorkbook, column_name, output_style,
+    xlsx_cells::{DEFAULT_STYLE_INDEX, output_styles, resolved_style_index},
 };
 use std::collections::BTreeMap;
 
@@ -253,15 +254,21 @@ pub(crate) fn to_excel(format: &NumberFormat) -> String {
 /// Excel's default 1900 date system shows `#####` for a negative time. The
 /// exported value and elapsed format are unchanged, so this only discloses it.
 /// One finding per workbook keeps the receipt bounded however many sheets,
-/// columns or cells are affected. Generated footer cells are written with the
-/// column format.
-pub(crate) fn negative_elapsed_findings(workbook: &SourceWorkbook) -> Vec<FidelityFinding> {
+/// columns or cells are affected.
+pub(crate) fn negative_elapsed_findings(
+    workbook: &SourceWorkbook,
+    profile: OutputProfile,
+) -> Vec<FidelityFinding> {
+    let styles = workbook
+        .sheets
+        .iter()
+        .any(|sheet| !sheet.layout.export_footer.is_empty())
+        .then(|| output_styles(workbook, profile));
     let (mut first, mut cells, mut columns) = (None, 0, 0);
     for sheet in &workbook.sheets {
         let first_row = sheet.layout.rows_above_header as usize + usize::from(sheet.has_header) + 1;
-        let rows = sheet.rows.iter().map(Vec::as_slice);
-        let rows = rows.chain(std::iter::once(sheet.layout.export_footer.as_slice()));
-        for (column, (row, count)) in negative_elapsed_columns(sheet, rows, first_row) {
+        for (column, (row, count)) in negative_elapsed_columns(sheet, first_row, styles.as_deref())
+        {
             first.get_or_insert_with(|| format!("{}!{}{row}", sheet.name, column_name(column)));
             (cells, columns) = (cells + count, columns + 1);
         }
@@ -276,36 +283,50 @@ pub(crate) fn negative_elapsed_findings(workbook: &SourceWorkbook) -> Vec<Fideli
 }
 
 /// Per column: the first affected row and how many cells are affected.
-fn negative_elapsed_columns<'a>(
+fn negative_elapsed_columns(
     sheet: &SourceSheet,
-    rows: impl Iterator<Item = &'a [SourceCell]>,
     first_row: usize,
+    styles: Option<&[CellStyle]>,
 ) -> BTreeMap<usize, (usize, usize)> {
     let mut columns = BTreeMap::new();
+    let rows = sheet
+        .rows
+        .iter()
+        .map(Vec::as_slice)
+        .chain(std::iter::once(sheet.layout.export_footer.as_slice()));
     let cells = rows.enumerate().flat_map(|(offset, cells)| {
         cells
             .iter()
             .enumerate()
             .map(move |(column, cell)| (offset, column, cell))
     });
-    for (offset, column, _) in
-        cells.filter(|(_, column, cell)| is_negative_elapsed(sheet, *column, cell))
-    {
-        columns.entry(column).or_insert((first_row + offset, 0)).1 += 1;
+    for (offset, column, cell) in cells {
+        let footer_styles = styles.filter(|_| offset == sheet.rows.len());
+        if is_negative_elapsed(sheet, column, cell, footer_styles) {
+            columns.entry(column).or_insert((first_row + offset, 0)).1 += 1;
+        }
     }
     columns
 }
 
-fn is_negative_elapsed(sheet: &SourceSheet, column: usize, cell: &SourceCell) -> bool {
-    let format = cell.style.number_format.clone().or_else(|| {
-        let format = sheet.columns.get(column)?.number_format.as_ref()?;
-        Some(to_excel(format))
+fn is_negative_elapsed(
+    sheet: &SourceSheet,
+    column: usize,
+    cell: &SourceCell,
+    footer_styles: Option<&[CellStyle]>,
+) -> bool {
+    if !matches!(cell.value, SourceValue::Number { value } if value < 0.0) {
+        return false;
+    }
+    let candidate = output_style(sheet, column, cell);
+    let style = footer_styles.map_or(&candidate, |styles| {
+        &styles[resolved_style_index(&candidate, (styles, DEFAULT_STYLE_INDEX))]
     });
-    matches!(cell.value, SourceValue::Number { value } if value < 0.0)
-        && format
-            .as_deref()
-            .and_then(time_pattern)
-            .is_some_and(TimeFormatPattern::is_elapsed)
+    style
+        .number_format
+        .as_deref()
+        .and_then(time_pattern)
+        .is_some_and(TimeFormatPattern::is_elapsed)
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]

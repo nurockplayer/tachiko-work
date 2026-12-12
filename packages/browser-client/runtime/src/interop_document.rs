@@ -5,8 +5,8 @@ use super::{
     DesignerError, DesignerRuntime, FieldProjection, FieldTarget, HistoryAction, HistoryEntry,
     ScalarEditInput, StoredValueProjection,
 };
-use crate::capacity::SessionProfile;
 use crate::interop_adapter::xlsx_cells::CachedErrors;
+use crate::{capacity::SessionProfile, interop_number_format::negative_elapsed_findings};
 mod added_xlsx;
 mod formula_cells;
 mod source_cells;
@@ -3913,7 +3913,7 @@ impl DesignerRuntime {
             ImportedOutput::Xlsx => {
                 super::interop_adapter::validate_xlsx_compatibility(&workbook)
                     .map_err(|finding| DesignerError::ImportedSpreadsheetExport { finding })?;
-                let time = super::interop_number_format::negative_elapsed_findings(&workbook);
+                let time = negative_elapsed_findings(&workbook, profile);
                 let found = super::interop_adapter::native_tables_xlsx_number_findings(&workbook);
                 workbook.ledger.extend(found.into_iter().chain(time));
             }
