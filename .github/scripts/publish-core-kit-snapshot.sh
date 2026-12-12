@@ -22,7 +22,7 @@ tag_commit() {
 }
 
 verify_release() {
-  local draft="$1" id download asset asset_id
+  local draft="$1" retry_attestation="${2:-false}" id download asset asset_id
   jq -e --arg tag "$tag" --arg archive "$archive" --arg sidecar "$sidecar" \
     --argjson draft "$draft" '
       .tag_name == $tag and .prerelease == true and .draft == $draft and .immutable == ($draft | not)
@@ -38,9 +38,32 @@ verify_release() {
     asset_id="$(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | .id' <<< "$release")"
     gh api -H 'Accept: application/octet-stream' "$repo/releases/assets/$asset_id" > "$download/$asset"
     if [[ -n "${output:-}" ]]; then cmp "$download/$asset" "$output/$asset"; fi
-    if [[ "$draft" == false ]]; then gh release verify-asset "$tag" "$download/$asset" --repo "$GITHUB_REPOSITORY"; fi
+    if [[ "$draft" == false ]]; then
+      if [[ "$retry_attestation" == true ]]; then
+        verify_published_asset "$tag" "$download/$asset"
+      else
+        gh release verify-asset "$tag" "$download/$asset" --repo "$GITHUB_REPOSITORY"
+      fi
+    fi
   done
   python3 "$scripts/core-kit-archive.py" verify "$download/$archive" "$sha"
+}
+
+verify_published_asset() {
+  local tag="$1" asset="$2" attempt output
+  local -a delays=(2 4 8 16 20 20 20)
+  for attempt in {0..7}; do
+    if output="$(gh release verify-asset "$tag" "$asset" --repo "$GITHUB_REPOSITORY" 2>&1)"; then
+      printf '%s\n' "$output"
+      return 0
+    fi
+    if [[ "$output" != *"no attestations found for tag $tag"* ]] || (( attempt == 7 )); then
+      printf '%s\n' "$output" >&2
+      return 1
+    fi
+    printf '%s\n' "$output" >&2
+    sleep "${delays[$attempt]}"
+  done
 }
 
 scratch="$(mktemp -d)"
@@ -104,5 +127,5 @@ verify_release true
 # This is the sole publication call. The operator verifies the repository has
 # immutable releases enabled before dispatch (the job token has no admin read).
 release="$(gh api -X PATCH "$repo/releases/$id" -F draft=false -F prerelease=true -f make_latest=false)"
-verify_release false
+verify_release false true
 echo "Published immutable snapshot: $tag"
