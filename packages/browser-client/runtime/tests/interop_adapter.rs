@@ -608,7 +608,6 @@ fn corpus23_one_cell_named_range_with_parenthesized_percent_keeps_the_cache() {
     }));
 }
 
-
 fn assert_percent_case_keeps_cache(name: &str, formula: &str) {
     let bytes = reviewed_names_fixture(
         &[
@@ -666,7 +665,11 @@ fn corpus23_quoted_sheet_name_punctuation_does_not_hide_a_live_name() {
     let source = import_xlsx(&bytes).unwrap();
     let selection = ImportSelection {
         column_types: vec![
-            vec![ImportFieldType::Text, ImportFieldType::Number, ImportFieldType::Number],
+            vec![
+                ImportFieldType::Text,
+                ImportFieldType::Number,
+                ImportFieldType::Number,
+            ],
             vec![ImportFieldType::Text, ImportFieldType::Number],
             vec![ImportFieldType::Text, ImportFieldType::Number],
         ],
