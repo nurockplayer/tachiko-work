@@ -1106,6 +1106,72 @@ fn working_size_plain_tracker_grows_to_twenty_thousand_and_exports() {
 }
 
 #[test]
+fn working_size_plain_native_table_exports_all_rows() {
+    let count = 12_000;
+    let mut document = tracker_document_with_rows(count);
+    document
+        .entities
+        .get_mut(&EntityId::from("row-00000"))
+        .unwrap()
+        .fields
+        .insert(
+            FieldId::from("estimate"),
+            StoredValue::Number(Number::new(1.0).unwrap()),
+        );
+    let runtime = crate::DesignerRuntime::from_document_working_size(document, OCCURRENCE).unwrap();
+    let results = [true, false].map(|csv| {
+        crate::native_tables_export::encode_native_tables_spreadsheet(
+            &runtime,
+            "resident/0",
+            "tracker",
+            csv,
+        )
+        .map(|(_, bytes)| bytes)
+    });
+    assert!(
+        results.iter().all(Result::is_ok),
+        "CSV: {:?}; XLSX: {:?}",
+        results[0].as_ref().err(),
+        results[1].as_ref().err()
+    );
+    let [csv, xlsx] = results.map(Result::unwrap);
+    let options = ImportOptions::default();
+    let csv_book = crate::interop_adapter::import_csv_profile(&csv, &options, true).unwrap();
+    let mut xlsx_book = crate::interop_adapter::import_xlsx_source(&xlsx, &options, true).unwrap();
+    for workbook in [&csv_book, &xlsx_book] {
+        let rows = &workbook.sheets[0].rows;
+        assert_eq!(rows.len(), count);
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(
+                row[0].value,
+                SourceValue::Text {
+                    value: format!("Task {index}"),
+                }
+            );
+        }
+    }
+
+    let maximum = crate::capacity::MAX_PLAIN_WORKING_ROWS;
+    let sheet = &mut xlsx_book.sheets[0];
+    sheet.rows.resize(maximum + 1, sheet.rows[0].clone());
+    let profile = OutputProfile::WorkingSize;
+    let csv_error = export_csv_for_profile(sheet, profile).unwrap_err();
+    let xlsx_error =
+        crate::interop_adapter::export_xlsx_for_profile(&xlsx_book, profile).unwrap_err();
+    for error in [csv_error, xlsx_error] {
+        assert_eq!(
+            error,
+            InteropError::Capacity(CapacityExceeded {
+                limit: CapacityLimit::TableRows,
+                maximum,
+                attempted: maximum + 1,
+                collection: Some(xlsx_book.sheets[0].name.clone()),
+            })
+        );
+    }
+}
+
+#[test]
 fn working_size_budget_exports_more_than_128_rows() {
     for added in [127, crate::capacity::WORKING_LIMITS.total_entities - 3] {
         let mut document = crate::DesignerRuntime::budget_document(OCCURRENCE).unwrap();

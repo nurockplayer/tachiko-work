@@ -228,6 +228,10 @@ fn resolve_formula<'a>(
         {
             name.used = true;
             let mut reference = name.reference.as_deref().ok_or(token)?;
+            // The formula parser accepts a postfix percent on numeric literals only.
+            if percent_applies(rest) {
+                return Err(token);
+            }
             if let Some((first, last)) = reference
                 .rsplit_once(':')
                 .filter(|_| !context.permits_range(rest))
@@ -235,9 +239,7 @@ fn resolve_formula<'a>(
                 let (_, address) = first.rsplit_once('!').ok_or(token)?;
                 let start = absolute_cell(address).ok_or(token)?;
                 let end = absolute_cell(last).ok_or(token)?;
-                // The formula parser accepts a postfix percent on numeric literals only.
-                let percent = rest.trim_start().starts_with('%');
-                reference = (start == end && !percent).then_some(first).ok_or(token)?;
+                reference = (start == end).then_some(first).ok_or(token)?;
             }
             output.push_str(reference);
         } else {
@@ -247,6 +249,26 @@ fn resolve_formula<'a>(
         source = rest;
     }
     Ok(output)
+}
+
+/// Whether a postfix percent follows the name or any group that encloses it.
+fn percent_applies(rest: &str) -> bool {
+    let mut depth = 0_usize;
+    let mut quote = None;
+    for (index, character) in rest.char_indices() {
+        if let Some(open) = quote {
+            quote = (character != open).then_some(open);
+            continue;
+        }
+        match character {
+            '\'' | '"' => quote = Some(character),
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            ')' if rest[index + 1..].trim_start().starts_with('%') => return true,
+            _ => {}
+        }
+    }
+    rest.trim_start().starts_with('%')
 }
 
 fn token_length(source: &str) -> usize {
