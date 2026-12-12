@@ -7,10 +7,14 @@ use crate::{
     FormulaCalculationOutcome,
     capacity::SessionProfile,
     interop_adapter::{
-        ImportOptions, SourceValue, SourceWorkbook, export_xlsx_for_profile, import_xlsx_source,
+        FidelityCategory, FidelityFinding, ImportOptions, SourceValue, SourceWorkbook,
+        export_xlsx_for_profile, import_xlsx_source,
     },
     interop_document::ImportedOutput,
 };
+
+#[cfg(test)]
+mod tests;
 
 pub(super) fn admit(
     request: &SpreadsheetImport,
@@ -32,16 +36,37 @@ pub(super) fn admit(
     let Ok(candidate) = request.admit(Cow::Borrowed(workbook), &promoted, None) else {
         return legacy_result;
     };
-    if legacy_result
+    if !legacy_result
         .as_ref()
         .ok()
         .is_none_or(|(before, _)| preserves_formulas(before, &candidate.0))
-        && represents_xlsx(workbook, &candidate.0)
     {
-        Ok(candidate)
-    } else {
-        legacy_result
+        return legacy_result;
     }
+    match represents_xlsx(workbook, &candidate.0) {
+        Ok(true) => Ok(candidate),
+        Ok(false) => legacy_result,
+        Err(message) => {
+            let (runtime, mut response) = legacy_result?;
+            report_round_trip_error(&mut response, message);
+            Ok((runtime, response))
+        }
+    }
+}
+
+fn report_round_trip_error(response: &mut DesignerResponse, message: String) {
+    let ledger = match response {
+        DesignerResponse::Imported(imported) => &mut imported.ledger,
+        DesignerResponse::ImportedWindow(imported) => &mut imported.ledger,
+        _ => unreachable!("spreadsheet admission returns an import response"),
+    };
+    ledger.push(FidelityFinding {
+        category: FidelityCategory::PreservedReadable,
+        code: "xlsx_auto_promotion_round_trip_failed".into(),
+        location: "workbook".into(),
+        message,
+        blocking: false,
+    });
 }
 
 fn promote_selection(
@@ -118,33 +143,30 @@ fn preserves_formulas(before: &DesignerRuntime, after: &DesignerRuntime) -> bool
         })
 }
 
-fn represents_xlsx(source: &SourceWorkbook, runtime: &DesignerRuntime) -> bool {
+fn represents_xlsx(source: &SourceWorkbook, runtime: &DesignerRuntime) -> Result<bool, String> {
     let metadata = &runtime
         .imported
         .as_ref()
         .expect("admitted import metadata")
         .metadata;
-    let Ok((workbook, errors)) = runtime.export_imported_workbook(
-        runtime.current_revision(),
-        metadata,
-        ImportedOutput::Xlsx,
-    ) else {
-        return false;
-    };
-    let Ok(bytes) = export_xlsx_for_profile(
+    let (workbook, errors) = runtime
+        .export_imported_workbook(runtime.current_revision(), metadata, ImportedOutput::Xlsx)
+        .map_err(|error| format!("XLSX Auto promotion round-trip export failed: {error}"))?;
+    let bytes = export_xlsx_for_profile(
         (&workbook, errors.as_slice()),
         runtime.imported_output_profile(),
-    ) else {
-        return false;
-    };
-    let Ok(round_trip) = import_xlsx_source(
-        &bytes,
+    )
+    .map_err(|error| format!("XLSX Auto promotion round-trip export failed: {error}"))?;
+    let bytes = bytes.as_slice();
+    #[cfg(test)]
+    let bytes = tests::round_trip_input(bytes);
+    let round_trip = import_xlsx_source(
+        bytes,
         &ImportOptions::default(),
         runtime.profile == SessionProfile::WorkingSize,
-    ) else {
-        return false;
-    };
-    source
+    )
+    .map_err(|error| format!("XLSX Auto promotion round-trip re-import failed: {error}"))?;
+    Ok(source
         .sheets
         .iter()
         .zip(&round_trip.sheets)
@@ -158,5 +180,5 @@ fn represents_xlsx(source: &SourceWorkbook, runtime: &DesignerRuntime) -> bool {
                         .eq(after.cells.iter().map(|cell| (cell.column, cell.aggregate)))
                 })
             })
-        })
+        }))
 }
