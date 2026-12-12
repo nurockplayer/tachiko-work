@@ -1,4 +1,6 @@
-use std::collections::BTreeSet;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
+
 use tachiko_semantic_core::{
     ColumnRef, Document, Entity, EntityId, Expression, FieldRef, RowRank, SchemaId, Value,
 };
@@ -11,6 +13,15 @@ struct Row<'a> {
     schema: &'a SchemaId,
     rank: Option<&'a RowRank>,
 }
+
+#[derive(Default)]
+struct LookupRows<'a> {
+    // Each comparison prefers the opposite branch when a row facet already conflicts.
+    merged: [Vec<Row<'a>>; 2],
+    written: [Vec<Row<'a>>; 2],
+}
+
+type LookupRowsBySchema<'a> = BTreeMap<&'a SchemaId, LookupRows<'a>>;
 
 impl<'a> From<&'a Entity> for Row<'a> {
     fn from(entity: &'a Entity) -> Self {
@@ -28,8 +39,10 @@ pub(super) fn add_conflicts(
     right: &Document,
     conflicts: &mut Vec<MergeConflictV2>,
 ) {
-    let mut fields = conflicting_fields(base, left, right);
-    fields.extend(conflicting_fields(base, right, left));
+    let documents = [base, left, right];
+    let lookup_rows = OnceCell::new();
+    let mut fields = conflicting_fields(documents, 0, &lookup_rows);
+    fields.extend(conflicting_fields(documents, 1, &lookup_rows));
     for (field, schema) in fields {
         let fact = |value: Option<&Value>| value.cloned().map(MergeValueV2::FieldValue).into();
         conflicts.push(MergeConflictV2 {
@@ -48,11 +61,13 @@ pub(super) fn add_conflicts(
     }
 }
 
-fn conflicting_fields(
-    base: &Document,
-    order: &Document,
-    formula: &Document,
+fn conflicting_fields<'a>(
+    documents: [&'a Document; 3],
+    side: usize,
+    lookup_rows: &OnceCell<LookupRowsBySchema<'a>>,
 ) -> BTreeSet<(FieldRef, SchemaId)> {
+    let [base, left, right] = documents;
+    let (order, formula) = [(right, left), (left, right)][side];
     let changed = changed_row_facts(base, order, formula);
     let mut fields = BTreeSet::new();
     for row in formula.entities.values() {
@@ -63,7 +78,7 @@ fn conflicting_fields(
             let target = FieldRef::new(row.id.clone(), field.clone());
             let prior = formula_at(base, &target);
             if adds_range_aggregate(expression, prior, &changed)
-                || edits_reordered_lookup(expression, prior, [base, order, formula])
+                || edits_reordered_lookup(expression, prior, documents, side, lookup_rows)
             {
                 fields.insert((target, row.schema.clone()));
             }
@@ -104,32 +119,51 @@ fn range_aggregates(expression: &Expression) -> Vec<(&SchemaId, &Expression)> {
 /// Lookup identity across a formula edit is not tracked: any edit to a formula that reads a
 /// finite span conflicts with a concurrent order change inside that span, so a merge never
 /// combines the edit with rows the edit was not written against.
-fn edits_reordered_lookup(
+fn edits_reordered_lookup<'a>(
     expression: &Expression,
     prior: Option<&Expression>,
-    [base, order, formula]: [&Document; 3],
+    documents: [&'a Document; 3],
+    side: usize,
+    lookup_rows: &OnceCell<LookupRowsBySchema<'a>>,
 ) -> bool {
-    if prior == Some(expression) || finite_lookups(expression).next().is_none() {
+    if prior == Some(expression) {
         return false;
     }
-    let merged = merged_rows(base, order, formula);
-    let written = formula.entities.values().map(Row::from).collect::<Vec<_>>();
     finite_lookups(expression).any(|(column, first, last)| {
-        span_rows(&merged, column, first, last) != span_rows(&written, column, first, last)
+        lookup_rows
+            .get_or_init(|| lookup_rows_by_schema(documents))
+            .get(&column.schema)
+            .is_some_and(|rows| {
+                span_rows(&rows.merged[side], first, last).ne(span_rows(
+                    &rows.written[side],
+                    first,
+                    last,
+                ))
+            })
     })
 }
 
-fn merged_rows<'a>(base: &'a Document, order: &'a Document, formula: &'a Document) -> Vec<Row<'a>> {
-    entity_ids(base, order, formula)
-        .into_iter()
-        .filter_map(|id| {
-            merged_row(
-                base.entities.get(id),
-                order.entities.get(id),
-                formula.entities.get(id),
-            )
-        })
-        .collect()
+fn lookup_rows_by_schema([base, left, right]: [&Document; 3]) -> LookupRowsBySchema<'_> {
+    let mut rows_by_schema = LookupRowsBySchema::new();
+    for id in entity_ids(base, left, right) {
+        let base = base.entities.get(id);
+        let left = left.entities.get(id);
+        let right = right.entities.get(id);
+        for (side, (order, formula)) in [(right, left), (left, right)].into_iter().enumerate() {
+            if let Some(row) = merged_row(base, order, formula) {
+                rows_by_schema.entry(row.schema).or_default().merged[side].push(row);
+            }
+            if let Some(row) = formula.map(Row::from) {
+                rows_by_schema.entry(row.schema).or_default().written[side].push(row);
+            }
+        }
+    }
+    for rows in rows_by_schema.values_mut() {
+        for order in rows.merged.iter_mut().chain(&mut rows.written) {
+            order.sort_unstable_by_key(|row| (row.rank.is_none(), row.rank, row.id));
+        }
+    }
+    rows_by_schema
 }
 
 fn merged_row<'a>(
@@ -168,19 +202,10 @@ fn row_fact(row: Option<&Entity>) -> Option<(&SchemaId, Option<&RowRank>)> {
     row.map(|row| (&row.schema, row.rank.as_ref()))
 }
 
-fn span_rows<'a>(rows: &[Row<'a>], column: &ColumnRef, first: u32, last: u32) -> Vec<&'a EntityId> {
-    let mut rows = rows
-        .iter()
-        .filter(|row| row.schema == &column.schema)
-        .collect::<Vec<_>>();
-    rows.sort_unstable_by_key(|row| (row.rank.is_none(), row.rank, row.id));
+fn span_rows<'a>(rows: &'a [Row<'a>], first: u32, last: u32) -> impl Iterator<Item = &'a EntityId> {
     let first = usize::try_from(first.saturating_sub(1)).unwrap_or(usize::MAX);
     let last = usize::try_from(last).unwrap_or(usize::MAX);
-    rows.into_iter()
-        .take(last)
-        .skip(first)
-        .map(|row| row.id)
-        .collect()
+    rows.iter().take(last).skip(first).map(|row| row.id)
 }
 
 fn nodes(expression: &Expression) -> impl Iterator<Item = &Expression> {
