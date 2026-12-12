@@ -88,7 +88,7 @@ impl DesignerRuntime {
         inverse.extend(
             before
                 .into_iter()
-                .filter(|(field, ..)| document.authored_formula(field).is_none())
+                .filter(|(field, _, text)| document.authored_formula(field) != Some(text.as_str()))
                 .map(|(field, expression, text)| {
                     SemanticCommand::restore_authored_formula(field, expression, text)
                 }),

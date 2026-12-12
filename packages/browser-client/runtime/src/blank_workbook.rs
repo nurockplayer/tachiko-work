@@ -621,13 +621,17 @@ fn positional_formula(
     let binding = SemanticCommand::bind_formula_update(candidate, target.clone(), source);
     match (binding, grid) {
         (Ok(command), _) => Ok(vec![command]),
-        (Err(crate::WorkspaceError::InvalidFormula { .. }), Some(grid))
-            if !candidate.entities[&target.entity]
-                .fields
-                .contains_key(&target.field) =>
-        {
-            let collection = candidate.entities[&target.entity].schema.as_str();
-            let expression = bound_grid_expression(candidate, (collection, target), grid, source)?;
+        (Err(error @ crate::WorkspaceError::InvalidFormula { .. }), Some(grid)) => {
+            let entity = &candidate.entities[&target.entity];
+            let expression =
+                bound_grid_expression(candidate, (entity.schema.as_str(), target), grid, source)
+                    .map_err(|refusal| {
+                        if entity.fields.contains_key(&target.field) {
+                            error.into()
+                        } else {
+                            refusal
+                        }
+                    })?;
             let semantic =
                 tachiko_formula_engine::project_expression(candidate, target, &expression)
                     .map_err(|_| refusal(A1RefusalCode::FormulaSyntax))?;
