@@ -1,9 +1,26 @@
 use std::collections::BTreeMap;
 
-use tachiko_semantic_core::{ColumnRef, Value};
+use tachiko_semantic_core::{ColumnRef, CriterionKey, Value};
 
 use super::ColumnCache;
 use crate::evaluation::lookup_tests::lookup_fixture;
+
+#[test]
+fn single_lookup_index_leaves_text_key_pool_empty() {
+    let mut document = lookup_fixture(1, None);
+    document
+        .entities
+        .get_mut("row-0000")
+        .unwrap()
+        .fields
+        .insert("key".into(), Value::Text("First".into()));
+    let column = ColumnRef::new("table", "key");
+    let mut cache = ColumnCache::default();
+    let (index, error) = cache.lookup_index(&document, &BTreeMap::new(), &column, Some((1, 1)));
+    assert!(error.is_none());
+    assert!(index.get(&CriterionKey::Text("first".into())).is_some());
+    assert!(cache.lookup_text_keys.is_empty());
+}
 
 #[test]
 fn overlapping_finite_lookup_spans_share_text_keys() {
