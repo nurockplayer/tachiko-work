@@ -5,9 +5,9 @@ All notable changes to Tachiko Work are documented in this file.
 ## Unreleased
 
 - Keep empty table totals consistent after XLSX recalculation (#1151).
-- Disclose in Prepare XLSX, in one finding, negative elapsed times (including
-  generated footers) that Excel will show as `#####`; exported values and
-  formats are unchanged (#1252).
+- Disclose in Prepare XLSX, in one finding, negative elapsed times that Excel
+  will show as `#####`, including generated footers written with an elapsed
+  format (#1252, #1380).
 - Preserve `xl/styles.xml` byte for byte when an added worksheet can reuse an existing Normal-looking General format on XLSX Save in place (#1378).
 - Stop counting rows above a user-selected XLSX header toward the formula-sheet row limit on import (#1257).
 - Keep Excel's cached value when `%` follows a parenthesized one-cell defined name in an XLSX formula, so the workbook still opens (#1373).
@@ -24,6 +24,7 @@ All notable changes to Tachiko Work are documented in this file.
   during recalculation (#1258).
 - Replace forbidden characters in imported CSV worksheet names with underscores
   so filenames and explicit names no longer prevent those CSV files from opening (#1338).
+- Report unexpected XLSX Auto column round-trip errors when the workbook opens with Text columns instead (#1198).
 - Request workbook-wide recalculation after appending to an Excel table in
   a multi-sheet workbook. Save in place offers Save a copy when a trailing
   summary, calculated table column, table sort state, or invalid merged range
