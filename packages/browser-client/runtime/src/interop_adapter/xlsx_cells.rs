@@ -256,7 +256,7 @@ fn write_sheet_cells(
     Ok(())
 }
 
-/// Font, fill and border IDs of the workbook's Normal cell style (`cellStyleXfs[0]`).
+/// Font, fill and border IDs of the workbook's Normal cell style.
 pub(crate) type NormalStyleIds = [u32; 3];
 
 const STYLE_ID_ATTRS: [&str; 3] = ["fontId", "fillId", "borderId"];
@@ -331,11 +331,22 @@ fn style_ids(xf: Option<&Xml>) -> NormalStyleIds {
 }
 
 fn normal_style_ids(styles: &Xml) -> NormalStyleIds {
-    style_ids(
-        styles
-            .child("cellStyleXfs")
-            .and_then(|xfs| xfs.kids("xf").next()),
-    )
+    let normal_index = styles
+        .child("cellStyles")
+        .and_then(|named| {
+            named.kids("cellStyle").find(|style| {
+                style
+                    .attr("builtinId")
+                    .is_some_and(|id| id.parse::<u32>() == Ok(0))
+            })
+        })
+        .and_then(|style| style.attr("xfId")?.parse::<usize>().ok());
+    let normal = styles.child("cellStyleXfs").and_then(|xfs| {
+        normal_index
+            .and_then(|index| xfs.kids("xf").nth(index))
+            .or_else(|| xfs.kids("xf").next())
+    });
+    style_ids(normal)
 }
 
 fn xf_has_normal_formatting(xf: &Xml, normal: NormalStyleIds) -> bool {
