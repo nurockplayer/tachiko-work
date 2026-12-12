@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use tachiko_designer_runtime::{
     host_bridge::{DesignerHost, HostReply},
     interop_adapter::{
-        ImportOptions, SourceCell, SourceSheet, SourceValue, SourceWorkbook, export_xlsx, import_csv, import_xlsx,
-        import_xlsx_with,
+        ImportOptions, SourceCell, SourceSheet, SourceValue, SourceWorkbook, export_xlsx,
+        import_csv, import_xlsx, import_xlsx_with,
     },
 };
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
@@ -1134,17 +1134,32 @@ fn prepare_xlsx_discloses_negative_elapsed_generated_footer() {
         ..SourceCell::default()
     };
     let mut footer = vec![
-        total(SourceValue::Text { value: "Total".into() }, None),
+        total(
+            SourceValue::Text {
+                value: "Total".into(),
+            },
+            None,
+        ),
         total(SourceValue::Number { value: -1.0 }, Some("SUM(B2:B3)")),
     ];
     footer[1].style.number_format = Some("[h]:mm".into());
     sheet.rows.push(footer);
     let original = export_xlsx(&source).unwrap();
-    assert!(import_xlsx(&original).unwrap().sheets[0].layout.summary_row.is_some());
+    assert!(
+        import_xlsx(&original).unwrap().sheets[0]
+            .layout
+            .summary_row
+            .is_some()
+    );
     let findings = prepare_elapsed_ledger(&source);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0]["location"], "Timesheet!B2");
-    assert!(findings[0]["message"].as_str().unwrap().contains("3 negative"));
+    assert!(
+        findings[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("3 negative")
+    );
 }
 
 #[test]

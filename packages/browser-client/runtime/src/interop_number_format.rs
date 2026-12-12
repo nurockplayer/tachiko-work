@@ -258,7 +258,7 @@ pub(crate) fn negative_elapsed_findings(workbook: &SourceWorkbook) -> Vec<Fideli
     let mut findings = Vec::new();
     for sheet in &workbook.sheets {
         let first_row = sheet.layout.rows_above_header as usize + usize::from(sheet.has_header) + 1;
-        let rows = sheet.rows.iter().map(|cells| cells.as_slice());
+        let rows = sheet.rows.iter().map(Vec::as_slice);
         let rows = rows.chain(std::iter::once(sheet.layout.export_footer.as_slice()));
         let columns = negative_elapsed_columns(sheet, rows, first_row);
         findings.extend(columns.into_iter().map(|(column, (row, count))| FidelityFinding {
@@ -280,9 +280,14 @@ fn negative_elapsed_columns<'a>(
 ) -> BTreeMap<usize, (usize, usize)> {
     let mut columns = BTreeMap::new();
     let cells = rows.enumerate().flat_map(|(offset, cells)| {
-        cells.iter().enumerate().map(move |(column, cell)| (offset, column, cell))
+        cells
+            .iter()
+            .enumerate()
+            .map(move |(column, cell)| (offset, column, cell))
     });
-    for (offset, column, cell) in cells.filter(|(_, column, cell)| is_negative_elapsed(sheet, *column, cell)) {
+    for (offset, column, _) in
+        cells.filter(|(_, column, cell)| is_negative_elapsed(sheet, *column, cell))
+    {
         columns.entry(column).or_insert((first_row + offset, 0)).1 += 1;
     }
     columns
