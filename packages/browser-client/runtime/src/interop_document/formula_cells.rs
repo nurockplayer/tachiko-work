@@ -1,11 +1,12 @@
-use tachiko_formula_engine::{CellFailureCode, FormulaBindError};
+use tachiko_formula_engine::{CellFailureCode, FormulaBindError, RetainedCalculationState};
 use tachiko_workspace_engine::{ColumnAggregateFunction, WorkspaceError};
 
 use super::{
-    A1Geometry, BTreeMap, BTreeSet, DesignerError, DesignerRuntime, Document, EntityId,
-    ExportA1Maps, Expression, FidelityCategory, FidelityFinding, FieldId, FieldRef, FieldType,
-    InteropMetadata, MAX_PROFILE_STRING_BYTES, OutputProfile, PendingImportFormula, SourceValue,
-    export_a1_maps, export_expression, tracker_error,
+    A1Geometry, AddressIndex, BTreeMap, BTreeSet, ColumnRef, DesignerError, DesignerRuntime,
+    Document, EntityId, ExportA1Maps, Expression, FidelityCategory, FidelityFinding, FieldId,
+    FieldRef, FieldType, InteropMetadata, MAX_PROFILE_STRING_BYTES, OutputProfile,
+    PendingImportFormula, SourceValue, SourceWorkbook, bind_import_formula, export_a1_maps,
+    export_expression, import_formula_order, tracker_error,
 };
 use crate::FormulaCalculationOutcome;
 
@@ -180,34 +181,39 @@ fn number_token_length(bytes: &[u8]) -> usize {
     end
 }
 
-pub(super) fn prepare_import_formula_maps(
+pub(super) fn prepare_import(
     document: &mut Document,
+    workbook: &SourceWorkbook,
     metadata: &InteropMetadata,
     pending: &BTreeMap<FieldRef, PendingImportFormula>,
     ledger: &mut Vec<FidelityFinding>,
-) -> ExportA1Maps {
-    let mut referenced = BTreeMap::<EntityId, BTreeSet<FieldId>>::new();
-    for (target, (_, references, (sheet, _, column))) in pending {
-        if references.deleted_reference {
-            let sheet = &metadata.sheets[*sheet];
-            let field = document
-                .schemas
-                .get_mut(sheet.schema_id.as_str())
-                .unwrap()
-                .fields
-                .get_mut(&target.field)
-                .unwrap();
-            if field.field_type == FieldType::Number {
-                field.field_type = FieldType::Auto;
-                ledger.push(FidelityFinding {
-                    category: FidelityCategory::Converted,
-                    code: "deleted_reference_column_auto".into(),
-                    location: format!("{}:column {}", sheet.name, column + 1),
-                    message: "This column uses Auto so its live #REF! formulas and numeric values can be retained.".into(),
-                    blocking: false,
-                });
-            }
+) -> Result<(ExportA1Maps, Vec<FieldRef>), DesignerError> {
+    let order = import_formula_order(pending, document)?;
+    let referenced = formula_address_fields(pending);
+    let errors =
+        reference_error_cells(document, (workbook, metadata), pending, &order, &referenced)?;
+    for (target, (_, _, (sheet, _, column))) in pending {
+        if errors.contains(target) && number_column_to_auto(document, target) {
+            ledger.push(FidelityFinding {
+                category: FidelityCategory::Converted,
+                code: "deleted_reference_column_auto".into(),
+                location: format!("{}:column {}", metadata.sheets[*sheet].name, column + 1),
+                message: "This column uses Auto so its live #REF! formulas and numeric values can be retained.".into(),
+                blocking: false,
+            });
         }
+    }
+    Ok((
+        export_a1_maps(document, metadata, Some(&referenced), None),
+        order,
+    ))
+}
+
+fn formula_address_fields(
+    pending: &BTreeMap<FieldRef, PendingImportFormula>,
+) -> BTreeMap<EntityId, BTreeSet<FieldId>> {
+    let mut referenced = BTreeMap::<EntityId, BTreeSet<FieldId>>::new();
+    for (target, (_, references, _)) in pending {
         for reference in std::iter::once(target).chain(&references.cells) {
             referenced
                 .entry(reference.entity.clone())
@@ -216,7 +222,149 @@ pub(super) fn prepare_import_formula_maps(
         }
     }
     // Guards wrap existing references. Column ranges still cover every row.
-    export_a1_maps(document, metadata, Some(&referenced), None)
+    referenced
+}
+
+fn number_column_to_auto(document: &mut Document, target: &FieldRef) -> bool {
+    let schema = &document.entities[&target.entity].schema;
+    let field = document
+        .schemas
+        .get_mut(schema)
+        .unwrap()
+        .fields
+        .get_mut(&target.field)
+        .unwrap();
+    if field.field_type == FieldType::Number {
+        field.field_type = FieldType::Auto;
+        return true;
+    }
+    false
+}
+
+fn reference_error_cells<'a>(
+    document: &Document,
+    (workbook, metadata): (&SourceWorkbook, &InteropMetadata),
+    pending: &BTreeMap<FieldRef, PendingImportFormula>,
+    order: &'a [FieldRef],
+    referenced: &BTreeMap<EntityId, BTreeSet<FieldId>>,
+) -> Result<BTreeSet<&'a FieldRef>, DesignerError> {
+    let candidates = formulas_with_deleted_references(order, pending, metadata);
+    if candidates.is_empty() {
+        return Ok(candidates);
+    }
+
+    // Auto allows the semantic evaluator to report a calculated cell error.
+    // Only carry those evaluated #REF! results into the real import's column types.
+    // A probe bind can fail because of the probe's own Auto types and leave a
+    // stale value for its dependents, so re-probe with only the found #REF!
+    // columns as Auto until the result matches the types the import will use.
+    // A formula that names a deleted reference itself is never valid in a
+    // Number column, so it stays Auto in every probe.
+    let direct: BTreeSet<&FieldRef> = candidates
+        .iter()
+        .copied()
+        .filter(|target| pending[*target].1.deleted_reference)
+        .collect();
+    let mut auto = candidates.clone();
+    for _ in 0..=candidates.len() {
+        let found = probe_reference_errors(
+            document,
+            (workbook, metadata),
+            pending,
+            order,
+            referenced,
+            &auto,
+        )?;
+        let found: BTreeSet<&FieldRef> = candidates
+            .iter()
+            .copied()
+            .filter(|target| direct.contains(target) || found.contains(*target))
+            .collect();
+        if found == auto {
+            return Ok(found);
+        }
+        auto = found;
+    }
+    Ok(auto)
+}
+
+fn probe_reference_errors(
+    document: &Document,
+    (workbook, metadata): (&SourceWorkbook, &InteropMetadata),
+    pending: &BTreeMap<FieldRef, PendingImportFormula>,
+    order: &[FieldRef],
+    referenced: &BTreeMap<EntityId, BTreeSet<FieldId>>,
+    auto: &BTreeSet<&FieldRef>,
+) -> Result<BTreeSet<FieldRef>, DesignerError> {
+    let mut probe = document.clone();
+    for target in auto {
+        number_column_to_auto(&mut probe, target);
+    }
+    let index = AddressIndex::build(&probe)
+        .map_err(|error| tracker_error(&format!("workbook addresses do not resolve: {error}")))?;
+    let maps = export_a1_maps(&probe, metadata, Some(referenced), None);
+    let mut ledger = Vec::new();
+    for target in order {
+        let (source, _, (sheet, row, column)) = &pending[target];
+        let sheet = &workbook.sheets[*sheet];
+        let location = format!(
+            "{}!{}{}",
+            sheet.name,
+            super::super::interop_adapter::column_name(*column),
+            sheet.layout.rows_above_header as usize + usize::from(sheet.has_header) + row + 1
+        );
+        // Only the real import may refuse a workbook: a bind that fails here
+        // can be caused by the probe's temporary Auto types alone.
+        let _ = bind_import_formula(
+            &mut probe,
+            &index,
+            target,
+            source,
+            &sheet.rows[*row][*column],
+            &location,
+            &maps,
+            &mut ledger,
+        );
+    }
+    let (calculation, _) = RetainedCalculationState::rebuild(&probe);
+    Ok(order
+        .iter()
+        .filter(|target| {
+            calculation
+                .cell_failure(target)
+                .is_some_and(|failure| failure.code == CellFailureCode::Reference)
+        })
+        .cloned()
+        .collect())
+}
+
+fn formulas_with_deleted_references<'a>(
+    order: &'a [FieldRef],
+    pending: &BTreeMap<FieldRef, PendingImportFormula>,
+    metadata: &InteropMetadata,
+) -> BTreeSet<&'a FieldRef> {
+    let mut cells = BTreeSet::new();
+    let mut columns = BTreeSet::new();
+    for target in order {
+        let (_, references, (sheet, _, _)) = &pending[target];
+        if references.deleted_reference
+            || references
+                .cells
+                .iter()
+                .any(|reference| cells.contains(reference))
+            || references
+                .columns
+                .iter()
+                .any(|column| columns.contains(column))
+        {
+            cells.insert(target);
+            columns.insert(ColumnRef::new(
+                metadata.sheets[*sheet].schema_id.clone(),
+                target.field.clone(),
+            ));
+        }
+    }
+    cells
 }
 
 pub(super) type FormulaCell = (SourceValue, Option<String>, Option<CellFailureCode>);

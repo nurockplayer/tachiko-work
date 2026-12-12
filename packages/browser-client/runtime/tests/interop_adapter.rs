@@ -416,6 +416,258 @@ fn timesheet_xlsx() -> Vec<u8> {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn xlsx_reexports_typed_reference_errors_through_number_formula_dependencies() {
+    use serde_json::{Value, json, to_vec};
+    use tachiko_designer_runtime::host_bridge::DesignerHost;
+
+    let mut source = import_csv(b"A,B,C,D,E,F\n2,3,0,0,0,5\n", &ImportOptions::default()).unwrap();
+    let row = &mut source.sheets[0].rows[0];
+    number_cells(row);
+    let formulas = ["=#REF!+1", "=C2*2", "=D2+1", "=A2+B2"];
+    for (cell, formula) in row[2..].iter_mut().zip(formulas) {
+        cell.formula = Some(formula.into());
+    }
+    let bytes = mutate(
+        &export_xlsx(&source).unwrap(),
+        "xl/worksheets/sheet1.xml",
+        |xml| {
+            ["C2", "D2", "E2"]
+                .into_iter()
+                .zip(formulas)
+                .fold(xml, |xml, (address, formula)| {
+                    let body = format!("<f>{}</f>", &formula[1..]);
+                    xml.replace(
+                        &format!(r#"<c r="{address}" s="0" t="n">{body}<v>0</v></c>"#),
+                        &format!(r#"<c r="{address}" s="0" t="e">{body}<v>#REF!</v></c>"#),
+                    )
+                })
+        },
+    );
+
+    let mut host = DesignerHost::new();
+    let imported = host.spreadsheet(
+        &to_vec(&json!({
+            "type": "import", "format": "xlsx", "csv_options": {"delimiter": ",", "header": true},
+            "selection": {"column_types": [vec!["number"; 6]], "extra_columns": [[]]},
+            "occurrence_id": "00000000-0000-4000-8000-000000001088", "install": true,
+        }))
+        .unwrap(),
+        &bytes,
+    );
+    let reply: Value = serde_json::from_slice(&imported.reply).unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let payload = &reply["response"]["payload"];
+    let exported = host.spreadsheet(
+        &to_vec(&json!({
+            "type": "export", "format": "xlsx", "expected_revision": "resident/0",
+            "metadata": payload["metadata"],
+            "collection": payload["opened"]["bootstrap"]["default_collection"],
+        }))
+        .unwrap(),
+        &[],
+    );
+    let reply: Value = serde_json::from_slice(&exported.reply).unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+
+    let bytes = exported.bytes.unwrap();
+    let reopened = import_xlsx(&bytes).unwrap();
+    let row = &reopened.sheets[0].rows[0];
+    let sheet = worksheet_xml(&bytes);
+    for (address, cell) in ["C2", "D2", "E2"].into_iter().zip(&row[2..5]) {
+        let (_, xml) = sheet
+            .split_once(&format!(r#"<c r="{address}" s="0" t="e">"#))
+            .unwrap();
+        assert!(xml.split_once("</c>").unwrap().0.ends_with("<v>#REF!</v>"));
+        assert!(cell.formula.is_some(), "{address}");
+    }
+    assert_eq!(row[5].value, SourceValue::Number { value: 5.0 });
+    assert_eq!(row[5].formula.as_deref(), Some("(A2+B2)"));
+}
+
+#[test]
+fn xlsx_untaken_reference_error_branch_preserves_live_number_lookup() {
+    use tachiko_designer_runtime::{
+        DesignerRequest, DesignerResponse, FieldTarget, ScalarEditInput,
+    };
+
+    let mut source = import_csv(
+        b"A,B,C,D,E\n1,10,0,1,10\n2,20,,,\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let sheet = &mut source.sheets[0];
+    sheet.name = "Sheet1".into();
+    let rows = &mut sheet.rows;
+    number_cells(&mut rows[0]);
+    number_cells(&mut rows[1][..2]);
+    rows[0][2].formula = Some("=#REF!+1".into());
+    rows[0][3].formula = Some("=IF(A2>0,A2,C2)".into());
+    rows[0][4].formula = Some("=VLOOKUP(D2,A2:B3,2,FALSE)".into());
+    let bytes = mutate(
+        &export_xlsx(&source).unwrap(),
+        "xl/worksheets/sheet1.xml",
+        |xml| {
+            xml.replace(
+                r#"<c r="C2" s="0" t="n"><f>#REF!+1</f><v>0</v></c>"#,
+                r#"<c r="C2" s="0" t="e"><f>#REF!+1</f><v>#REF!</v></c>"#,
+            )
+        },
+    );
+    let workbook = import_xlsx(&bytes).unwrap();
+    let selection = ImportSelection {
+        column_types: vec![vec![ImportFieldType::Number; 5]],
+        extra_columns: vec![vec![]],
+    };
+    let (mut runtime, imported) = import_workbook(
+        &workbook,
+        &selection,
+        "00000000-0000-4000-8000-000000001088",
+    )
+    .unwrap();
+    assert_eq!(imported.opened.table.columns[3].field_type, "number");
+
+    let sheet = &imported.metadata.sheets[0];
+    let DesignerResponse::Published(published) = runtime
+        .handle(DesignerRequest::EditScalar {
+            expected_revision: "resident/0".into(),
+            target: FieldTarget {
+                entity: sheet.rows[0].entity_id.clone(),
+                field: sheet.columns[1].field_id.clone(),
+            },
+            input: ScalarEditInput::Number { input: "15".into() },
+        })
+        .unwrap()
+    else {
+        panic!("numeric edit publishes");
+    };
+    let exported = runtime
+        .export_workbook(&published.resulting_revision, &imported.metadata)
+        .unwrap();
+    let reopened = import_xlsx(&export_xlsx(&exported).unwrap()).unwrap();
+    let cell = &reopened.sheets[0].rows[0][4];
+    assert_eq!(cell.value, SourceValue::Number { value: 15.0 });
+    assert_eq!(
+        cell.formula.as_deref(),
+        Some("INDEX('Sheet1'!$B$2:$B$3,MATCH(IF(ISBLANK(D2),1/0,D2),'Sheet1'!$A$2:$A$3,0))")
+    );
+}
+
+#[test]
+fn xlsx_reference_error_probe_keeps_uncached_number_lookup_importable() {
+    let mut source = import_csv(
+        b"A,B,C,D,E\n1,10,0,1,10\n2,20,,,\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let sheet = &mut source.sheets[0];
+    sheet.name = "Sheet1".into();
+    let rows = &mut sheet.rows;
+    number_cells(&mut rows[0]);
+    number_cells(&mut rows[1][..2]);
+    rows[0][2].formula = Some("=#REF!+1".into());
+    rows[0][3].formula = Some("=IF(A2>0,A2,C2)".into());
+    rows[0][4].formula = Some("=VLOOKUP(D2,A2:B3,2,FALSE)".into());
+    let bytes = mutate(
+        &export_xlsx(&source).unwrap(),
+        "xl/worksheets/sheet1.xml",
+        |xml| {
+            let error = xml.replace(
+                r#"<c r="C2" s="0" t="n"><f>#REF!+1</f><v>0</v></c>"#,
+                r#"<c r="C2" s="0" t="e"><f>#REF!+1</f><v>#REF!</v></c>"#,
+            );
+            let uncached = error.replace(
+                r"<f>VLOOKUP(D2,A2:B3,2,FALSE)</f><v>10</v>",
+                r"<f>VLOOKUP(D2,A2:B3,2,FALSE)</f><v/>",
+            );
+            assert_ne!(error, xml, "C2 carries a cached #REF!");
+            assert_ne!(uncached, error, "E2 has no cached value");
+            uncached
+        },
+    );
+    let workbook = import_xlsx(&bytes).unwrap();
+    let selection = ImportSelection {
+        column_types: vec![vec![ImportFieldType::Number; 5]],
+        extra_columns: vec![vec![]],
+    };
+    let (runtime, imported) = import_workbook(
+        &workbook,
+        &selection,
+        "00000000-0000-4000-8000-000000001089",
+    )
+    .unwrap();
+    assert_eq!(imported.opened.table.columns[3].field_type, "number");
+
+    let exported = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    let reopened = import_xlsx(&export_xlsx(&exported).unwrap()).unwrap();
+    let cell = &reopened.sheets[0].rows[0][4];
+    assert_eq!(cell.value, SourceValue::Number { value: 10.0 });
+    assert!(cell.formula.is_some(), "E2 stays a live lookup");
+}
+
+#[test]
+fn xlsx_reference_error_probe_types_dependents_of_uncached_lookup_like_the_import() {
+    let mut source = import_csv(
+        b"A,B,C,D,E,F\n1,10,0,1,10,0\n2,20,,,,\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let sheet = &mut source.sheets[0];
+    sheet.name = "Sheet1".into();
+    let rows = &mut sheet.rows;
+    number_cells(&mut rows[0]);
+    number_cells(&mut rows[1][..2]);
+    rows[0][2].formula = Some("=#REF!+1".into());
+    rows[0][3].formula = Some("=IF(A2>0,A2,C2)".into());
+    rows[0][4].formula = Some("=VLOOKUP(D2,A2:B3,2,FALSE)".into());
+    rows[0][5].formula = Some("=IF(E2>5,#REF!+1,0)".into());
+    let bytes = mutate(
+        &export_xlsx(&source).unwrap(),
+        "xl/worksheets/sheet1.xml",
+        |xml| {
+            let error = xml.replace(
+                r#"<c r="C2" s="0" t="n"><f>#REF!+1</f><v>0</v></c>"#,
+                r#"<c r="C2" s="0" t="e"><f>#REF!+1</f><v>#REF!</v></c>"#,
+            );
+            let uncached = error.replace(
+                r"<f>VLOOKUP(D2,A2:B3,2,FALSE)</f><v>10</v>",
+                r"<f>VLOOKUP(D2,A2:B3,2,FALSE)</f><v/>",
+            );
+            assert_ne!(error, xml, "C2 carries a cached #REF!");
+            assert_ne!(uncached, error, "E2 has no cached value");
+            uncached
+        },
+    );
+    let workbook = import_xlsx(&bytes).unwrap();
+    let selection = ImportSelection {
+        column_types: vec![vec![ImportFieldType::Number; 6]],
+        extra_columns: vec![vec![]],
+    };
+    let (runtime, imported) = import_workbook(
+        &workbook,
+        &selection,
+        "00000000-0000-4000-8000-000000001090",
+    )
+    .unwrap();
+    let types: Vec<&str> = imported
+        .opened
+        .table
+        .columns
+        .iter()
+        .map(|column| column.field_type.as_str())
+        .collect();
+    assert_eq!(types[3], "number", "D2 takes its live branch");
+    assert_eq!(types[4], "number", "E2 stays a live number lookup");
+    assert_ne!(types[5], "number", "F2 evaluates to #REF! once E2 binds");
+
+    runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .expect("the imported workbook exports");
+}
+
 #[test]
 fn timesheet_import_keeps_elapsed_format_and_binds_excel_arithmetic() {
     let source = import_xlsx(&timesheet_xlsx()).unwrap();
