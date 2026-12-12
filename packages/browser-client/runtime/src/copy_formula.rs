@@ -93,8 +93,7 @@ pub(super) fn positional_expression(
         (copy.relative_rows, copy.relative_columns),
     )?;
     if column.field_type != FieldType::Number {
-        // Like copyFormula, only Number destinations check shifted dependencies;
-        // Auto destinations accept what the binder accepts (#1353 tracks copyFormula).
+        // Auto destinations accept what the binder accepts.
         let copied = shift.translate(expression, &target, position, |_, _| Ok(()))?;
         return Ok((target, copied));
     }
@@ -191,11 +190,29 @@ impl<'a> CopyShift<'a> {
         })
     }
 
-    pub(super) fn position(&self, target: &FieldRef) -> Result<(usize, usize), DesignerError> {
+    pub(super) fn allocated_expression(
+        &self,
+        document: &Document,
+        expression: &Expression,
+        target: &FieldRef,
+    ) -> Result<Expression, DesignerError> {
+        let position = self.position(target)?;
+        if self.spec.columns[position.1].field_type == FieldType::Auto {
+            return self.translate(expression, target, position, |_, _| Ok(()));
+        }
+        require_copy_reference(document, target, true)?;
+        let check_reference =
+            |reference: &FieldRef, numeric| require_copy_reference(document, reference, numeric);
+        let copied = self.translate(expression, target, position, check_reference)?;
+        require_copy_expression_numbers(document, target, &copied, check_reference)?;
+        Ok(copied)
+    }
+
+    fn position(&self, target: &FieldRef) -> Result<(usize, usize), DesignerError> {
         copy_position(self.spec, &self.rows, target)
     }
 
-    pub(super) fn translate(
+    fn translate(
         &self,
         expression: &Expression,
         target: &FieldRef,
