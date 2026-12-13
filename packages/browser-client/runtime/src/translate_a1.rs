@@ -1,12 +1,11 @@
 //! Read-only A1 authoring boundary over the import translator and formula admission.
 mod authored_grid;
+mod translation_admission;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use tachiko_formula_engine::{bind_expression, parse_expression, project_expression};
-use tachiko_workspace_engine::formula_operations::FormulaUpdateRequest;
-use tachiko_workspace_engine::patch_lifecycle::{ProposalId, SemanticRevision, TrustedInstant};
+use tachiko_formula_engine::project_expression;
 use tachiko_workspace_engine::{
     Document, Expression, FieldRef, FieldType, RangeAggregateFunction, SemanticSubject, Value,
     WorkspaceError,
@@ -14,15 +13,13 @@ use tachiko_workspace_engine::{
 
 pub use crate::authored_formula::AuthoredFormulaInput;
 use crate::interop_document::{
-    A1ColumnMode, A1Geometry, FormulaReferences, excel_extremum, parse_a1_address,
-    positional_aggregate_source, qualified_a1_range, render_expression, row_is_absolute,
-    stored_a1_span, vertical_a1_range,
+    A1ColumnMode, A1Geometry, FormulaReferences, parse_a1_address, positional_aggregate_source,
+    qualified_a1_range, render_expression, row_is_absolute, stored_a1_span, vertical_a1_range,
 };
-use crate::{
-    DesignerError, DesignerRuntime, constraint_failure, designer_lifecycle, designer_preview,
-};
+use crate::{DesignerError, DesignerRuntime};
 pub(super) use authored_grid::bound_grid_expression;
 use authored_grid::{render_grid, translate_grid_source};
+use translation_admission::bind_and_guard;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -567,7 +564,6 @@ impl DesignerRuntime {
     /// # Errors
     /// Returns a typed, located refusal for invalid geometry, unsupported text,
     /// stale revisions, or failed formula admission.
-    #[allow(clippy::too_many_lines)] // Keep the read-only admission sequence together.
     pub fn translate_a1_formula(
         &self,
         input: &TranslateA1FormulaInput,
@@ -606,90 +602,11 @@ impl DesignerRuntime {
             source: &source,
             geometry: &geometry,
         };
-        let locate = |error| locator.locate(&error, self.current_revision());
-        let unbound = parse_expression(&source).map_err(|error| DesignerError::A1Translation {
-            code: FormulaSyntax,
-            span: geometry.source_span(error.position),
-        })?;
-        let expression = bind_expression(document, &target, &unbound).map_err(|error| {
-            locate(
-                tachiko_workspace_engine::WorkspaceError::FormulaBinding {
-                    field: target.clone(),
-                    source: Box::new(error),
-                }
-                .into(),
-            )
-        })?;
-        // Apply precisely the import's Excel blank-reference guard to scalar MIN/MAX.
-        let extremum_position = geometry.tokens.iter().find_map(|(_, output)| {
-            matches!(&source[output.clone()], "min" | "max").then_some(output.start)
-        });
-        let source = if let Some(position) = extremum_position {
-            let guard_refusal = || DesignerError::A1Translation {
-                code: FormulaSyntax,
-                span: geometry.source_span(position),
-            };
-            let guarded =
-                excel_extremum(expression, &target, document).map_err(|_| guard_refusal())?;
-            project_expression(document, &target, &guarded).map_err(|_| guard_refusal())?
-        } else {
-            source.clone()
-        };
-        // Request-local proposal identity and time never advance the resident counters.
-        let mut lifecycle =
-            designer_lifecycle(snapshot.document_scope(), document, &self.principal)
-                .map_err(locate)?;
-        let proposal = ProposalId::from("translate-a1/dry-run");
-        let preview = lifecycle
-            .propose_formula_update(
-                snapshot.document_scope(),
-                document,
-                snapshot.revision(),
-                FormulaUpdateRequest::new(
-                    proposal.clone(),
-                    SemanticRevision::from(input.expected_revision.clone()),
-                    target,
-                    &source,
-                    self.principal.clone(),
-                ),
-                TrustedInstant::new(1),
-            )
-            .map_err(DesignerError::from)
-            .and_then(|_| {
-                designer_preview(
-                    &mut lifecycle,
-                    snapshot.document_scope(),
-                    snapshot.document(),
-                    snapshot.revision(),
-                    &proposal,
-                    &self.principal,
-                    TrustedInstant::new(2),
-                )
-            });
-        // Name a preview's constraint refusal the way the commit does, so it is not
-        // mistaken for a syntax failure below.
-        let preview = preview.map_err(|error| match &error {
-            DesignerError::Lifecycle(
-                tachiko_workspace_engine::patch_lifecycle::PatchLifecycleError::ValidationFailed {
-                    report,
-                },
-            ) => constraint_failure(document, &BTreeSet::new(), report).unwrap_or(error),
-            _ => error,
-        });
-        match preview {
-            Ok(_)
-            | Err(DesignerError::Lifecycle(
-                tachiko_workspace_engine::patch_lifecycle::PatchLifecycleError::NoChange,
-            )) => {}
-            // The target column's value rule is judged when the update is committed, not here.
-            Err(error)
-                if error.failure_projection(self.current_revision()).code
-                    == "field_constraint_violation" => {}
-            Err(error) => return Err(locate(error)),
-        }
+        let admitted_source = bind_and_guard(locator, &target, self.current_revision())?;
+        self.preview_translation(&snapshot, locator, target, &admitted_source)?;
         Ok(A1Translation::from_generated_source(
             self.current_revision().to_owned(),
-            source,
+            admitted_source,
             geometry.notes.into_iter().collect(),
         ))
     }
