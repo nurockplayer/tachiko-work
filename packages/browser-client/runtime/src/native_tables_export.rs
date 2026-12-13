@@ -284,73 +284,98 @@ fn write_formulas(
     }
 }
 
-fn project_sheet(
-    runtime: &DesignerRuntime,
-    document: &Document,
-    spec: &CollectionSpec,
+/// Borrowed inputs shared by every sheet of one native-tables projection.
+#[derive(Clone, Copy)]
+struct SheetProjection<'a> {
+    runtime: &'a DesignerRuntime,
+    document: &'a Document,
     format: ProjectionFormat,
+}
+
+fn project_sheet(
+    projection: SheetProjection<'_>,
+    spec: &CollectionSpec,
     names: &mut BTreeSet<String>,
     ledger: &mut Vec<FidelityFinding>,
 ) -> Result<(SourceSheet, ProjectedFormulas), DesignerError> {
-    let csv = format == ProjectionFormat::Csv;
+    let csv = projection.format == ProjectionFormat::Csv;
     let name = project_sheet_name(spec, csv, names, ledger)?;
     let mut headers = BTreeSet::new();
-    let source_layout = runtime.xlsx_source_layout(&spec.summary.id);
     let columns = spec
         .columns
         .iter()
-        .map(|column| {
-            if csv {
-                native_tables_compatibility(
-                    NativeTablesCheck::CsvText(&column.display_name),
-                    &format!("collection {}/header/field {}", spec.summary.id, column.id),
-                )
-                .map_err(|finding| DesignerError::NativeTablesExport { finding })?;
-            }
-            // Test the source too: sanitization must never bypass injection refusal.
-            if csv && csv_formula_text(&column.display_name) {
-                return Err(refused(
-                    "native_tables_csv_formula_text",
-                    column.id.as_str(),
-                    "CSV header could be interpreted as a spreadsheet formula; use typed XLSX.",
-                ));
-            }
-            let label = source_layout
-                .filter(|_| !csv && !column.display_name_explicit)
-                .and_then(|layout| layout.headers.get(&column.id))
-                .unwrap_or(&column.display_name);
-            let name = if csv {
-                mapped_name(label, false, &mut headers)
-            } else {
-                xlsx_header(label, &mut headers, &spec.summary.id, &column.id)?
-            };
-            if name != *label {
-                ledger.push(finding(
-                    FidelityCategory::Converted,
-                    "native_tables_header_name",
-                    &format!("{}/{}", spec.summary.id, column.id),
-                    format!("Header {label:?} mapped to {name:?}; headers are never truncated."),
-                ));
-            }
-            Ok(SourceColumn {
-                name,
-                width: if csv {
-                    None
-                } else {
-                    crate::interop_date_format::column_width(
-                        &runtime.presentation,
-                        &document.schemas[spec.summary.id.as_str()].id,
-                        &column.id,
-                        None,
-                    )
-                },
-                number_format: document.schemas[spec.summary.id.as_str()].fields[&column.id]
-                    .number_format
-                    .clone(),
-            })
-        })
+        .map(|column| project_column(projection, spec, column, &mut headers, ledger))
         .collect::<Result<Vec<_>, _>>()?;
+    let SheetProjection {
+        runtime,
+        document,
+        format,
+    } = projection;
     project_sheet_rows(runtime, document, spec, format, (name, columns))
+}
+
+fn project_column(
+    projection: SheetProjection<'_>,
+    spec: &CollectionSpec,
+    column: &crate::ColumnSpec,
+    headers: &mut BTreeSet<String>,
+    ledger: &mut Vec<FidelityFinding>,
+) -> Result<SourceColumn, DesignerError> {
+    let SheetProjection {
+        runtime,
+        document,
+        format,
+    } = projection;
+    let csv = format == ProjectionFormat::Csv;
+    let source_layout = runtime.xlsx_source_layout(&spec.summary.id);
+    if csv {
+        native_tables_compatibility(
+            NativeTablesCheck::CsvText(&column.display_name),
+            &format!("collection {}/header/field {}", spec.summary.id, column.id),
+        )
+        .map_err(|finding| DesignerError::NativeTablesExport { finding })?;
+    }
+    // Test the source too: sanitization must never bypass injection refusal.
+    if csv && csv_formula_text(&column.display_name) {
+        return Err(refused(
+            "native_tables_csv_formula_text",
+            column.id.as_str(),
+            "CSV header could be interpreted as a spreadsheet formula; use typed XLSX.",
+        ));
+    }
+    let label = source_layout
+        .filter(|_| !csv && !column.display_name_explicit)
+        .and_then(|layout| layout.headers.get(&column.id))
+        .unwrap_or(&column.display_name);
+    let name = if csv {
+        mapped_name(label, false, headers)
+    } else {
+        xlsx_header(label, headers, &spec.summary.id, &column.id)?
+    };
+    if name != *label {
+        ledger.push(finding(
+            FidelityCategory::Converted,
+            "native_tables_header_name",
+            &format!("{}/{}", spec.summary.id, column.id),
+            format!("Header {label:?} mapped to {name:?}; headers are never truncated."),
+        ));
+    }
+    Ok(SourceColumn {
+        name,
+        width: if csv {
+            None
+        } else {
+            crate::interop_date_format::column_width(
+                &runtime.presentation,
+                &document.schemas[spec.summary.id.as_str()].id,
+                &column.id,
+                None,
+            )
+        },
+        number_format: document.schemas[spec.summary.id.as_str()].fields[&column.id]
+            .number_format
+            .clone(),
+    })
 }
 
 fn xlsx_header(
@@ -432,7 +457,6 @@ impl DesignerRuntime {
             .map(|(workbook, _)| workbook)
     }
 
-    #[allow(clippy::too_many_lines)] // One ordered projection, including working-size preflight.
     fn native_tables_workbook(
         &self,
         expected_revision: &str,
@@ -451,96 +475,17 @@ impl DesignerRuntime {
         let snapshot = self.session.export_snapshot();
         let document = snapshot.document();
         let working = self.profile == crate::capacity::SessionProfile::WorkingSize;
-        let profile = if working {
-            OutputProfile::WorkingSize
-        } else {
-            OutputProfile::NativeTables
-        };
         if working {
-            let specs = self
-                .collection_specs
-                .values()
-                .filter(|spec| !csv || spec.summary.id == selected.summary.id)
-                .collect::<Vec<_>>();
-            let limits = self.capacity_limits();
-            crate::capacity::check_limit(
-                crate::CapacityLimit::Collections,
-                limits.collections,
-                specs.len(),
-                None,
-            )?;
-            let mut rows = 0;
-            let mut formulas = 0;
-            for spec in specs {
-                crate::capacity::check_limit(
-                    crate::CapacityLimit::TableFields,
-                    limits.table_fields,
-                    spec.columns.len(),
-                    Some(&spec.summary.id),
-                )?;
-                crate::capacity::check_limit(
-                    crate::CapacityLimit::TableRows,
-                    limits.table_rows,
-                    spec.entities.len(),
-                    Some(&spec.summary.id),
-                )?;
-                rows += spec.entities.len();
-                formulas += spec
-                    .entities
-                    .iter()
-                    .map(|id| {
-                        document.entities[id]
-                            .fields
-                            .values()
-                            .filter(|value| matches!(value, Value::Formula(_)))
-                            .count()
-                    })
-                    .sum::<usize>();
-            }
-            crate::capacity::check_limit(
-                crate::CapacityLimit::TotalEntities,
-                limits.total_entities,
-                rows,
-                None,
-            )?;
-            crate::capacity::check_limit(
-                crate::CapacityLimit::Formulas,
-                limits.formulas,
-                formulas,
-                None,
-            )?;
+            self.check_working_capacity(document, &selected.summary.id, csv)?;
         }
-        let mut ledger = vec![finding(FidelityCategory::NativeEquivalent, "native_tables_outbound_profile", "workbook",
-            if working { "Native scalar output uses the working-size geometry, with 8 MiB encoded and 24 MiB expanded XLSX bounds." } else { "Native scalar output: at most 32 collections, 32 columns, 128 rows per collection, 1,024 total rows, 8 MiB encoded bytes and 24 MiB expanded XLSX. The shared incoming geometry is 32 sheets, 32 columns, 128 rows per sheet and 1,024 total rows, with separate 2 MiB source/8 MiB expanded bounds; its restricted Text-capacity exception is unchanged. Larger output is not promised reimportable." }.into())];
-        let (mut sheets, mut formulas) = (Vec::new(), Vec::new());
-        let mut exported = Vec::new();
-        let mut names = BTreeSet::new();
-        for collection in &self.collections {
-            let key = &collection.key;
-            let spec = &self.collection_specs[key];
-            if csv && spec.summary.id != selected.summary.id {
-                ledger.push(finding(FidelityCategory::LossyOnExport, "native_tables_csv_collection_excluded", &spec.summary.id,
-                    format!("CSV excludes collection {:?} ({key}); only the requested collection is exported.", spec.summary.display_name)));
-                continue;
-            }
-            if !scalar_mapping(document, spec, format) {
-                return Err(refused(
-                    "native_tables_unmapped_collection",
-                    &spec.summary.id,
-                    format!(
-                        "Collection {key:?} has no native scalar mapping; XLSX refuses mixed documents, and CSV requires an eligible selected collection."
-                    ),
-                ));
-            }
-            collection_findings(document, spec, &mut ledger, csv);
-            // Canonical specs are Rust-derived; the client supplies no names,
-            // identity mapping, row order or values.
-            let (sheet, projected) =
-                project_sheet(self, document, spec, format, &mut names, &mut ledger)?;
-            sheets.push(sheet);
-            formulas.push(projected);
-            exported.push(spec);
-        }
+        let mut ledger = vec![outbound_profile_finding(working)];
+        let projection = SheetProjection {
+            runtime: self,
+            document,
+            format,
+        };
+        let (mut sheets, mut formulas, exported) =
+            self.project_native_sheets(projection, &selected.summary.id, &mut ledger)?;
         if !csv {
             write_formulas(
                 document,
@@ -560,56 +505,189 @@ impl DesignerRuntime {
                 format!("Saved keyed-grouped-sum definition {id} and its calculated results are excluded.")));
         }
         if csv {
-            ledger.push(finding(FidelityCategory::LossyOnExport, "native_tables_csv_values_only", collection,
-                "CSV exports scalar lexical values only: typing and per-column number formats are not carried. Formula-leading Text or headers are refused; use typed XLSX.".into()));
-            // Either state alone is ambiguous on readback. Populated nonempty
-            // Text and empty tables have no value-level loss to disclose.
-            if selected.columns.iter().any(|column| {
-                !column.required
-                    && column.field_type == FieldType::Text
-                    && selected.entities.iter().any(|id| {
-                        match document.entities[id].fields.get(&column.id) {
-                            None => true,
-                            Some(Value::Text(value)) => value.is_empty(),
-                            _ => false,
-                        }
-                    })
-            }) {
-                ledger.push(finding(FidelityCategory::LossyOnExport, "native_tables_csv_blank_empty_text", &selected.summary.id,
-                    "CSV cannot distinguish an absent optional Text value from present empty Text; both export as an empty field. Retain the Tachiko source to preserve presence.".into()));
-            }
-            ledger.push(finding(FidelityCategory::NativeEquivalent, "native_tables_csv_number_precision", collection,
-                "CSV keeps full binary64 Number precision in shortest round-trip decimal text, including subnormal values. A spreadsheet application may infer types or round values when opening CSV.".into()));
+            csv_findings(document, selected, collection, &mut ledger);
         }
         let mut workbook = SourceWorkbook { sheets, ledger };
-        if csv {
-            validate_native_tables_csv(&workbook.sheets[0])
-                .map_err(|finding| DesignerError::NativeTablesExport { finding })?;
-        } else {
-            (if working {
-                crate::interop_adapter::validate_xlsx_compatibility(&workbook)
-            } else {
-                validate_native_tables_xlsx(&workbook)
-            })
-            .map_err(|finding| DesignerError::NativeTablesExport { finding })?;
-            let precision_findings = native_tables_xlsx_number_findings(&workbook);
-            workbook.ledger.extend(precision_findings);
-        }
-        validate_output_for_profile(&workbook, profile).map_err(|error| {
-            if let (true, crate::interop_adapter::InteropError::Capacity(capacity)) =
-                (working, &error)
-            {
-                return DesignerError::CapacityExceeded(capacity.clone());
-            }
-            refused(
-                "native_tables_output_refused",
-                "workbook",
-                error.to_string(),
-            )
-        })?;
+        validate_native_tables_output(&mut workbook, csv, working)?;
         let errors = formulas.into_iter().map(|sheet| sheet.errors).collect();
         Ok((workbook, errors))
     }
+
+    /// Working-size preflight over the collections this export will write.
+    fn check_working_capacity(
+        &self,
+        document: &Document,
+        selected: &str,
+        csv: bool,
+    ) -> Result<(), DesignerError> {
+        let specs = self
+            .collection_specs
+            .values()
+            .filter(|spec| !csv || spec.summary.id == selected)
+            .collect::<Vec<_>>();
+        let limits = self.capacity_limits();
+        crate::capacity::check_limit(
+            crate::CapacityLimit::Collections,
+            limits.collections,
+            specs.len(),
+            None,
+        )?;
+        let mut rows = 0;
+        let mut formulas = 0;
+        for spec in specs {
+            crate::capacity::check_limit(
+                crate::CapacityLimit::TableFields,
+                limits.table_fields,
+                spec.columns.len(),
+                Some(&spec.summary.id),
+            )?;
+            crate::capacity::check_limit(
+                crate::CapacityLimit::TableRows,
+                limits.table_rows,
+                spec.entities.len(),
+                Some(&spec.summary.id),
+            )?;
+            rows += spec.entities.len();
+            formulas += spec
+                .entities
+                .iter()
+                .map(|id| {
+                    document.entities[id]
+                        .fields
+                        .values()
+                        .filter(|value| matches!(value, Value::Formula(_)))
+                        .count()
+                })
+                .sum::<usize>();
+        }
+        crate::capacity::check_limit(
+            crate::CapacityLimit::TotalEntities,
+            limits.total_entities,
+            rows,
+            None,
+        )?;
+        crate::capacity::check_limit(
+            crate::CapacityLimit::Formulas,
+            limits.formulas,
+            formulas,
+            None,
+        )
+    }
+
+    /// Project every exported collection in client order; CSV keeps only `selected`.
+    fn project_native_sheets(
+        &self,
+        projection: SheetProjection<'_>,
+        selected: &str,
+        ledger: &mut Vec<FidelityFinding>,
+    ) -> Result<
+        (
+            Vec<SourceSheet>,
+            Vec<ProjectedFormulas>,
+            Vec<&CollectionSpec>,
+        ),
+        DesignerError,
+    > {
+        let csv = projection.format == ProjectionFormat::Csv;
+        let (mut sheets, mut formulas) = (Vec::new(), Vec::new());
+        let mut exported = Vec::new();
+        let mut names = BTreeSet::new();
+        for collection in &self.collections {
+            let key = &collection.key;
+            let spec = &self.collection_specs[key];
+            if csv && spec.summary.id != selected {
+                ledger.push(finding(FidelityCategory::LossyOnExport, "native_tables_csv_collection_excluded", &spec.summary.id,
+                    format!("CSV excludes collection {:?} ({key}); only the requested collection is exported.", spec.summary.display_name)));
+                continue;
+            }
+            if !scalar_mapping(projection.document, spec, projection.format) {
+                return Err(refused(
+                    "native_tables_unmapped_collection",
+                    &spec.summary.id,
+                    format!(
+                        "Collection {key:?} has no native scalar mapping; XLSX refuses mixed documents, and CSV requires an eligible selected collection."
+                    ),
+                ));
+            }
+            collection_findings(projection.document, spec, ledger, csv);
+            // Canonical specs are Rust-derived; the client supplies no names,
+            // identity mapping, row order or values.
+            let (sheet, projected) = project_sheet(projection, spec, &mut names, ledger)?;
+            sheets.push(sheet);
+            formulas.push(projected);
+            exported.push(spec);
+        }
+        Ok((sheets, formulas, exported))
+    }
+}
+
+fn outbound_profile_finding(working: bool) -> FidelityFinding {
+    finding(FidelityCategory::NativeEquivalent, "native_tables_outbound_profile", "workbook",
+        if working { "Native scalar output uses the working-size geometry, with 8 MiB encoded and 24 MiB expanded XLSX bounds." } else { "Native scalar output: at most 32 collections, 32 columns, 128 rows per collection, 1,024 total rows, 8 MiB encoded bytes and 24 MiB expanded XLSX. The shared incoming geometry is 32 sheets, 32 columns, 128 rows per sheet and 1,024 total rows, with separate 2 MiB source/8 MiB expanded bounds; its restricted Text-capacity exception is unchanged. Larger output is not promised reimportable." }.into())
+}
+
+fn csv_findings(
+    document: &Document,
+    selected: &CollectionSpec,
+    collection: &str,
+    ledger: &mut Vec<FidelityFinding>,
+) {
+    ledger.push(finding(FidelityCategory::LossyOnExport, "native_tables_csv_values_only", collection,
+        "CSV exports scalar lexical values only: typing and per-column number formats are not carried. Formula-leading Text or headers are refused; use typed XLSX.".into()));
+    // Either state alone is ambiguous on readback. Populated nonempty
+    // Text and empty tables have no value-level loss to disclose.
+    if selected.columns.iter().any(|column| {
+        !column.required
+            && column.field_type == FieldType::Text
+            && selected.entities.iter().any(|id| {
+                match document.entities[id].fields.get(&column.id) {
+                    None => true,
+                    Some(Value::Text(value)) => value.is_empty(),
+                    _ => false,
+                }
+            })
+    }) {
+        ledger.push(finding(FidelityCategory::LossyOnExport, "native_tables_csv_blank_empty_text", &selected.summary.id,
+            "CSV cannot distinguish an absent optional Text value from present empty Text; both export as an empty field. Retain the Tachiko source to preserve presence.".into()));
+    }
+    ledger.push(finding(FidelityCategory::NativeEquivalent, "native_tables_csv_number_precision", collection,
+        "CSV keeps full binary64 Number precision in shortest round-trip decimal text, including subnormal values. A spreadsheet application may infer types or round values when opening CSV.".into()));
+}
+
+fn validate_native_tables_output(
+    workbook: &mut SourceWorkbook,
+    csv: bool,
+    working: bool,
+) -> Result<(), DesignerError> {
+    let profile = if working {
+        OutputProfile::WorkingSize
+    } else {
+        OutputProfile::NativeTables
+    };
+    if csv {
+        validate_native_tables_csv(&workbook.sheets[0])
+            .map_err(|finding| DesignerError::NativeTablesExport { finding })?;
+    } else {
+        (if working {
+            crate::interop_adapter::validate_xlsx_compatibility(workbook)
+        } else {
+            validate_native_tables_xlsx(workbook)
+        })
+        .map_err(|finding| DesignerError::NativeTablesExport { finding })?;
+        let precision_findings = native_tables_xlsx_number_findings(workbook);
+        workbook.ledger.extend(precision_findings);
+    }
+    validate_output_for_profile(workbook, profile).map_err(|error| {
+        if let (true, crate::interop_adapter::InteropError::Capacity(capacity)) = (working, &error)
+        {
+            return DesignerError::CapacityExceeded(capacity.clone());
+        }
+        refused(
+            "native_tables_output_refused",
+            "workbook",
+            error.to_string(),
+        )
+    })
 }
 
 /// Both transports call the same encoder and return its exact receipt/ledger.
