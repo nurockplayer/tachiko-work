@@ -326,7 +326,6 @@ struct HostAdmissionControls<'a> {
 /// Research A1 host path: start from the same exact filesystem tree as A0,
 /// retain only manifest/schema bytes and one entity record at a time, and
 /// publish semantic authority only after complete exact admission.
-#[allow(clippy::too_many_lines)]
 fn admit_one_pass_host(
     root: &Path,
     collect_work: bool,
@@ -888,15 +887,42 @@ fn parse_child_rss(stdout: &[u8], stderr: &[u8]) -> (usize, usize) {
     (steady, peak)
 }
 
-#[allow(clippy::too_many_lines)]
+/// Mutable totals and retained facts of one structural spine scan.
+#[derive(Default)]
+struct SpineScanState {
+    fingerprint: sha2::Sha256,
+    source_bytes: usize,
+    strict_input_bytes: usize,
+    directory_entities: Vec<DirectoryEntity>,
+    field_presence: Vec<FieldPresenceFact>,
+    references: Vec<EntityReferenceFact>,
+    formula_dependencies: BTreeMap<IndexedFieldRef, BTreeSet<IndexedFieldRef>>,
+    entity_schemas: BTreeMap<String, String>,
+    entity_keys: BTreeSet<String>,
+    entity_records: usize,
+    formula_ast_nodes: usize,
+    reference_edges: usize,
+    formula_dependency_edges: usize,
+}
+
+/// One LF-stripped JSONL record and where it sits in its entity shard.
+#[derive(Clone, Copy)]
+struct SpineRecord<'a> {
+    relative: &'a str,
+    shard: usize,
+    index: usize,
+    offset: u64,
+    bytes: &'a [u8],
+}
+
 fn scan_spine_host(root: &Path, retain_structural: bool) -> Result<SpineScan, FormatError> {
     let started = Instant::now();
     super::super::host::require_directory(root, "canonical .roproj root")?;
     super::super::host::require_exact_root_entries(root)?;
-    let mut fingerprint = sha2::Sha256::new();
+    let mut state = SpineScanState::default();
 
     let manifest_bytes = super::super::host::read_file(&root.join(ROPROJ_V1_PATHS[0]))?;
-    hash_frame(&mut fingerprint, ROPROJ_V1_PATHS[0], &manifest_bytes);
+    hash_frame(&mut state.fingerprint, ROPROJ_V1_PATHS[0], &manifest_bytes);
     let manifest = decode_manifest(&manifest_bytes)?;
     if render_manifest(&manifest)?.as_bytes() != manifest_bytes {
         return invalid_representation("manifest.json is not canonical .roproj/v1".to_owned());
@@ -904,7 +930,7 @@ fn scan_spine_host(root: &Path, retain_structural: bool) -> Result<SpineScan, Fo
     super::super::host::require_exact_entity_entries(&root.join("entities"))?;
 
     let schemas_bytes = super::super::host::read_file(&root.join(ROPROJ_V1_PATHS[1]))?;
-    hash_frame(&mut fingerprint, ROPROJ_V1_PATHS[1], &schemas_bytes);
+    hash_frame(&mut state.fingerprint, ROPROJ_V1_PATHS[1], &schemas_bytes);
     let schema_dtos: Vec<SchemaV1> = decode_json_file(ROPROJ_V1_PATHS[1], &schemas_bytes)?;
     if render_schemas(&schema_dtos)?.as_bytes() != schemas_bytes {
         return invalid_representation("schemas.json is not canonical .roproj/v1".to_owned());
@@ -914,164 +940,197 @@ fn scan_spine_host(root: &Path, retain_structural: bool) -> Result<SpineScan, Fo
     validate_directory_keys(&directory_schemas)?;
     let schema_fields = schema_field_lookup(&directory_schemas);
 
-    let mut source_bytes = manifest_bytes.len() + schemas_bytes.len();
-    let mut strict_input_bytes = source_bytes;
-    let mut directory_entities = Vec::new();
-    let mut field_presence = Vec::new();
-    let mut references = Vec::new();
-    let mut formula_dependencies = BTreeMap::new();
-    let mut entity_schemas = BTreeMap::new();
-    let mut entity_keys = BTreeSet::new();
-    let mut entity_records = 0;
-    let mut formula_ast_nodes = 0;
-    let mut reference_edges = 0;
-    let mut formula_dependency_edges = 0;
-
+    state.source_bytes = manifest_bytes.len() + schemas_bytes.len();
+    state.strict_input_bytes = state.source_bytes;
     for (shard, relative) in ROPROJ_V1_PATHS.iter().enumerate().skip(2) {
-        let path = root.join(relative);
-        let file_length = std::fs::metadata(&path)
-            .map_err(|source| FormatError::Read {
-                path: path.clone(),
-                source,
-            })?
-            .len();
-        hash_frame_header(&mut fingerprint, relative, file_length);
-        let file = File::open(&path).map_err(|source| FormatError::Read {
-            path: path.clone(),
-            source,
-        })?;
-        let mut reader = BufReader::new(file);
-        let mut line = Vec::new();
-        let mut previous_id: Option<String> = None;
-        let mut offset = 0_u64;
-        let mut record_index = 0;
-        loop {
-            line.clear();
-            let read = reader
-                .read_until(b'\n', &mut line)
-                .map_err(|source| FormatError::Read {
-                    path: path.clone(),
-                    source,
-                })?;
-            if read == 0 {
-                break;
-            }
-            fingerprint.update(&line);
-            source_bytes += read;
-            let Some(record_bytes) = line.strip_suffix(b"\n") else {
-                return invalid_representation(format!(
-                    "nonempty entity shard '{relative}' must end with one LF"
-                ));
-            };
-            if record_bytes.is_empty() {
-                return invalid_representation(format!(
-                    "entity shard '{relative}' contains a blank JSONL record"
-                ));
-            }
-            record_index += 1;
-            strict_input_bytes += record_bytes.len();
-            let record_path = format!("{relative}:{record_index}");
-            let record = utf8(&record_path, record_bytes)?;
-            inspect_roproj(record, ROPROJ_V1_MAX_JSON_NESTING)
-                .map_err(|error| map_frontend_error(&record_path, error))?;
-            let dto: EntityV1 = deserialize_roproj(&record_path, record)?;
-            require_id("entity id", &dto.id)?;
-            ensure_increasing("entity", previous_id.as_deref(), &dto.id)?;
-            previous_id = Some(dto.id.clone());
-            if shard_index(&dto.id) != shard - 2 {
-                return invalid_representation(format!(
-                    "entity '{}' is in wrong shard '{relative}'",
-                    dto.id
-                ));
-            }
-            let mut canonical_record = String::with_capacity(record.len());
-            write_entity(&mut canonical_record, &dto)?;
-            if canonical_record != record {
-                return invalid_representation(format!(
-                    "entity record '{record_path}' is not canonical .roproj/v1"
-                ));
-            }
-
-            if !is_valid_identifier(&dto.key) {
-                return invalid_representation(format!(
-                    "entity key '{}' is not a valid human key",
-                    dto.key
-                ));
-            }
-            if !entity_keys.insert(dto.key.clone()) {
-                return invalid_representation(format!(
-                    "duplicate entity key '{}' across the document",
-                    dto.key
-                ));
-            }
-            if entity_schemas
-                .insert(dto.id.clone(), dto.schema.clone())
-                .is_some()
-            {
-                return invalid_representation(format!("duplicate entity id '{}'", dto.id));
-            }
-            directory_entities.push(DirectoryEntity {
-                id: dto.id.clone(),
-                key: dto.key.clone(),
-                schema: dto.schema.clone(),
-                locator: RecordLocator {
-                    path: (*relative).to_owned(),
-                    offset,
-                    length: u64::try_from(record_bytes.len()).unwrap(),
-                    record_sha256: sha256_hex(record_bytes),
-                },
-            });
-            // Directory output does not retain these facts, but exact source
-            // admission still needs them temporarily to reject missing fields,
-            // type/reference errors, and malformed formula coverage.
-            let (nodes, entity_references, dependencies) = retain_structural_facts(
-                &dto,
-                &mut field_presence,
-                &mut references,
-                &mut formula_dependencies,
-            );
-            formula_ast_nodes += nodes;
-            reference_edges += entity_references;
-            formula_dependency_edges += dependencies;
-            // Conversion validates stable IDs, finite Number values, and the
-            // complete bound formula depth/node contract before payload drop.
-            drop(dto.into_semantic()?);
-            entity_records += 1;
-            offset += u64::try_from(read).unwrap();
-        }
-        if offset != file_length {
-            return invalid_representation(format!(
-                "entity shard '{relative}' changed during structural scan"
-            ));
-        }
+        scan_spine_shard(&mut state, root, shard, relative)?;
     }
 
-    let source_fingerprint = hex_digest(&fingerprint.finalize());
+    let source_fingerprint = hex_digest(&std::mem::take(&mut state.fingerprint).finalize());
     let directory = Directory {
         source_fingerprint,
         document_id: manifest.document.id,
         document_title: manifest.document.title,
         schemas: directory_schemas,
-        entities: directory_entities,
+        entities: std::mem::take(&mut state.directory_entities),
     };
+    finish_spine_scan(state, directory, &schema_fields, retain_structural, started)
+}
+
+fn scan_spine_shard(
+    state: &mut SpineScanState,
+    root: &Path,
+    shard: usize,
+    relative: &str,
+) -> Result<(), FormatError> {
+    let path = root.join(relative);
+    let file_length = std::fs::metadata(&path)
+        .map_err(|source| FormatError::Read {
+            path: path.clone(),
+            source,
+        })?
+        .len();
+    hash_frame_header(&mut state.fingerprint, relative, file_length);
+    let file = File::open(&path).map_err(|source| FormatError::Read {
+        path: path.clone(),
+        source,
+    })?;
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    let mut previous_id: Option<String> = None;
+    let mut offset = 0_u64;
+    let mut index = 0;
+    loop {
+        line.clear();
+        let read = reader
+            .read_until(b'\n', &mut line)
+            .map_err(|source| FormatError::Read {
+                path: path.clone(),
+                source,
+            })?;
+        if read == 0 {
+            break;
+        }
+        state.fingerprint.update(&line);
+        state.source_bytes += read;
+        let Some(bytes) = line.strip_suffix(b"\n") else {
+            return invalid_representation(format!(
+                "nonempty entity shard '{relative}' must end with one LF"
+            ));
+        };
+        if bytes.is_empty() {
+            return invalid_representation(format!(
+                "entity shard '{relative}' contains a blank JSONL record"
+            ));
+        }
+        index += 1;
+        state.strict_input_bytes += bytes.len();
+        let record = SpineRecord {
+            relative,
+            shard,
+            index,
+            offset,
+            bytes,
+        };
+        admit_spine_record(state, record, &mut previous_id)?;
+        offset += u64::try_from(read).unwrap();
+    }
+    if offset != file_length {
+        return invalid_representation(format!(
+            "entity shard '{relative}' changed during structural scan"
+        ));
+    }
+    Ok(())
+}
+
+fn admit_spine_record(
+    state: &mut SpineScanState,
+    record: SpineRecord<'_>,
+    previous_id: &mut Option<String>,
+) -> Result<(), FormatError> {
+    let SpineRecord {
+        relative,
+        shard,
+        index,
+        offset,
+        bytes,
+    } = record;
+    let record_path = format!("{relative}:{index}");
+    let text = utf8(&record_path, bytes)?;
+    inspect_roproj(text, ROPROJ_V1_MAX_JSON_NESTING)
+        .map_err(|error| map_frontend_error(&record_path, error))?;
+    let dto: EntityV1 = deserialize_roproj(&record_path, text)?;
+    require_id("entity id", &dto.id)?;
+    ensure_increasing("entity", previous_id.as_deref(), &dto.id)?;
+    *previous_id = Some(dto.id.clone());
+    if shard_index(&dto.id) != shard - 2 {
+        return invalid_representation(format!(
+            "entity '{}' is in wrong shard '{relative}'",
+            dto.id
+        ));
+    }
+    let mut canonical_record = String::with_capacity(text.len());
+    write_entity(&mut canonical_record, &dto)?;
+    if canonical_record != text {
+        return invalid_representation(format!(
+            "entity record '{record_path}' is not canonical .roproj/v1"
+        ));
+    }
+
+    if !is_valid_identifier(&dto.key) {
+        return invalid_representation(format!(
+            "entity key '{}' is not a valid human key",
+            dto.key
+        ));
+    }
+    if !state.entity_keys.insert(dto.key.clone()) {
+        return invalid_representation(format!(
+            "duplicate entity key '{}' across the document",
+            dto.key
+        ));
+    }
+    if state
+        .entity_schemas
+        .insert(dto.id.clone(), dto.schema.clone())
+        .is_some()
+    {
+        return invalid_representation(format!("duplicate entity id '{}'", dto.id));
+    }
+    state.directory_entities.push(DirectoryEntity {
+        id: dto.id.clone(),
+        key: dto.key.clone(),
+        schema: dto.schema.clone(),
+        locator: RecordLocator {
+            path: relative.to_owned(),
+            offset,
+            length: u64::try_from(bytes.len()).unwrap(),
+            record_sha256: sha256_hex(bytes),
+        },
+    });
+    // Directory output does not retain these facts, but exact source
+    // admission still needs them temporarily to reject missing fields,
+    // type/reference errors, and malformed formula coverage.
+    let (nodes, entity_references, dependencies) = retain_structural_facts(
+        &dto,
+        &mut state.field_presence,
+        &mut state.references,
+        &mut state.formula_dependencies,
+    );
+    state.formula_ast_nodes += nodes;
+    state.reference_edges += entity_references;
+    state.formula_dependency_edges += dependencies;
+    // Conversion validates stable IDs, finite Number values, and the
+    // complete bound formula depth/node contract before payload drop.
+    drop(dto.into_semantic()?);
+    state.entity_records += 1;
+    Ok(())
+}
+
+fn finish_spine_scan(
+    state: SpineScanState,
+    directory: Directory,
+    schema_fields: &BTreeMap<(String, String), (FieldTypeFact, bool)>,
+    retain_structural: bool,
+    started: Instant,
+) -> Result<SpineScan, FormatError> {
     validate_directory_coverage(&directory)?;
     validate_structural_coverage(
         &directory,
-        &schema_fields,
-        &entity_schemas,
-        &field_presence,
-        &references,
-        &formula_dependencies,
+        schema_fields,
+        &state.entity_schemas,
+        &state.field_presence,
+        &state.references,
+        &state.formula_dependencies,
     )?;
     let (directory, structural) = if retain_structural {
-        let reverse_formula_dependencies = reverse_edges(&formula_dependencies);
+        let reverse_formula_dependencies = reverse_edges(&state.formula_dependencies);
         (
             None,
             Some(StructuralIndex {
                 directory,
-                field_presence,
-                references,
-                formula_dependencies: dependency_facts(&formula_dependencies),
+                field_presence: state.field_presence,
+                references: state.references,
+                formula_dependencies: dependency_facts(&state.formula_dependencies),
                 reverse_formula_dependencies: dependency_facts(&reverse_formula_dependencies),
             }),
         )
@@ -1088,14 +1147,14 @@ fn scan_spine_host(root: &Path, retain_structural: bool) -> Result<SpineScan, Fo
         directory,
         structural,
         work: AdmissionWork {
-            source_bytes,
-            nesting_scan_bytes: strict_input_bytes,
-            json_parser_deserializer_bytes: strict_input_bytes * 3,
-            canonical_render_bytes: source_bytes,
-            entity_records,
-            formula_ast_nodes,
-            reference_edges,
-            formula_dependency_edges,
+            source_bytes: state.source_bytes,
+            nesting_scan_bytes: state.strict_input_bytes,
+            json_parser_deserializer_bytes: state.strict_input_bytes * 3,
+            canonical_render_bytes: state.source_bytes,
+            entity_records: state.entity_records,
+            formula_ast_nodes: state.formula_ast_nodes,
+            reference_edges: state.reference_edges,
+            formula_dependency_edges: state.formula_dependency_edges,
         },
         scan_time,
         serialized_bytes,
@@ -2791,7 +2850,10 @@ fn percentile(samples: &mut [Duration], percentile: usize) -> Duration {
     samples[index]
 }
 
-#[allow(clippy::assertions_on_constants)]
+#[allow(
+    clippy::assertions_on_constants,
+    reason = "The measurement must refuse debug builds at run time."
+)]
 fn require_release_profile() {
     assert!(
         !cfg!(debug_assertions),
