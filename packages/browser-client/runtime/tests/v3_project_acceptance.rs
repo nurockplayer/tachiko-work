@@ -1202,7 +1202,7 @@ fn neither_lossless_reopen() {
 const FULL_OPENED_PROJECTION_LIMIT: usize = 65_536;
 const FULL_OPENED_PROJECTION_LIMIT_PLUS_ONE: usize = 65_537;
 
-#[allow(clippy::too_many_lines)] // One independent literal projection assembly is the sizing oracle.
+// Assemble the sizing oracle independently of the runtime projection code.
 fn independent_opened_projection(
     revision: &str,
     definition_ids: &[String],
@@ -1217,7 +1217,35 @@ fn independent_opened_projection(
         headerless: false,
         data_start_row: 2,
     };
-    let columns = [
+    let columns = independent_opened_columns();
+    let rows = independent_opened_rows(date_value, quantity);
+    OpenedProjection {
+        bootstrap: BootstrapProjection {
+            title: "Imported workbook".to_owned(),
+            revision: revision.to_owned(),
+            default_collection: "sheet_1".to_owned(),
+            collections: vec![collection.clone()],
+            keyed_grouped_sum_definition_ids: definition_ids.to_vec(),
+        },
+        table: TableProjection {
+            revision: revision.to_owned(),
+            cell_styling: CellStylingCapability::Supported,
+            tracker_profile: None,
+            // All-optional scalar imports (Date included) are native since #598.
+            native_table_profile: Some(true),
+            collection,
+            columns,
+            rows,
+            column_totals: BTreeMap::from([
+                (FIELD_IDS[2].to_owned(), Some(quantity + 5.0)),
+                (FIELD_IDS[3].to_owned(), Some(400.0)),
+            ]),
+        },
+    }
+}
+
+fn independent_opened_columns() -> Vec<ColumnProjection> {
+    [
         ("column_1", "text"),
         ("column_2", "text"),
         ("column_3", "number"),
@@ -1241,7 +1269,10 @@ fn independent_opened_projection(
         style: None,
         width: None,
     })
-    .collect::<Vec<_>>();
+    .collect()
+}
+
+fn independent_opened_rows(date_value: &str, quantity: f64) -> Vec<RowProjection> {
     let quantity_value = quantity.to_string();
     let source_rows = [
         (
@@ -1261,7 +1292,7 @@ fn independent_opened_projection(
             ["NOTE", "Paper", "5", "200", "2026-09-27"],
         ),
     ];
-    let rows = source_rows
+    source_rows
         .into_iter()
         .map(|(row_id, row_key, values)| RowProjection {
             hidden: false,
@@ -1273,64 +1304,48 @@ fn independent_opened_projection(
             fields: values
                 .into_iter()
                 .enumerate()
-                .map(|(index, value)| {
-                    let stored = match index {
-                        0 | 1 => StoredValueProjection::Text {
-                            value: value.to_owned(),
-                        },
-                        2 | 3 => StoredValueProjection::Number {
-                            value: value.parse().unwrap(),
-                        },
-                        4 => StoredValueProjection::Date {
-                            value: Date::parse(value).unwrap(),
-                        },
-                        _ => unreachable!(),
-                    };
-                    FieldProjection {
-                        blank: false,
-                        target: FieldTarget {
-                            entity: row_id.to_owned(),
-                            field: FIELD_IDS[index].to_owned(),
-                        },
-                        address: format!("{row_key}.column_{}", index + 1),
-                        editable_scalar: Some(match index {
-                            0 | 1 => ScalarKind::Text,
-                            2 | 3 => ScalarKind::Number,
-                            4 => ScalarKind::Date,
-                            _ => unreachable!(),
-                        }),
-                        stored: Some(stored),
-                        formula: None,
-                        calculated: None,
-                        diagnostics: vec![],
-                        display: None,
-                    }
-                })
+                .map(|(index, value)| independent_opened_field(row_id, row_key, index, value))
                 .collect(),
         })
-        .collect();
-    OpenedProjection {
-        bootstrap: BootstrapProjection {
-            title: "Imported workbook".to_owned(),
-            revision: revision.to_owned(),
-            default_collection: "sheet_1".to_owned(),
-            collections: vec![collection.clone()],
-            keyed_grouped_sum_definition_ids: definition_ids.to_vec(),
+        .collect()
+}
+
+fn independent_opened_field(
+    row_id: &str,
+    row_key: &str,
+    index: usize,
+    value: &str,
+) -> FieldProjection {
+    let stored = match index {
+        0 | 1 => StoredValueProjection::Text {
+            value: value.to_owned(),
         },
-        table: TableProjection {
-            revision: revision.to_owned(),
-            cell_styling: CellStylingCapability::Supported,
-            tracker_profile: None,
-            // All-optional scalar imports (Date included) are native since #598.
-            native_table_profile: Some(true),
-            collection,
-            columns,
-            rows,
-            column_totals: BTreeMap::from([
-                (FIELD_IDS[2].to_owned(), Some(quantity + 5.0)),
-                (FIELD_IDS[3].to_owned(), Some(400.0)),
-            ]),
+        2 | 3 => StoredValueProjection::Number {
+            value: value.parse().unwrap(),
         },
+        4 => StoredValueProjection::Date {
+            value: Date::parse(value).unwrap(),
+        },
+        _ => unreachable!(),
+    };
+    FieldProjection {
+        blank: false,
+        target: FieldTarget {
+            entity: row_id.to_owned(),
+            field: FIELD_IDS[index].to_owned(),
+        },
+        address: format!("{row_key}.column_{}", index + 1),
+        editable_scalar: Some(match index {
+            0 | 1 => ScalarKind::Text,
+            2 | 3 => ScalarKind::Number,
+            4 => ScalarKind::Date,
+            _ => unreachable!(),
+        }),
+        stored: Some(stored),
+        formula: None,
+        calculated: None,
+        diagnostics: vec![],
+        display: None,
     }
 }
 
