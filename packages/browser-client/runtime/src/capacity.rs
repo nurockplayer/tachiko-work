@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use tachiko_workspace_engine::{
-    ConditionalAggregate, Document, EntityId, Expression, FieldId, FieldType, SchemaId, Value,
+    ColumnCriterion, ConditionalAggregate, Document, EntityId, Expression, FieldId, FieldType,
+    SchemaId, Value,
 };
 use thiserror::Error;
 
@@ -398,19 +399,7 @@ fn formula_usage<'a>(
             Expression::ColumnConditional {
                 aggregate,
                 criteria,
-            } => {
-                if let ConditionalAggregate::Sum(column) | ConditionalAggregate::Average(column) =
-                    aggregate.as_ref()
-                {
-                    columns.insert((&column.schema, &column.field));
-                }
-                for criterion in criteria {
-                    columns.insert((&criterion.column.schema, &criterion.column.field));
-                    if let Some(expression) = &criterion.value {
-                        pending.push(expression.as_ref());
-                    }
-                }
-            }
+            } => conditional_usage(aggregate, criteria, &mut columns, &mut pending),
             _ => pending.extend(expression.children()),
         }
     }
@@ -426,6 +415,24 @@ fn formula_usage<'a>(
             .sum::<usize>(),
     };
     (nodes, dependencies.len() + column_edges)
+}
+
+/// Records the columns a conditional aggregate reads and queues its criterion values.
+fn conditional_usage<'a>(
+    aggregate: &'a ConditionalAggregate,
+    criteria: &'a [ColumnCriterion],
+    columns: &mut BTreeSet<(&'a SchemaId, &'a FieldId)>,
+    pending: &mut Vec<&'a Expression>,
+) {
+    if let ConditionalAggregate::Sum(column) | ConditionalAggregate::Average(column) = aggregate {
+        columns.insert((&column.schema, &column.field));
+    }
+    for criterion in criteria {
+        columns.insert((&criterion.column.schema, &criterion.column.field));
+        if let Some(expression) = &criterion.value {
+            pending.push(expression.as_ref());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -500,8 +507,18 @@ pub(crate) fn value_edit_usage(
             usage.dependency_edges = usage.dependency_edges.saturating_add(edges);
         }
     }
-    // A stored entry can only add a field, never remove one, so the largest
-    // stored-field count only grows.
+    widen_touched_tables(&mut usage, base_document, candidate, touched_entities);
+    usage
+}
+
+/// A stored entry can only add a field, never remove one, so the largest
+/// stored-field count of each touched entity's table only grows.
+fn widen_touched_tables(
+    usage: &mut CapacityUsage,
+    base_document: &Document,
+    candidate: &Document,
+    touched_entities: BTreeSet<&EntityId>,
+) {
     for entity_id in touched_entities {
         let Some(entity) = candidate.entities.get(entity_id) else {
             continue;
@@ -513,7 +530,6 @@ pub(crate) fn value_edit_usage(
             table.fields = table.fields.max(entity.fields.len());
         }
     }
-    usage
 }
 
 /// The formula an optional stored value carries, if any.
