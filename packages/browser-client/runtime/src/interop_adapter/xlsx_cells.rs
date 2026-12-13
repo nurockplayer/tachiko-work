@@ -279,8 +279,12 @@ pub(super) fn validate_footer_styles(
 fn register_footer_styles(workbook: &SourceWorkbook, styles: &mut Vec<CellStyle>) {
     for sheet in &workbook.sheets {
         for (column, cell) in sheet.layout.export_footer.iter().enumerate() {
-            if cell.formula.is_some() {
-                register_style(styles, output_style(sheet, column, cell));
+            let style = output_style(sheet, column, cell);
+            // Elapsed totals keep their existing General-or-matching-row style.
+            let elapsed =
+                crate::interop_number_format::is_elapsed_format(style.number_format.as_deref());
+            if cell.formula.is_some() && !elapsed {
+                register_style(styles, style);
             }
         }
     }

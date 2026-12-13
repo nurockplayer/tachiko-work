@@ -322,9 +322,11 @@ fn is_negative_elapsed(
     let style = footer_styles.map_or(&candidate, |styles| {
         &styles[resolved_style_index(&candidate, (styles, DEFAULT_STYLE_INDEX))]
     });
-    style
-        .number_format
-        .as_deref()
+    is_elapsed_format(style.number_format.as_deref())
+}
+
+pub(crate) fn is_elapsed_format(pattern: Option<&str>) -> bool {
+    pattern
         .and_then(time_pattern)
         .is_some_and(TimeFormatPattern::is_elapsed)
 }
