@@ -1168,14 +1168,14 @@ fn prepare_xlsx_bounds_negative_elapsed_disclosure_to_one_finding() {
     );
 }
 
-fn elapsed_footer_source() -> SourceWorkbook {
+fn elapsed_footer_source(bold_rows: [bool; 2]) -> SourceWorkbook {
     let mut source = import_csv(b"Item,Time\na,-0.5\nb,-0.5\n", &ImportOptions::default()).unwrap();
     let sheet = &mut source.sheets[0];
     sheet.name = "Timesheet".into();
-    for row in &mut sheet.rows {
+    for (row, bold) in sheet.rows.iter_mut().zip(bold_rows) {
         row[1].value = SourceValue::Number { value: -0.5 };
         row[1].style.number_format = Some("[h]:mm".into());
-        row[1].style.bold = true;
+        row[1].style.bold = bold;
     }
     let total = |value, formula: Option<&str>| SourceCell {
         value,
@@ -1198,7 +1198,7 @@ fn elapsed_footer_source() -> SourceWorkbook {
 
 #[test]
 fn prepare_xlsx_discloses_negative_elapsed_generated_footer() {
-    let source = elapsed_footer_source();
+    let source = elapsed_footer_source([true, false]);
     let original = export_xlsx(&source).unwrap();
     assert!(
         import_xlsx(&original).unwrap().sheets[0]
@@ -1219,14 +1219,63 @@ fn prepare_xlsx_discloses_negative_elapsed_generated_footer() {
 
 #[test]
 fn prepare_xlsx_omits_negative_elapsed_footer_written_as_general() {
-    let mut source = elapsed_footer_source();
-    // Mixed elapsed formats stay on the data cells and leave the column General.
-    source.sheets[0].rows[1][1].style.number_format = Some("[h]:mm:ss".into());
+    let source = elapsed_footer_source([true, true]);
     let findings = prepare_elapsed_ledger(&source);
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0]["location"], "Timesheet!B2");
     let message = findings[0]["message"].as_str().unwrap();
     assert!(message.contains("2 negative"), "{message}");
+}
+
+#[test]
+fn prepare_xlsx_keeps_count_footer_general_under_percent_column() {
+    let mut source = import_csv(b"Item,Rate\na,0.25\nb,0.5\n", &ImportOptions::default()).unwrap();
+    let sheet = &mut source.sheets[0];
+    sheet.name = "Rates".into();
+    for row in &mut sheet.rows {
+        row[1].style.number_format = Some("0.00%".into());
+        row[1].style.bold = true;
+    }
+    let total = |value, formula: Option<&str>| SourceCell {
+        value,
+        formula: formula.map(Into::into),
+        ..SourceCell::default()
+    };
+    sheet.rows.push(vec![
+        total(
+            SourceValue::Text {
+                value: "Total".into(),
+            },
+            None,
+        ),
+        total(SourceValue::Number { value: 2.0 }, Some("COUNT(B2:B3)")),
+    ]);
+    let original = export_xlsx(&source).unwrap();
+    let imported = import_xlsx(&original).unwrap();
+    assert!(imported.sheets[0].layout.summary_row.is_some());
+    let (mut host, opened, _) = open(&original, &imported.sheets, false);
+    let prepared = send(
+        &mut host,
+        &json!({
+            "type":"export", "expected_revision":"resident/0", "format":"xlsx",
+            "metadata":opened["metadata"], "collection":"sheet_1"
+        }),
+        &[],
+    );
+    ok(&prepared.reply);
+    let parts = parts(prepared.bytes.as_deref().unwrap());
+    let styles = String::from_utf8(parts["xl/styles.xml"].clone()).unwrap();
+    let (_, cell_formats) = styles.split_once("<cellXfs").unwrap();
+    let (cell_formats, _) = cell_formats.split_once("</cellXfs>").unwrap();
+    let xfs = xml_entries(
+        format!("<cellXfs{cell_formats}</cellXfs>").as_bytes(),
+        b"xf",
+    );
+    let sheet = &parts[FIRST_SHEET];
+    let cells = xml_entries(sheet, b"c");
+    let footer = cells.iter().find(|cell| cell["r"] == "B4").unwrap();
+    let xf = &xfs[footer["s"].parse::<usize>().unwrap()];
+    assert_eq!(xf["numFmtId"], "0", "{styles}");
 }
 
 #[test]
