@@ -315,3 +315,49 @@ fn native_title_and_sum_footer_round_trip_with_default_xlsx_options() {
     assert_eq!(summary.cells[0].column, 1);
     assert_eq!(summary.cells[0].aggregate, SummaryAggregate::Total);
 }
+
+#[test]
+fn single_column_native_title_adds_no_blank_data_row_on_xlsx_reimport() {
+    use super::{SourceValue, Value, import_xlsx};
+
+    let mut document = Document::empty("shopping", "Shopping");
+    let mut item = field("item", FieldType::Text, false);
+    item.display_name = Some("Item".into());
+    add_table(
+        &mut document,
+        "groceries",
+        "groceries",
+        "Groceries",
+        vec![item],
+        vec![vec![Some(Value::Text("Milk".into()))]],
+    );
+    let mut presentation = PresentationStore::default();
+    presentation.tables.insert(
+        "groceries".into(),
+        TablePresentation {
+            title: Some("Shopping list".into()),
+            ..TablePresentation::default()
+        },
+    );
+    let tree = encode_roproj_v3_with_presentation(&document, &presentation).unwrap();
+    let project = encode_portable_package_v1(&tree).unwrap();
+    let mut host = DesignerHost::new();
+    let opened: Json =
+        serde_json::from_slice(&host.open_portable_ro(&project, OCCURRENCE.as_bytes())).unwrap();
+    assert_eq!(opened["status"], "ok", "{opened}");
+    let (reply, bytes) = export(&mut host, "resident/0", "groceries", "xlsx");
+    assert_eq!(reply["status"], "ok", "{reply}");
+
+    let workbook = import_xlsx(&bytes.unwrap()).unwrap();
+    let sheet = &workbook.sheets[0];
+    assert_eq!(sheet.columns[0].name, "Shopping list");
+    let values: Vec<_> = sheet
+        .rows
+        .iter()
+        .map(|row| match &row[0].value {
+            SourceValue::Text { value } => Some(value.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(values, [Some("Item"), Some("Milk")]);
+}

@@ -22,18 +22,17 @@ impl DesignerRuntime {
     }
 
     pub(super) fn imported_xlsx_offset(&self, sheet: &InteropSheetMetadata) -> usize {
-        self.xlsx_offset(&sheet.schema_id) as usize
+        self.xlsx_offset(&sheet.schema_id, sheet.columns.len()) as usize
     }
 
-    fn xlsx_offset(&self, schema: &str) -> u32 {
+    fn xlsx_offset(&self, schema: &str, column_count: usize) -> u32 {
         self.xlsx_source_layout(schema).map_or_else(
             || {
-                2 * u32::from(
-                    self.presentation
-                        .tables
-                        .get(schema)
-                        .is_some_and(|table| table.title.is_some()),
-                )
+                self.presentation
+                    .tables
+                    .get(schema)
+                    .filter(|table| table.title.is_some())
+                    .map_or(0, |_| if column_count >= 2 { 2 } else { 1 })
             },
             |layout| layout.header_row - 1,
         )
@@ -56,7 +55,7 @@ impl DesignerRuntime {
         errors: &mut CachedErrors,
     ) {
         sheet.layout.title = self.xlsx_title(schema);
-        sheet.layout.rows_above_header = self.xlsx_offset(schema);
+        sheet.layout.rows_above_header = self.xlsx_offset(schema, sheet.columns.len());
         let Some(table) = self
             .presentation
             .tables
