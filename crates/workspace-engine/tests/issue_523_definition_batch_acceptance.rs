@@ -265,7 +265,10 @@ impl TrustedPublicationTimeSource for Clock {
     }
 }
 
-#[allow(clippy::large_enum_variant)] // Short-lived test outcome.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The short-lived test outcome owns the preview and receipt together for assertions without heap indirection."
+)]
 enum Outcome {
     Refused(PatchLifecycleError),
     PreviewDenied(PatchLifecycleError),

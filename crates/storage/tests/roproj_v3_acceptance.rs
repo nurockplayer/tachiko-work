@@ -231,8 +231,10 @@ fn canonical_v3_has_exact_nineteen_files_and_normative_empty_bytes() {
 }
 
 #[test]
-// The fixed wire oracle deliberately distinguishes decomposed and composed Unicode.
-#[allow(clippy::unicode_not_nfc)]
+#[allow(
+    clippy::unicode_not_nfc,
+    reason = "The fixed wire oracle deliberately distinguishes decomposed and composed Unicode."
+)]
 fn field_member_order_and_constraint_bytes_are_fixed() {
     let mut document = fixture();
     document.entities.clear();
