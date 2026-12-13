@@ -1232,7 +1232,8 @@ fn prepare_xlsx_keeps_count_footer_general_under_percent_column() {
     let mut source = import_csv(b"Item,Rate\na,0.25\nb,0.5\n", &ImportOptions::default()).unwrap();
     let sheet = &mut source.sheets[0];
     sheet.name = "Rates".into();
-    for row in &mut sheet.rows {
+    for (row, value) in sheet.rows.iter_mut().zip([0.25, 0.5]) {
+        row[1].value = SourceValue::Number { value };
         row[1].style.number_format = Some("0.00%".into());
         row[1].style.bold = true;
     }
