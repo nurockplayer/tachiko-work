@@ -1,4 +1,2 @@
 rule	path	item	ceiling
-body	packages/browser-client/runtime/src/wasm.rs	export_native_budget_spreadsheet	68
-body	packages/browser-client/runtime/src/wasm.rs	spreadsheet_operation	77
-file	packages/browser-client/runtime/src/wasm.rs		1014
+file	packages/browser-client/runtime/src/wasm.rs		1013
