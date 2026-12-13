@@ -411,7 +411,7 @@ fn bind_criterion_value(
     }
 }
 
-#[allow(clippy::too_many_lines)] // One arm per closed-world expression node.
+#[allow(clippy::too_many_lines, reason = "One arm per expression node.")]
 fn bind_node(
     document: &Document,
     index: &AddressIndex,
@@ -551,8 +551,8 @@ fn bind_round_digits(expression: &UnboundExpression, name: &str) -> Result<u8, F
     if !(0.0..=10.0).contains(&digits) || digits.fract() != 0.0 {
         return Err(round_digits_error(name));
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    // The literal was checked to be an integer in 0..=10.
+    #[allow(clippy::cast_possible_truncation, reason = "Checked integer in 0..=10")]
+    #[allow(clippy::cast_sign_loss, reason = "Checked integer in 0..=10")]
     Ok(digits as u8)
 }
 
@@ -744,7 +744,7 @@ fn project_through_index(
     Ok(projected)
 }
 
-#[allow(clippy::too_many_lines)] // Closed expression dispatch.
+#[allow(clippy::too_many_lines, reason = "Closed expression dispatch.")]
 fn render_bound(
     expression: &Expression,
     owner: &FieldRef,
@@ -2453,7 +2453,7 @@ impl DependencyGraph {
     }
 }
 
-#[allow(clippy::too_many_lines)] // One arm per closed-world expression node.
+#[allow(clippy::too_many_lines, reason = "One arm per expression node.")]
 fn pregraph_failures(
     document: &Document,
     nodes: &ValueNodes<'_>,

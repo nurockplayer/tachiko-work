@@ -32,7 +32,3 @@ file	crates/formula-engine/src/lib.rs		3018
 inline-test	crates/formula-engine/src/lib.rs	causal_visits[cfg(test)]	16
 inline-test	crates/formula-engine/src/lib.rs	column_walk_counter[cfg(test)]	17
 pub	crates/formula-engine/src/lib.rs		70
-reason	crates/formula-engine/src/lib.rs	bind_node allow(clippy::too_many_lines)	1
-reason	crates/formula-engine/src/lib.rs	bind_round_digits allow(clippy::cast_possible_truncation,clippy::cast_sign_loss)	1
-reason	crates/formula-engine/src/lib.rs	pregraph_failures allow(clippy::too_many_lines)	1
-reason	crates/formula-engine/src/lib.rs	render_bound allow(clippy::too_many_lines)	1
