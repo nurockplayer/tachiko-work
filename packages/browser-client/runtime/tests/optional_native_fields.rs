@@ -650,7 +650,10 @@ fn imported_capacity_blank_set_clear_reopen_and_history_preserve_absence() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One import/native capability matrix also supplies native/WASM replay evidence.
+#[allow(
+    clippy::too_many_lines,
+    reason = "One import/native capability matrix also supplies native/WASM replay evidence."
+)]
 fn blank_editability_matches_native_authoring_for_imported_collections() {
     use tachiko_designer_runtime::interop_adapter::{ImportOptions, import_csv};
     use tachiko_designer_runtime::{ImportFieldType, ImportSelection, import_workbook};
