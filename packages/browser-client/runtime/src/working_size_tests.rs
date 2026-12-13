@@ -1,5 +1,8 @@
 //! Acceptance tests for the working-size session profile (#678, stage 2).
-#![allow(clippy::too_many_lines)] // Each test walks one whole acceptance case.
+#![allow(
+    clippy::too_many_lines,
+    reason = "Each test walks one whole acceptance case."
+)]
 
 use std::collections::{BTreeMap, BTreeSet};
 
