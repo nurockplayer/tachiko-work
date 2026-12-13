@@ -2,17 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use tachiko_formula_engine::{
-    CalculatedValue, Calculation, CalculationError, calculate, project_expression,
-    project_expression_with_index,
-};
+use tachiko_formula_engine::{CalculatedValue, Calculation, CalculationError, calculate};
 use tachiko_semantic_core::{
-    AddressIndex, Document, DocumentId, Entity, EntityId, EntityKey, FieldDefinition, FieldId,
-    FieldKey, FieldRef, Number, Schema, SchemaId, SchemaKey, Value,
+    Document, DocumentId, Entity, EntityId, EntityKey, FieldDefinition, FieldId, FieldKey,
+    FieldRef, Schema, SchemaId, SchemaKey, Value,
 };
 use thiserror::Error;
 
 mod canonical_delta;
+mod render_text;
 
 #[cfg(test)]
 mod scoped_formula_tests;
@@ -164,86 +162,7 @@ impl SemanticDiff {
 
     #[must_use]
     pub fn render_text(&self) -> String {
-        if self.changes.is_empty() {
-            return "No semantic changes.\n".to_owned();
-        }
-
-        // One index per document serves every rendered formula change.
-        let before_index = AddressIndex::build(&self.before).ok();
-        let after_index = AddressIndex::build(&self.after).ok();
-
-        let mut sections = Vec::new();
-        let document_changes: Vec<_> = self
-            .changes
-            .iter()
-            .filter(|change| change.is_document_change())
-            .collect();
-        if !document_changes.is_empty() {
-            let mut lines = vec!["Document".to_owned()];
-            lines.extend(document_changes.into_iter().map(|change| {
-                render_change(
-                    change,
-                    &self.before,
-                    &self.after,
-                    before_index.as_ref(),
-                    after_index.as_ref(),
-                )
-            }));
-            sections.push(lines.join("\n"));
-        }
-
-        let mut grouped_schemas: BTreeMap<&SchemaId, Vec<&SemanticChange>> = BTreeMap::new();
-        for change in &self.changes {
-            if let Some(schema) = change.schema() {
-                grouped_schemas.entry(schema).or_default().push(change);
-            }
-        }
-        for (schema, changes) in grouped_schemas {
-            let key = self
-                .after
-                .schemas
-                .get(schema)
-                .or_else(|| self.before.schemas.get(schema))
-                .map_or_else(
-                    || schema.to_string(),
-                    |definition| definition.key.to_string(),
-                );
-            let mut lines = vec![format!("Schema {key}")];
-            lines.extend(changes.into_iter().map(|change| {
-                render_change(
-                    change,
-                    &self.before,
-                    &self.after,
-                    before_index.as_ref(),
-                    after_index.as_ref(),
-                )
-            }));
-            sections.push(lines.join("\n"));
-        }
-
-        let mut grouped: BTreeMap<&EntityId, Vec<&SemanticChange>> = BTreeMap::new();
-        for change in &self.changes {
-            if let Some(entity) = change.entity() {
-                grouped.entry(entity).or_default().push(change);
-            }
-        }
-
-        for (entity_id, changes) in grouped {
-            let descriptor = &self.descriptors[entity_id];
-            let mut lines = vec![descriptor.heading()];
-            lines.extend(changes.into_iter().map(|change| {
-                render_change(
-                    change,
-                    &self.before,
-                    &self.after,
-                    before_index.as_ref(),
-                    after_index.as_ref(),
-                )
-            }));
-            sections.push(lines.join("\n"));
-        }
-
-        format!("{}\n", sections.join("\n\n"))
+        render_text::render(self)
     }
 }
 
@@ -818,174 +737,6 @@ fn descriptor(document: &Document, entity: &Entity) -> EntityDescriptor {
         ),
         label,
     }
-}
-
-fn render_change(
-    change: &SemanticChange,
-    before_document: &Document,
-    after_document: &Document,
-    before_index: Option<&AddressIndex>,
-    after_index: Option<&AddressIndex>,
-) -> String {
-    match change {
-        SemanticChange::DocumentIdChanged { before, after } => {
-            format!("id: {before} -> {after}")
-        }
-        SemanticChange::DocumentTitleChanged { before, after } => {
-            format!("title: {before:?} -> {after:?}")
-        }
-        SemanticChange::SchemaAdded { .. } => "schema added".to_owned(),
-        SemanticChange::SchemaRemoved { .. } => "schema removed".to_owned(),
-        SemanticChange::SchemaKeyChanged { before, after, .. } => {
-            format!("key: {before} -> {after}")
-        }
-        SemanticChange::SchemaFieldAdded { definition, .. } => format!(
-            "{} added: {}",
-            definition.key,
-            format_definition(definition, after_document)
-        ),
-        SemanticChange::SchemaFieldRemoved { definition, .. } => format!(
-            "{} removed: {}",
-            definition.key,
-            format_definition(definition, before_document)
-        ),
-        SemanticChange::SchemaFieldChanged { before, after, .. } => format!(
-            "{}: {} -> {}",
-            after.key,
-            format_definition(before, before_document),
-            format_definition(after, after_document)
-        ),
-        SemanticChange::FieldKeyChanged { before, after, .. } => {
-            format!("field key: {before} -> {after}")
-        }
-        SemanticChange::EntityAdded { .. } => "entity added".to_owned(),
-        SemanticChange::EntityRemoved { .. } => "entity removed".to_owned(),
-        SemanticChange::EntityKeyChanged { before, after, .. } => {
-            format!("key: {before} -> {after}")
-        }
-        SemanticChange::EntitySchemaChanged { before, after, .. } => {
-            format!(
-                "schema: {} -> {}",
-                schema_key(before_document, before),
-                schema_key(after_document, after)
-            )
-        }
-        SemanticChange::FieldAdded { field, value } => {
-            format!(
-                "{} added: {}",
-                field_key(after_document, field),
-                format_value(field, value, after_document, after_index)
-            )
-        }
-        SemanticChange::FieldRemoved { field, value } => {
-            format!(
-                "{} removed: {}",
-                field_key(before_document, field),
-                format_value(field, value, before_document, before_index)
-            )
-        }
-        SemanticChange::FieldChanged {
-            field,
-            before,
-            after,
-        } => format!(
-            "{}: {} -> {}",
-            field_key(after_document, field),
-            format_value(field, before, before_document, before_index),
-            format_value(field, after, after_document, after_index)
-        ),
-        SemanticChange::FormulaImpact {
-            field,
-            before,
-            after,
-            ..
-        } => format!(
-            "affected {}: {} -> {}",
-            field_key(after_document, field),
-            match before {
-                CalculatedValue::Number(number) => format_number(*number),
-                CalculatedValue::Date(date) => date.to_string(),
-                CalculatedValue::Text(text) => text.clone(),
-                CalculatedValue::Boolean(value) => value.to_string(),
-            },
-            match after {
-                CalculatedValue::Number(number) => format_number(*number),
-                CalculatedValue::Date(date) => date.to_string(),
-                CalculatedValue::Text(text) => text.clone(),
-                CalculatedValue::Boolean(value) => value.to_string(),
-            }
-        ),
-    }
-}
-
-fn format_definition(definition: &FieldDefinition, document: &Document) -> String {
-    let field_type = match &definition.field_type {
-        tachiko_semantic_core::FieldType::Auto => "auto".to_owned(),
-        tachiko_semantic_core::FieldType::Number => "number".to_owned(),
-        tachiko_semantic_core::FieldType::Text => "text".to_owned(),
-        tachiko_semantic_core::FieldType::Boolean => "boolean".to_owned(),
-        tachiko_semantic_core::FieldType::Date => "date".to_owned(),
-        tachiko_semantic_core::FieldType::Reference { schema } => {
-            format!("reference({})", schema_key(document, schema))
-        }
-    };
-    let presence = if definition.required {
-        "required"
-    } else {
-        "optional"
-    };
-    format!("{field_type} ({presence})")
-}
-
-fn format_value(
-    field: &FieldRef,
-    value: &Value,
-    document: &Document,
-    index: Option<&AddressIndex>,
-) -> String {
-    match value {
-        Value::Number(number) => format_number(*number),
-        Value::Text(text) => format!("\"{text}\""),
-        Value::Boolean(boolean) => boolean.to_string(),
-        Value::Date(date) => date.to_string(),
-        Value::Reference(entity) => format!(
-            "reference({})",
-            document
-                .entities
-                .get(entity)
-                .map_or_else(|| entity.to_string(), |target| target.key.to_string())
-        ),
-        Value::Formula(expression) => {
-            let projection = match index {
-                Some(index) => project_expression_with_index(document, index, field, expression),
-                None => project_expression(document, field, expression),
-            };
-            projection.unwrap_or_else(|error| format!("<unprojectable formula: {error}>"))
-        }
-    }
-}
-
-fn schema_key(document: &Document, schema: &SchemaId) -> String {
-    document.schemas.get(schema).map_or_else(
-        || schema.to_string(),
-        |definition| definition.key.to_string(),
-    )
-}
-
-fn field_key(document: &Document, reference: &FieldRef) -> String {
-    document
-        .entities
-        .get(&reference.entity)
-        .and_then(|entity| document.schemas.get(&entity.schema))
-        .and_then(|schema| schema.fields.get(&reference.field))
-        .map_or_else(
-            || reference.field.to_string(),
-            |definition| definition.key.to_string(),
-        )
-}
-
-fn format_number(number: Number) -> String {
-    number.to_string()
 }
 
 fn humanize(identifier: &str) -> String {
