@@ -9,6 +9,7 @@ All notable changes to Tachiko Work are documented in this file.
   will show as `#####`, including generated footers written with an elapsed
   format (#1252, #1380).
 - Preserve `xl/styles.xml` byte for byte when an added worksheet can reuse an existing Normal-looking General format on XLSX Save in place (#1378).
+- Keep column names when reopening a titled native table exported to XLSX (#1389).
 - Stop counting rows above a user-selected XLSX header toward the formula-sheet row limit on import (#1257).
 - Keep Excel's cached value when `%` follows a parenthesized one-cell defined name in an XLSX formula, so the workbook still opens (#1373).
 - Report whether `render_a1_formula` returned stored authored A1 text or generated A1 text (tachiko-sheet#693).

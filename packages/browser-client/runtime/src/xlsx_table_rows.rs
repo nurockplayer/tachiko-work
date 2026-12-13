@@ -28,7 +28,7 @@ impl DesignerRuntime {
     fn xlsx_offset(&self, schema: &str) -> u32 {
         self.xlsx_source_layout(schema).map_or_else(
             || {
-                u32::from(
+                2 * u32::from(
                     self.presentation
                         .tables
                         .get(schema)

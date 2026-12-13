@@ -245,3 +245,73 @@ fn quotation_uses_explicit_row_four_and_exports_its_live_total() {
     assert_cell(&output, "A4", ">品目</t>");
     assert_cell(&output, "E7", "<f>SUM(E5:E6)</f><v>36000</v>");
 }
+
+#[test]
+fn native_title_and_sum_footer_round_trip_with_default_xlsx_options() {
+    use super::{SourceValue, Value, import_xlsx};
+    use tachiko_designer_runtime::interop_adapter::SummaryAggregate;
+    use tachiko_workspace_engine::Number;
+
+    let mut document = Document::empty("budget", "Budget");
+    add_table(
+        &mut document,
+        "expenses",
+        "expenses",
+        "Expenses",
+        vec![
+            field("item", FieldType::Text, false),
+            field("price", FieldType::Number, false),
+        ],
+        vec![vec![
+            Some(Value::Text("Rent".into())),
+            Some(Value::Number(Number::new(1200.0).unwrap())),
+        ]],
+    );
+    let mut presentation = PresentationStore::default();
+    presentation.tables.insert(
+        "expenses".into(),
+        TablePresentation {
+            title: Some("Monthly budget".into()),
+            footer: [("price".into(), FooterAggregate::Sum)].into(),
+            ..TablePresentation::default()
+        },
+    );
+    let tree = encode_roproj_v3_with_presentation(&document, &presentation).unwrap();
+    let project = encode_portable_package_v1(&tree).unwrap();
+    let mut host = DesignerHost::new();
+    let opened: Json =
+        serde_json::from_slice(&host.open_portable_ro(&project, OCCURRENCE.as_bytes())).unwrap();
+    assert_eq!(opened["status"], "ok", "{opened}");
+    let (reply, bytes) = export(&mut host, "resident/0", "expenses", "xlsx");
+    assert_eq!(reply["status"], "ok", "{reply}");
+
+    let workbook = import_xlsx(&bytes.unwrap()).unwrap();
+    let sheet = &workbook.sheets[0];
+    let columns: Vec<_> = sheet
+        .columns
+        .iter()
+        .map(|column| column.name.as_str())
+        .collect();
+    assert_eq!(columns, ["item", "price"]);
+    assert_eq!(sheet.layout.title.as_ref().unwrap().text, "Monthly budget");
+    assert!(
+        workbook
+            .ledger
+            .iter()
+            .any(|finding| { finding.code == "rows_above_header_skipped" && !finding.blocking })
+    );
+    let [row] = sheet.rows.as_slice() else {
+        panic!("expected only the original data row, got {:?}", sheet.rows);
+    };
+    assert_eq!(
+        row[0].value,
+        SourceValue::Text {
+            value: "Rent".into()
+        }
+    );
+    assert_eq!(row[1].value, SourceValue::Number { value: 1200.0 });
+    let summary = sheet.layout.summary_row.as_ref().unwrap();
+    assert_eq!(summary.cells.len(), 1);
+    assert_eq!(summary.cells[0].column, 1);
+    assert_eq!(summary.cells[0].aggregate, SummaryAggregate::Total);
+}
