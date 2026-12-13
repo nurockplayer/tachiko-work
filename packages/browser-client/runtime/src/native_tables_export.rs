@@ -571,7 +571,8 @@ impl DesignerRuntime {
             limits.formulas,
             formulas,
             None,
-        )
+        )?;
+        Ok(())
     }
 
     /// Project every exported collection in client order; CSV keeps only `selected`.
