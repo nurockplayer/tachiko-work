@@ -4646,7 +4646,6 @@ fn duration_us(duration: Duration) -> u64 {
 
 #[test]
 #[ignore = "internal fresh-process child for Issue #175 sidecar evidence"]
-#[allow(clippy::too_many_lines)]
 fn issue_175_sidecar_child() {
     let action = std::env::var(SIDECAR_CHILD_ACTION).unwrap();
     let source = PathBuf::from(std::env::var(SIDECAR_CHILD_SOURCE).unwrap());
@@ -4659,20 +4658,7 @@ fn issue_175_sidecar_child() {
 
     match action.as_str() {
         "setup_e1" => {
-            let sidecar_path = sidecar_path.as_deref().unwrap();
-            let scan = scan_spine_host(&source, true).unwrap();
-            sample.first_scan_us = duration_us(scan.scan_time);
-            sample.source_bytes = scan.work.source_bytes;
-            let index = scan.structural.unwrap();
-            sample.source_sha256 = index.directory.source_fingerprint.clone();
-            let binding = SourceBinding::DirtyFilesystem {
-                source_sha256: sample.source_sha256.clone(),
-            };
-            let encode_started = Instant::now();
-            let sidecar = encode_sidecar(&index, binding).unwrap();
-            sample.first_sidecar_encode_us = duration_us(encode_started.elapsed());
-            sample.sidecar_bytes = sidecar.len();
-            std::fs::write(sidecar_path, sidecar).unwrap();
+            setup_dirty_sidecar(&source, sidecar_path.as_deref().unwrap(), &mut sample);
         }
         "a1_e1" => {
             assert!(
@@ -4689,51 +4675,10 @@ fn issue_175_sidecar_child() {
             black_box(full);
         }
         "reuse_e1" => {
-            let sidecar_path = sidecar_path.as_deref().unwrap();
-            let full_sidecar_open_started = Instant::now();
-            let sidecar_read_started = Instant::now();
-            let sidecar = std::fs::read(sidecar_path).unwrap();
-            sample.sidecar_read_us = duration_us(sidecar_read_started.elapsed());
-            sample.sidecar_bytes = sidecar.len();
-            let validated_reuse_started = Instant::now();
-            let source_revalidation_started = Instant::now();
-            let (pinned, _) = pin_source_snapshot(&source).unwrap();
-            let trusted = scan_spine_host(&source, true).unwrap().structural.unwrap();
-            assert_eq!(
-                pinned.source_fingerprint,
-                trusted.directory.source_fingerprint
-            );
-            sample.source_revalidation_us = duration_us(source_revalidation_started.elapsed());
-            sample.source_sha256 = pinned.source_fingerprint.clone();
-            sample.source_bytes = pinned.source_bytes;
-            let binding = SourceBinding::DirtyFilesystem {
-                source_sha256: sample.source_sha256.clone(),
-            };
-            let decode_started = Instant::now();
-            let decoded = decode_sidecar(&sidecar, &binding, pinned.source_bytes).unwrap();
-            black_box(require_sidecar_matches_trusted_index(decoded, &trusted).unwrap());
-            sample.sidecar_decode_us = duration_us(decode_started.elapsed());
-            sample.total_validated_reuse_us = duration_us(validated_reuse_started.elapsed());
-            sample.full_sidecar_open_us = duration_us(full_sidecar_open_started.elapsed());
-            black_box((&sidecar, &pinned, &trusted));
+            reuse_dirty_sidecar(&source, sidecar_path.as_deref().unwrap(), &mut sample);
         }
         "setup_e2" => {
-            let sidecar_path = sidecar_path.as_deref().unwrap();
-            let (pinned, binding, identity_time, pin_time) = pin_git_bound_snapshot(&source);
-            let scan_started = Instant::now();
-            let scan = scan_spine_pinned(&pinned, true).unwrap();
-            sample.first_scan_us = duration_us(scan.scan_time);
-            sample.first_git_identity_us = duration_us(identity_time);
-            sample.first_source_revalidation_us = duration_us(pin_time + scan_started.elapsed());
-            sample.source_bytes = pinned.source_bytes;
-            let index = scan.structural.unwrap();
-            sample.source_sha256 = index.directory.source_fingerprint.clone();
-            assert_eq!(pinned.source_fingerprint, sample.source_sha256);
-            let encode_started = Instant::now();
-            let sidecar = encode_sidecar(&index, binding).unwrap();
-            sample.first_sidecar_encode_us = duration_us(encode_started.elapsed());
-            sample.sidecar_bytes = sidecar.len();
-            std::fs::write(sidecar_path, sidecar).unwrap();
+            setup_git_sidecar(&source, sidecar_path.as_deref().unwrap(), &mut sample);
         }
         "a1_e2" => {
             assert!(
@@ -4749,34 +4694,7 @@ fn issue_175_sidecar_child() {
             black_box(full);
         }
         "reuse_e2" => {
-            let sidecar_path = sidecar_path.as_deref().unwrap();
-            let full_sidecar_open_started = Instant::now();
-            let sidecar_read_started = Instant::now();
-            let sidecar = std::fs::read(sidecar_path).unwrap();
-            sample.sidecar_read_us = duration_us(sidecar_read_started.elapsed());
-            sample.sidecar_bytes = sidecar.len();
-            let validated_reuse_started = Instant::now();
-            let (pinned, binding, identity_time, pin_time) = pin_git_bound_snapshot(&source);
-            let scan_started = Instant::now();
-            let trusted = scan_spine_pinned(&pinned, true)
-                .unwrap()
-                .structural
-                .unwrap();
-            sample.source_sha256 = pinned.source_fingerprint.clone();
-            sample.source_bytes = pinned.source_bytes;
-            assert_eq!(trusted.directory.source_fingerprint, sample.source_sha256);
-            sample.git_identity_us = duration_us(identity_time);
-            sample.source_revalidation_us = duration_us(pin_time + scan_started.elapsed());
-            let decode_started = Instant::now();
-            let decoded = decode_sidecar(&sidecar, &binding, pinned.source_bytes).unwrap();
-            black_box(require_sidecar_matches_trusted_index(decoded, &trusted).unwrap());
-            sample.sidecar_decode_us = duration_us(decode_started.elapsed());
-            sample.identity_only_untrusted_decode_us = sample
-                .git_identity_us
-                .saturating_add(sample.sidecar_decode_us);
-            sample.total_validated_reuse_us = duration_us(validated_reuse_started.elapsed());
-            sample.full_sidecar_open_us = duration_us(full_sidecar_open_started.elapsed());
-            black_box((&sidecar, &pinned, &trusted));
+            reuse_git_sidecar(&source, sidecar_path.as_deref().unwrap(), &mut sample);
         }
         _ => panic!("unknown Issue #175 sidecar child action '{action}'"),
     }
@@ -4785,6 +4703,99 @@ fn issue_175_sidecar_child() {
         "{SIDECAR_CHILD_MARKER}{}",
         serde_json::to_string(&sample).unwrap()
     );
+}
+
+fn setup_dirty_sidecar(source: &Path, sidecar_path: &Path, sample: &mut SidecarChildSample) {
+    let scan = scan_spine_host(source, true).unwrap();
+    sample.first_scan_us = duration_us(scan.scan_time);
+    sample.source_bytes = scan.work.source_bytes;
+    let index = scan.structural.unwrap();
+    sample.source_sha256 = index.directory.source_fingerprint.clone();
+    let binding = SourceBinding::DirtyFilesystem {
+        source_sha256: sample.source_sha256.clone(),
+    };
+    let encode_started = Instant::now();
+    let sidecar = encode_sidecar(&index, binding).unwrap();
+    sample.first_sidecar_encode_us = duration_us(encode_started.elapsed());
+    sample.sidecar_bytes = sidecar.len();
+    std::fs::write(sidecar_path, sidecar).unwrap();
+}
+
+fn reuse_dirty_sidecar(source: &Path, sidecar_path: &Path, sample: &mut SidecarChildSample) {
+    let full_sidecar_open_started = Instant::now();
+    let sidecar_read_started = Instant::now();
+    let sidecar = std::fs::read(sidecar_path).unwrap();
+    sample.sidecar_read_us = duration_us(sidecar_read_started.elapsed());
+    sample.sidecar_bytes = sidecar.len();
+    let validated_reuse_started = Instant::now();
+    let source_revalidation_started = Instant::now();
+    let (pinned, _) = pin_source_snapshot(source).unwrap();
+    let trusted = scan_spine_host(source, true).unwrap().structural.unwrap();
+    assert_eq!(
+        pinned.source_fingerprint,
+        trusted.directory.source_fingerprint
+    );
+    sample.source_revalidation_us = duration_us(source_revalidation_started.elapsed());
+    sample.source_sha256 = pinned.source_fingerprint.clone();
+    sample.source_bytes = pinned.source_bytes;
+    let binding = SourceBinding::DirtyFilesystem {
+        source_sha256: sample.source_sha256.clone(),
+    };
+    let decode_started = Instant::now();
+    let decoded = decode_sidecar(&sidecar, &binding, pinned.source_bytes).unwrap();
+    black_box(require_sidecar_matches_trusted_index(decoded, &trusted).unwrap());
+    sample.sidecar_decode_us = duration_us(decode_started.elapsed());
+    sample.total_validated_reuse_us = duration_us(validated_reuse_started.elapsed());
+    sample.full_sidecar_open_us = duration_us(full_sidecar_open_started.elapsed());
+    black_box((&sidecar, &pinned, &trusted));
+}
+
+fn setup_git_sidecar(source: &Path, sidecar_path: &Path, sample: &mut SidecarChildSample) {
+    let (pinned, binding, identity_time, pin_time) = pin_git_bound_snapshot(source);
+    let scan_started = Instant::now();
+    let scan = scan_spine_pinned(&pinned, true).unwrap();
+    sample.first_scan_us = duration_us(scan.scan_time);
+    sample.first_git_identity_us = duration_us(identity_time);
+    sample.first_source_revalidation_us = duration_us(pin_time + scan_started.elapsed());
+    sample.source_bytes = pinned.source_bytes;
+    let index = scan.structural.unwrap();
+    sample.source_sha256 = index.directory.source_fingerprint.clone();
+    assert_eq!(pinned.source_fingerprint, sample.source_sha256);
+    let encode_started = Instant::now();
+    let sidecar = encode_sidecar(&index, binding).unwrap();
+    sample.first_sidecar_encode_us = duration_us(encode_started.elapsed());
+    sample.sidecar_bytes = sidecar.len();
+    std::fs::write(sidecar_path, sidecar).unwrap();
+}
+
+fn reuse_git_sidecar(source: &Path, sidecar_path: &Path, sample: &mut SidecarChildSample) {
+    let full_sidecar_open_started = Instant::now();
+    let sidecar_read_started = Instant::now();
+    let sidecar = std::fs::read(sidecar_path).unwrap();
+    sample.sidecar_read_us = duration_us(sidecar_read_started.elapsed());
+    sample.sidecar_bytes = sidecar.len();
+    let validated_reuse_started = Instant::now();
+    let (pinned, binding, identity_time, pin_time) = pin_git_bound_snapshot(source);
+    let scan_started = Instant::now();
+    let trusted = scan_spine_pinned(&pinned, true)
+        .unwrap()
+        .structural
+        .unwrap();
+    sample.source_sha256 = pinned.source_fingerprint.clone();
+    sample.source_bytes = pinned.source_bytes;
+    assert_eq!(trusted.directory.source_fingerprint, sample.source_sha256);
+    sample.git_identity_us = duration_us(identity_time);
+    sample.source_revalidation_us = duration_us(pin_time + scan_started.elapsed());
+    let decode_started = Instant::now();
+    let decoded = decode_sidecar(&sidecar, &binding, pinned.source_bytes).unwrap();
+    black_box(require_sidecar_matches_trusted_index(decoded, &trusted).unwrap());
+    sample.sidecar_decode_us = duration_us(decode_started.elapsed());
+    sample.identity_only_untrusted_decode_us = sample
+        .git_identity_us
+        .saturating_add(sample.sidecar_decode_us);
+    sample.total_validated_reuse_us = duration_us(validated_reuse_started.elapsed());
+    sample.full_sidecar_open_us = duration_us(full_sidecar_open_started.elapsed());
+    black_box((&sidecar, &pinned, &trusted));
 }
 
 fn run_sidecar_child(
