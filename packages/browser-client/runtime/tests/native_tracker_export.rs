@@ -1,4 +1,6 @@
-use tachiko_designer_runtime::interop_adapter::{CellStyle, SourceValue, export_csv, export_xlsx};
+use tachiko_designer_runtime::interop_adapter::{
+    CellStyle, SourceSheet, SourceValue, export_csv, export_xlsx,
+};
 use tachiko_designer_runtime::{
     DesignerRequest, DesignerResponse, DesignerRuntime, NativeTrackerExportPresentation,
     NativeTrackerExportRow,
@@ -116,63 +118,30 @@ fn native_tracker_outbound_profile_covers_every_admitted_row_boundary() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Keep the full 128-row export journey together.
 fn native_tracker_exports_all_128_rows_without_import_provenance_or_mutation() {
     let mut runtime = DesignerRuntime::tracker(OCCURRENCE).unwrap();
-    let rows: Vec<Vec<String>> = (1..=128)
-        .map(|index| {
-            vec![
-                format!("item-{index:03}"),
-                index.to_string(),
-                (index % 2 == 0).to_string(),
-            ]
-        })
-        .collect();
-    let (first, second) = rows.split_at(64);
-    let DesignerResponse::Published(first_publication) = runtime
-        .handle(DesignerRequest::PasteCells {
-            expected_revision: "resident/0".to_owned(),
-            collection: "tracker".to_owned(),
-            start_entity: None,
-            start_field: "task".to_owned(),
-            rows: {
-                first
-                    .iter()
-                    .map(|row| row.iter().cloned().map(Into::into).collect())
-                    .collect()
-            },
-        })
-        .expect("the first bounded stock Tracker batch should be admitted")
-    else {
-        panic!("expected published Tracker rows");
-    };
-    let DesignerResponse::Published(publication) = runtime
-        .handle(DesignerRequest::PasteCells {
-            expected_revision: first_publication.resulting_revision,
-            collection: "tracker".to_owned(),
-            start_entity: None,
-            start_field: "task".to_owned(),
-            rows: {
-                second
-                    .iter()
-                    .map(|row| row.iter().cloned().map(Into::into).collect())
-                    .collect()
-            },
-        })
-        .expect("the second bounded stock Tracker batch should reach 128 rows")
-    else {
-        panic!("expected published Tracker rows");
-    };
-    let before = runtime
-        .export_project(&publication.resulting_revision)
-        .unwrap()
-        .bytes;
+    let revision = populate(&mut runtime, 128);
+    let before = runtime.export_project(&revision).unwrap().bytes;
     let reversed = presentation(&mut runtime, true);
     let workbook = runtime
-        .export_native_tracker_workbook(&publication.resulting_revision, &reversed)
+        .export_native_tracker_workbook(&revision, &reversed)
         .expect("outbound 128-row Tracker profile should export");
 
-    let sheet = &workbook.sheets[0];
+    assert_reversed_tracker_worksheet(&workbook.sheets[0]);
+    let mut styled = workbook.clone();
+    styled.sheets[0].rows[0][0].style.bold = true;
+    assert!(
+        export_csv(&styled.sheets[0]).is_ok(),
+        "shared CSV output admits the styled 128-row sheet"
+    );
+    assert!(
+        export_xlsx(&styled).is_ok(),
+        "shared XLSX output admits the styled 128-row sheet"
+    );
+    assert_eq!(runtime.export_project(&revision).unwrap().bytes, before);
+}
+
+fn assert_reversed_tracker_worksheet(sheet: &SourceSheet) {
     assert_eq!(sheet.name, "Tracker");
     assert!(sheet.has_header);
     assert_eq!(sheet.rows.len(), 128);
@@ -206,23 +175,6 @@ fn native_tracker_exports_all_128_rows_without_import_provenance_or_mutation() {
         .collect::<Vec<_>>();
     assert!((estimates.iter().sum::<f64>() - 8256.0).abs() < f64::EPSILON);
     assert!(sheet.rows.iter().enumerate().all(|(index, row)| matches!(row[2].value, SourceValue::Boolean { value } if value == ((128 - index) % 2 == 0))));
-    let mut styled = workbook.clone();
-    styled.sheets[0].rows[0][0].style.bold = true;
-    assert!(
-        export_csv(&styled.sheets[0]).is_ok(),
-        "shared CSV output admits the styled 128-row sheet"
-    );
-    assert!(
-        export_xlsx(&styled).is_ok(),
-        "shared XLSX output admits the styled 128-row sheet"
-    );
-    assert_eq!(
-        runtime
-            .export_project(&publication.resulting_revision)
-            .unwrap()
-            .bytes,
-        before
-    );
 }
 
 #[test]
