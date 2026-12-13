@@ -4659,17 +4659,45 @@ fn sample_progressive_cancellation(root: &Path, entity_count: usize) -> Cancella
     }
     let cancellation = cancellation_worker.join().unwrap();
     let elapsed = cancellation_started.elapsed();
-    let outcome = match (completed_before_cancel, cancellation) {
-        (true, Ok(_)) => "completed_before_cancel",
-        (false, Err(_)) => "cancelled",
-        (false, Ok(_)) => "completed_during_cancel_race",
-        (true, Err(error)) => panic!("completed worker returned an error: {error}"),
-    };
     CancellationSample {
         records: records.load(Ordering::Relaxed),
-        outcome,
+        outcome: cancellation_outcome(completed_before_cancel, cancellation),
         elapsed,
     }
+}
+
+/// Only the admission's own cancellation error counts as `cancelled`; any other
+/// worker error is a failed measurement, not a cancellation sample.
+fn cancellation_outcome<T>(
+    completed_before_cancel: bool,
+    result: Result<T, FormatError>,
+) -> &'static str {
+    match (completed_before_cancel, result) {
+        (true, Ok(_)) => "completed_before_cancel",
+        (false, Ok(_)) => "completed_during_cancel_race",
+        (false, Err(FormatError::InvalidRoProjectRepresentation { message }))
+            if message.contains("cancelled before SemanticCurrent") =>
+        {
+            "cancelled"
+        }
+        (_, Err(error)) => panic!("cancellation worker returned an error: {error}"),
+    }
+}
+
+#[test]
+fn cancellation_outcome_reports_admission_cancellation_as_cancelled() {
+    let cancelled = invalid_representation::<()>(
+        "research A1 admission cancelled before SemanticCurrent".to_owned(),
+    );
+    assert_eq!(cancellation_outcome(false, cancelled), "cancelled");
+}
+
+#[test]
+#[should_panic(expected = "cancellation worker returned an error")]
+fn cancellation_outcome_refuses_non_cancellation_worker_errors() {
+    let failed =
+        invalid_representation::<()>("manifest.json is not canonical .roproj/v1".to_owned());
+    cancellation_outcome(false, failed);
 }
 
 #[derive(Clone, Copy)]
