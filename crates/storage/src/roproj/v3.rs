@@ -622,8 +622,8 @@ fn deserialize_round_digits<'de, D: serde::Deserializer<'de>>(
             "ROUND digits must be an integer in 0..=10",
         ));
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    // The representation value is a checked integer in 0..=10.
+    #[allow(clippy::cast_possible_truncation, reason = "Checked integer in 0..=10")]
+    #[allow(clippy::cast_sign_loss, reason = "Checked integer in 0..=10")]
     Ok(digits as u8)
 }
 
@@ -1284,7 +1284,7 @@ fn require_formula_column_ids(column: &ColumnRefV3) -> Result<(), FormatError> {
 }
 
 impl ExpressionV3 {
-    #[allow(clippy::too_many_lines)] // Closed expression dispatch.
+    #[allow(clippy::too_many_lines, reason = "Closed expression dispatch.")]
     pub(crate) fn validate_ids_and_limits(&self) -> Result<(), FormatError> {
         let mut nodes = 0_usize;
         let mut stack = vec![(self, 1_usize)];
@@ -1716,7 +1716,7 @@ impl ValueV3 {
 }
 
 impl ExpressionV3 {
-    #[allow(clippy::too_many_lines)] // One arm per closed-world expression node.
+    #[allow(clippy::too_many_lines, reason = "One arm per expression node.")]
     pub(crate) fn from_semantic(expression: &Expression) -> Self {
         match expression {
             Expression::Number(number) => Self::Number(NumberV3(number.get())),
@@ -2234,7 +2234,7 @@ fn write_value(output: &mut String, value: &ValueV3) -> Result<(), FormatError> 
     Ok(())
 }
 
-#[allow(clippy::too_many_lines)] // One closed-world operation dispatch keeps the canonical wire shape visible.
+#[allow(clippy::too_many_lines, reason = "Keeps the wire shape visible.")]
 pub(crate) fn write_expression(
     output: &mut String,
     expression: &ExpressionV3,
@@ -2570,7 +2570,7 @@ fn shard_index(entity_id: &str) -> usize {
     usize::from(Sha256::digest(entity_id.as_bytes())[0] >> 4)
 }
 
-#[allow(clippy::too_many_lines)] // Closed expression dispatch.
+#[allow(clippy::too_many_lines, reason = "Closed expression dispatch.")]
 fn validate_semantic_expression_limits(document: &Document) -> Result<(), FormatError> {
     for entity in document.entities.values() {
         for value in entity.fields.values() {
