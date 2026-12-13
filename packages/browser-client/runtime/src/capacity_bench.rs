@@ -605,7 +605,7 @@ fn sweep_report_row(
 
 #[test]
 #[ignore = "capacity baseline; run explicitly in release with --features capacity-bench"]
-#[allow(clippy::too_many_lines)] // One linear baseline script is easier to audit.
+#[allow(clippy::too_many_lines, reason = "A linear script is easier to audit.")]
 fn capacity_stage_a_baseline() {
     let mut rows = Vec::new();
     for size in STAGE_A_SIZES {
@@ -678,7 +678,7 @@ fn capacity_accounting_baseline() {
 /// and moves on. The sweep stops at the first sample above 120 seconds.
 #[test]
 #[ignore = "capacity formula sweep; run explicitly in release with --features capacity-bench"]
-#[allow(clippy::too_many_lines)] // One linear sweep script is easier to audit.
+#[allow(clippy::too_many_lines, reason = "A linear script is easier to audit.")]
 fn capacity_formula_count_sweep() {
     /// Shapes as (tables, rows per table, formula columns). Every shape fits
     /// the current 8-table/128-row/1,024-entity limits.
@@ -1077,7 +1077,7 @@ fn working_size_qualification() {
     }
 }
 
-#[allow(clippy::too_many_lines)] // One linear per-shape script is easier to audit.
+#[allow(clippy::too_many_lines, reason = "A linear script is easier to audit.")]
 fn qualify_working_size_shape(shape: WqShape) {
     let name = shape.name();
     let document = wq_document(shape);
@@ -1178,7 +1178,7 @@ fn qualify_working_size_shape(shape: WqShape) {
     }
 }
 
-#[allow(clippy::too_many_lines)] // One linear per-shape script is easier to audit.
+#[allow(clippy::too_many_lines, reason = "A linear script is easier to audit.")]
 fn qualify_working_size_edits(shape: WqShape, runtime: &mut DesignerRuntime) {
     let name = shape.name();
     // c0 feeds the same-row formula column in the `formulas` shape.

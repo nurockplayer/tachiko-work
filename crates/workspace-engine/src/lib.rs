@@ -448,7 +448,7 @@ fn serialize_calculated_value<S: Serializer>(
     }
 }
 
-#[allow(clippy::ref_option)] // serde `serialize_with` passes the field as `&Option<T>`.
+#[allow(clippy::ref_option, reason = "serde serialize_with takes &Option<T>.")]
 fn serialize_optional_calculated_value<S: Serializer>(
     value: &Option<CalculatedValue>,
     serializer: S,
@@ -3055,7 +3055,7 @@ fn unmaterialized_qualified_field_diagnostic(fact: &UnmaterializedStoredFact) ->
 
 const FORMULA_PROVIDER: DiagnosticProvider = DiagnosticProvider::new("tachiko.formula-engine");
 
-#[allow(clippy::too_many_lines)] // One arm per closed-world calculation failure.
+#[allow(clippy::too_many_lines, reason = "One arm per calculation failure.")]
 fn formula_diagnostics(
     document: &Document,
     failures: &BTreeMap<FieldRef, CalculationFailure>,
