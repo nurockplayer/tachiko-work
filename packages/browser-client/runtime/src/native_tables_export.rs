@@ -17,11 +17,13 @@ use crate::{
     SpreadsheetExportProjection,
 };
 
+mod formula_emission;
 mod formula_fidelity;
 mod projected_rows;
 mod sheet_name;
+use formula_emission::write_sheet_formulas;
 pub(crate) use formula_fidelity::lookup_recalculates;
-use formula_fidelity::{export_formula, retain_unique_lookup_keys};
+use formula_fidelity::retain_unique_lookup_keys;
 use projected_rows::{ProjectedFormulas, ProjectionFormat, project_rows};
 use sheet_name::{mapped_name, project_sheet_name};
 
@@ -193,15 +195,37 @@ fn xlsx_column_mapping(
     (letters, mapping)
 }
 
-fn write_formulas(
+struct FormulaAddressMap {
+    cells: BTreeMap<FieldRef, ExportCell>,
+    columns: BTreeMap<ColumnRef, ExportColumn>,
+}
+
+struct FormulaSheets<'a> {
+    sheets: &'a mut [SourceSheet],
+    formulas: &'a mut [ProjectedFormulas],
+}
+
+impl<'a> FormulaSheets<'a> {
+    fn new(sheets: &'a mut [SourceSheet], formulas: &'a mut [ProjectedFormulas]) -> Self {
+        Self { sheets, formulas }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SheetFormulaSource<'a> {
+    spec: &'a CollectionSpec,
+    formulas: &'a ProjectedFormulas,
+}
+
+fn formula_addresses(
     document: &Document,
     specs: &[&CollectionSpec],
-    (sheets, formulas): (&mut [SourceSheet], &mut [ProjectedFormulas]),
-    ledger: &mut Vec<FidelityFinding>,
-    max_formulas: usize,
-) {
-    let mut addresses = BTreeMap::new();
-    let mut columns = BTreeMap::new();
+    sheets: &[SourceSheet],
+) -> (FormulaAddressMap, Vec<usize>) {
+    let mut addresses = FormulaAddressMap {
+        cells: BTreeMap::new(),
+        columns: BTreeMap::new(),
+    };
     let mut formula_counts = vec![0; specs.len()];
     for ((spec, sheet), count) in specs.iter().zip(sheets.iter()).zip(&mut formula_counts) {
         let quoted = sheet.name.replace('\'', "''");
@@ -210,10 +234,10 @@ fn write_formulas(
             let (letters, mapping) =
                 xlsx_column_mapping(sheet, j, &quoted, header_rows, &column.field_type);
             let reference = ColumnRef::new(spec.summary.id.clone(), column.id.clone());
-            columns.insert(reference, mapping);
+            addresses.columns.insert(reference, mapping);
             for (i, entity) in spec.entities.iter().enumerate() {
                 let value = document.entities[entity].fields.get(&column.id);
-                addresses.insert(
+                addresses.cells.insert(
                     FieldRef::new(entity.clone(), column.id.clone()),
                     ExportCell::new(
                         quoted.clone(),
@@ -228,6 +252,17 @@ fn write_formulas(
             }
         }
     }
+    (addresses, formula_counts)
+}
+
+fn write_formulas(
+    document: &Document,
+    specs: &[&CollectionSpec],
+    FormulaSheets { sheets, formulas }: FormulaSheets<'_>,
+    ledger: &mut Vec<FidelityFinding>,
+    max_formulas: usize,
+) {
+    let (addresses, formula_counts) = formula_addresses(document, specs, sheets);
     if formula_counts.iter().sum::<usize>() > max_formulas {
         for (spec, count) in specs.iter().zip(formula_counts) {
             if count > 0 {
@@ -239,41 +274,13 @@ fn write_formulas(
     }
     retain_unique_lookup_keys(document, specs, sheets, formulas);
     for ((spec, sheet), formulas) in specs.iter().zip(sheets.iter_mut()).zip(formulas) {
-        let mut written = false;
-        for (i, entity) in spec.entities.iter().enumerate() {
-            for (j, column) in spec.columns.iter().enumerate() {
-                let Some(Value::Formula(expression)) =
-                    document.entities[entity].fields.get(&column.id)
-                else {
-                    continue;
-                };
-                let target = FieldRef::new(entity.clone(), column.id.clone());
-                let location = format!(
-                    "collection {}/field {}/row {entity}",
-                    spec.summary.id, column.id
-                );
-                let reason = match export_formula(
-                    expression,
-                    &target,
-                    document,
-                    (&addresses, &columns),
-                    (&location, formulas.live_lookups.contains(&(i, j))),
-                ) {
-                    Ok(text) => {
-                        sheet.rows[i][j].formula = Some(text);
-                        written = true;
-                        continue;
-                    }
-                    Err(reason) => reason,
-                };
-                ledger.push(finding(FidelityCategory::LossyOnExport, "native_tables_formula_value_only", &location,
-                    format!("Formula cell exports its current computed value only and will not recalculate in Excel: {reason}. Retain the Tachiko source to keep the formula.")));
-            }
-        }
-        if written {
-            ledger.push(finding(FidelityCategory::Converted, "native_tables_formulas_written", &spec.summary.id,
-                "Formula cells export as Excel formulas over the exported cells, with their current computed value kept as the cached value.".into()));
-        }
+        write_sheet_formulas(
+            document,
+            SheetFormulaSource { spec, formulas },
+            sheet,
+            &addresses,
+            ledger,
+        );
     }
 }
 
@@ -538,7 +545,7 @@ impl DesignerRuntime {
             write_formulas(
                 document,
                 &exported,
-                (&mut sheets, &mut formulas),
+                FormulaSheets::new(&mut sheets, &mut formulas),
                 &mut ledger,
                 if working {
                     crate::capacity::WORKING_LIMITS.formulas
