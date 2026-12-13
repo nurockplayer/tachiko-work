@@ -548,7 +548,14 @@ fn logical_bytes(op: &str, expressions: &[Expression]) -> u64 {
 }
 
 fn expression_bytes(expression: &Expression) -> u64 {
-    match expression {
+    reference_expression_bytes(expression)
+        .or_else(|| arithmetic_expression_bytes(expression))
+        .unwrap_or_else(|| logical_expression_bytes(expression))
+}
+
+/// Leaf references and column reads; `None` for every other node.
+fn reference_expression_bytes(expression: &Expression) -> Option<u64> {
+    Some(match expression {
         Expression::DeletedReference {} => r#"{"op":"deleted_reference","args":{}}"#.len() as u64,
         Expression::Number(number) => expression_envelope_bytes("number", number_bytes(*number)),
         Expression::Reference(reference) => reference_bytes(reference, false),
@@ -568,12 +575,31 @@ fn expression_bytes(expression: &Expression) -> u64 {
             aggregate,
             criteria,
         } => column_conditional_bytes(aggregate, criteria),
+        _ => return None,
+    })
+}
+
+/// Arithmetic and rounding nodes; `None` for every other node.
+fn arithmetic_expression_bytes(expression: &Expression) -> Option<u64> {
+    Some(match expression {
         Expression::Add { left, right } => binary_bytes("add", left, right),
         Expression::Subtract { left, right } => binary_bytes("subtract", left, right),
         Expression::Multiply { left, right } => binary_bytes("multiply", left, right),
         Expression::Divide { left, right } => binary_bytes("divide", left, right),
         Expression::Minimum { left, right } => binary_bytes("minimum", left, right),
         Expression::Maximum { left, right } => binary_bytes("maximum", left, right),
+        Expression::Abs(value) => expression_envelope_bytes("abs", expression_bytes(value)),
+        Expression::Round { value, digits } => round_expression_bytes("round", value, *digits),
+        Expression::RoundUp { value, digits } => round_expression_bytes("round_up", value, *digits),
+        Expression::RoundDown { value, digits } => {
+            round_expression_bytes("round_down", value, *digits)
+        }
+        _ => return None,
+    })
+}
+
+fn logical_expression_bytes(expression: &Expression) -> u64 {
+    match expression {
         Expression::Compare {
             operator,
             left,
@@ -588,12 +614,6 @@ fn expression_bytes(expression: &Expression) -> u64 {
         Expression::And(expressions) => logical_bytes("and", expressions),
         Expression::Or(expressions) => logical_bytes("or", expressions),
         Expression::Not(value) => expression_envelope_bytes("not", expression_bytes(value)),
-        Expression::Abs(value) => expression_envelope_bytes("abs", expression_bytes(value)),
-        Expression::Round { value, digits } => round_expression_bytes("round", value, *digits),
-        Expression::RoundUp { value, digits } => round_expression_bytes("round_up", value, *digits),
-        Expression::RoundDown { value, digits } => {
-            round_expression_bytes("round_down", value, *digits)
-        }
         Expression::DatePart { .. }
         | Expression::Weekday { .. }
         | Expression::Days { .. }
@@ -602,6 +622,28 @@ fn expression_bytes(expression: &Expression) -> u64 {
         | Expression::DateConstructor(_)
         | Expression::RangeAggregate { .. }
         | Expression::IsBlank(_) => typed_expression::bytes(expression),
+        Expression::DeletedReference { .. }
+        | Expression::Number(_)
+        | Expression::Reference(_)
+        | Expression::AnchoredReference(_)
+        | Expression::SameRowReference(_)
+        | Expression::AnchoredSameRowReference(_)
+        | Expression::ColumnTotal(_)
+        | Expression::ColumnAggregate { .. }
+        | Expression::Lookup { .. }
+        | Expression::ColumnConditional { .. }
+        | Expression::Add { .. }
+        | Expression::Subtract { .. }
+        | Expression::Multiply { .. }
+        | Expression::Divide { .. }
+        | Expression::Minimum { .. }
+        | Expression::Maximum { .. }
+        | Expression::Abs(_)
+        | Expression::Round { .. }
+        | Expression::RoundUp { .. }
+        | Expression::RoundDown { .. } => {
+            unreachable!("reference and arithmetic nodes are sized before this match")
+        }
     }
 }
 
