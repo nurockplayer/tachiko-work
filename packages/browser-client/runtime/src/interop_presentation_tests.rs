@@ -32,7 +32,10 @@ fn field(id: &str, field_type: FieldType, date_format: Option<DateFormat>) -> Fi
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Exercise projection and the encoded round trip together.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Exercise projection and the encoded round trip together."
+)]
 fn native_presentation_is_projected_and_survives_xlsx() {
     let mut document = Document::empty("presentation", "Presentation");
     let fields = [
@@ -145,7 +148,10 @@ fn native_presentation_is_projected_and_survives_xlsx() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Import, store override, clear and CSV in one journey.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Import, store override, clear and CSV in one journey."
+)]
 fn imported_store_overrides_metadata_and_csv_ignores_presentation() {
     let source = SourceWorkbook {
         sheets: vec![SourceSheet {
@@ -905,7 +911,10 @@ fn working_metadata_v2_reports_unmapped_presentation() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Promotion, export, reopen and working size form one journey."
+)]
 fn stage5_promotion_export_reopen_and_working_size() {
     use tachiko_workspace_engine::{BorderSide, FieldId};
     let (source, selection) = stage5_fixture();
