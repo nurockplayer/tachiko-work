@@ -1,6 +1,6 @@
 use super::*;
 use tachiko_formula_engine::RetainedCalculationState;
-use tachiko_semantic_core::{Expression, FieldConstraint, FieldType};
+use tachiko_semantic_core::{Expression, FieldConstraint, FieldType, Number};
 
 fn number(value: f64) -> Number {
     Number::new(value).unwrap()
