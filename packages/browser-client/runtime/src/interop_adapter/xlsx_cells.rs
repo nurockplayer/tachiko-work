@@ -255,13 +255,45 @@ pub(crate) fn output_styles(workbook: &SourceWorkbook, profile: OutputProfile) -
         .flat_map(|sheet| sheet.rows.iter().map(move |row| (sheet, row)));
     for (sheet, row) in rows {
         for (column, cell) in row.iter().enumerate() {
+            register_style(&mut styles, output_style(sheet, column, cell));
+        }
+    }
+    if profile != OutputProfile::TextCapacity {
+        register_footer_styles(workbook, &mut styles);
+    }
+    styles
+}
+
+pub(super) fn validate_footer_styles(
+    workbook: &SourceWorkbook,
+    mut styles: Vec<CellStyle>,
+) -> std::result::Result<(), FidelityFinding> {
+    register_footer_styles(workbook, &mut styles);
+    native_tables_compatibility(
+        NativeTablesCheck::Styles(styles.len()),
+        "workbook/footer/style",
+    )
+    .map(|_| ())
+}
+
+fn register_footer_styles(workbook: &SourceWorkbook, styles: &mut Vec<CellStyle>) {
+    for sheet in &workbook.sheets {
+        for (column, cell) in sheet.layout.export_footer.iter().enumerate() {
             let style = output_style(sheet, column, cell);
-            if !styles.contains(&style) {
-                styles.push(style);
+            // Elapsed totals keep their existing General-or-matching-row style.
+            let elapsed =
+                crate::interop_number_format::is_elapsed_format(style.number_format.as_deref());
+            if cell.formula.is_some() && !elapsed {
+                register_style(styles, style);
             }
         }
     }
-    styles
+}
+
+fn register_style(styles: &mut Vec<CellStyle>, style: CellStyle) {
+    if !styles.contains(&style) {
+        styles.push(style);
+    }
 }
 
 pub(crate) fn resolved_style_index(

@@ -1,9 +1,10 @@
-use super::source_xlsx::check_libreoffice;
+use super::source_xlsx::{check_libreoffice, xml_entries};
 use super::{DesignerHost, HostReply, Json, NEXT, OCCURRENCE, add_table, export, field, xml};
 use serde_json::json;
-use tachiko_storage::{encode_portable_package_v1, encode_roproj_v3_with_presentation};
+use tachiko_storage::{encode_portable_package_v1, encode_roproj_v3_with_presentation, style_id};
 use tachiko_workspace_engine::{
-    Document, FieldType, FooterAggregate, PresentationStore, TablePresentation,
+    CellStyle, Document, FieldType, FooterAggregate, Number, NumberFormat, NumberFormatKind,
+    PresentationStore, TablePresentation, Value,
 };
 
 fn import(host: &mut DesignerHost, bytes: &[u8], types: &[&str], header_rows: &[u32]) -> Json {
@@ -45,6 +46,91 @@ fn assert_cell(sheet: &str, address: &str, body: &str) {
         cell.split_once("</c>").unwrap().0.contains(body),
         "{address}: {sheet}"
     );
+}
+
+#[test]
+fn native_table_sum_footers_keep_currency_and_percent_formats_with_bold_data() {
+    let columns = [
+        ("amount", NumberFormatKind::Currency { code: "USD".into() }),
+        ("rate", NumberFormatKind::Percent),
+    ];
+    let mut document = Document::empty("budget", "Budget");
+    add_table(
+        &mut document,
+        "budget",
+        "budget",
+        "Budget",
+        columns
+            .into_iter()
+            .map(|(id, kind)| {
+                let mut definition = field(id, FieldType::Number, false);
+                definition.number_format = Some(NumberFormat {
+                    decimals: 2,
+                    thousands_separator: id == "amount",
+                    kind,
+                });
+                definition
+            })
+            .collect(),
+        vec![vec![
+            Some(Value::Number(Number::new(1234.5).unwrap())),
+            Some(Value::Number(Number::new(0.25).unwrap())),
+        ]],
+    );
+    let bold = CellStyle {
+        bold: Some(true),
+        ..CellStyle::default()
+    };
+    let bold_id = style_id(&bold).unwrap();
+    let mut presentation = PresentationStore::default();
+    presentation.styles.insert(bold_id.clone(), bold);
+    presentation.tables.insert(
+        "budget".into(),
+        TablePresentation {
+            column_styles: ["amount", "rate"]
+                .into_iter()
+                .map(|id| (id.into(), bold_id.clone()))
+                .collect(),
+            footer: ["amount", "rate"]
+                .into_iter()
+                .map(|id| (id.into(), FooterAggregate::Sum))
+                .collect(),
+            ..TablePresentation::default()
+        },
+    );
+    let tree = encode_roproj_v3_with_presentation(&document, &presentation).unwrap();
+    let project = encode_portable_package_v1(&tree).unwrap();
+    let mut host = DesignerHost::new();
+    let opened: Json =
+        serde_json::from_slice(&host.open_portable_ro(&project, OCCURRENCE.as_bytes())).unwrap();
+    assert_eq!(opened["status"], "ok", "{opened}");
+    let (reply, bytes) = export(&mut host, "resident/0", "budget", "xlsx");
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let bytes = bytes.unwrap();
+    let styles = xml(&bytes, "xl/styles.xml");
+    let (_, cell_formats) = styles.split_once("<cellXfs").unwrap();
+    let (cell_formats, _) = cell_formats.split_once("</cellXfs>").unwrap();
+    let xfs = xml_entries(
+        format!("<cellXfs{cell_formats}</cellXfs>").as_bytes(),
+        b"xf",
+    );
+    let formats = xml_entries(styles.as_bytes(), b"numFmt");
+    let sheet = xml(&bytes, "xl/worksheets/sheet1.xml");
+    let cells = xml_entries(sheet.as_bytes(), b"c");
+    for (address, formula, expected) in [
+        ("A3", "<f>SUM(A2:A2)</f>", r#""USD" #,##0.00"#),
+        ("B3", "<f>SUM(B2:B2)</f>", "0.00%"),
+    ] {
+        assert_cell(&sheet, address, formula);
+        let cell = cells.iter().find(|cell| cell["r"] == address).unwrap();
+        let xf = &xfs[cell["s"].parse::<usize>().unwrap()];
+        let format = formats.iter().find(|fmt| fmt["numFmtId"] == xf["numFmtId"]);
+        assert_eq!(
+            format.map(|fmt| fmt["formatCode"].as_str()),
+            Some(expected),
+            "{address}"
+        );
+    }
 }
 
 #[test]

@@ -1097,7 +1097,7 @@ pub(crate) fn validate_xlsx_compatibility(
             }
         }
     }
-    Ok(())
+    xlsx_cells::validate_footer_styles(workbook, styles)
 }
 
 /// CSV applies only the shared XML-character refusal to the selected sheet;

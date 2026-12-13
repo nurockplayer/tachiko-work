@@ -81,11 +81,16 @@ impl DesignerRuntime {
                         SourceValue::Empty
                     }
                 };
-                SourceCell {
+                let mut cell = SourceCell {
                     value,
                     formula: Some(footer_formula(sheet, column, aggregate)),
                     ..SourceCell::default()
+                };
+                if aggregate == FooterAggregate::Count {
+                    // A count is not a measurement in the column's unit.
+                    cell.style.number_format = Some("General".into());
                 }
+                cell
             })
             .collect();
     }
