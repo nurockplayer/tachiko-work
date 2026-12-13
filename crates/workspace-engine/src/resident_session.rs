@@ -9,6 +9,8 @@
 mod column_totals;
 mod projection_scan;
 
+use projection_scan::{collect_entity_projection_changes, collect_schema_projection_changes};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -20,10 +22,10 @@ use tachiko_formula_engine::{
 };
 
 use super::{
-    AddressIndex, AddressIndexError, CalculatedField, Diagnostic, Document, Entity, EntityId,
-    EntityInspection, Expression, FieldAddress, FieldDefinition, FieldId, FieldRef,
-    PreparedEvaluation, PreparedInstallation, Schema, SchemaId, SemanticSubject, ValidationReport,
-    ValidationRole, Value, WorkspaceError,
+    AddressIndex, AddressIndexError, CalculatedField, Diagnostic, Document, EntityId,
+    EntityInspection, Expression, FieldAddress, FieldId, FieldRef, PreparedEvaluation,
+    PreparedInstallation, SchemaId, SemanticSubject, ValidationReport, ValidationRole, Value,
+    WorkspaceError,
     formula_operations::{FormulaCalculationOutcome, calculation_for, calculation_formula_keys},
     formula_source_projections_with_index, instrumentation, invalid_document,
     patch_lifecycle::{
@@ -1540,8 +1542,8 @@ fn projection_changes_for_ids(
     entity_ids: &BTreeSet<&EntityId>,
 ) -> ProjectionChanges {
     let mut changes = ProjectionChanges::default();
-    projection_scan::collect_entity_projection_changes(before, after, entity_ids, &mut changes);
-    projection_scan::collect_schema_projection_changes(before, after, entity_ids, &mut changes);
+    collect_entity_projection_changes(before, after, entity_ids, &mut changes);
+    collect_schema_projection_changes(before, after, entity_ids, &mut changes);
     changes
 }
 
