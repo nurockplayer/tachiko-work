@@ -191,7 +191,7 @@ compile_error!(
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[allow(clippy::cast_possible_truncation)]
+#[allow(clippy::cast_possible_truncation, reason = "wasm32 pointer casts.")]
 mod wasm;
 
 const MAX_COLLECTIONS: usize = capacity::DEFAULT_LIMITS.collections;
@@ -981,7 +981,7 @@ pub enum ViewTextOrder {
     Natural,
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes the field by reference.
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "serde passes a ref.")]
 fn is_default_text_order(order: &ViewTextOrder) -> bool {
     matches!(order, ViewTextOrder::Bytes)
 }
@@ -2201,7 +2201,7 @@ impl DesignerError {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // One exhaustive error-to-wire-code table; splitting it hides missing arms.
+    #[allow(clippy::too_many_lines, reason = "Exhaustive error-to-code table.")]
     fn generic_failure(&self) -> (&'static str, Option<String>, Vec<DiagnosticProjection>) {
         use PatchLifecycleError::{CommandRejected, NoChange, Stale, ValidationFailed};
 
@@ -2373,7 +2373,7 @@ const FORMULA_CYCLE_MESSAGE: &str =
 
 /// Typed formula-authoring refusal projection for one workspace admission
 /// error, or `None` for the generic rejection family.
-#[allow(clippy::too_many_lines)] // One exhaustive bind-error-to-wire-code table.
+#[allow(clippy::too_many_lines, reason = "Exhaustive bind-error table.")]
 fn formula_failure_projection(
     error: &WorkspaceError,
 ) -> Option<(&'static str, String, Vec<DiagnosticProjection>)> {
@@ -3981,7 +3981,7 @@ impl DesignerRuntime {
         Some(changed)
     }
 
-    #[allow(clippy::too_many_lines)] // Exhaustive private request dispatch.
+    #[allow(clippy::too_many_lines, reason = "Exhaustive request dispatch.")]
     fn dispatch(&mut self, request: DesignerRequest) -> Result<DesignerResponse, DesignerError> {
         match request {
             DesignerRequest::NewTracker {
@@ -5607,7 +5607,7 @@ impl DesignerRuntime {
     /// Group one to four Number-column totals by one or two Text, Date or
     /// Yes/No columns over the rows of `scope`. A read: nothing is persisted
     /// and the revision never changes.
-    #[allow(clippy::too_many_lines)] // One bounded query path; splitting hides the order guarantees.
+    #[allow(clippy::too_many_lines, reason = "Splitting hides order rules.")]
     fn query_group_totals(
         &self,
         expected_revision: &str,
@@ -6412,7 +6412,7 @@ impl DesignerRuntime {
         )
     }
 
-    #[allow(clippy::too_many_arguments)] // One bounded column declaration, including requiredness.
+    #[allow(clippy::too_many_arguments, reason = "One column declaration.")]
     fn add_column_with_requiredness(
         &mut self,
         expected: &str,
@@ -6692,7 +6692,7 @@ impl DesignerRuntime {
     /// Change one native scalar column's type as one atomic, undoable
     /// operation: every present value converts with the interop rules, or the
     /// whole command refuses without a partial change.
-    #[allow(clippy::too_many_lines)] // One sequential admission, conversion and atomic batch.
+    #[allow(clippy::too_many_lines, reason = "One sequential atomic batch.")]
     fn change_column_type(
         &mut self,
         expected: &str,
@@ -7328,7 +7328,7 @@ impl DesignerRuntime {
         self.publish_commands_with_imported(expected_revision, commands, None, None, None)
     }
 
-    #[allow(clippy::too_many_lines)] // Closed semantic command catalogue publishes atomically.
+    #[allow(clippy::too_many_lines, reason = "Closed command catalogue.")]
     fn publish_commands_with_imported(
         &mut self,
         expected_revision: &str,
@@ -7943,7 +7943,7 @@ impl DesignerRuntime {
         Self::from_document_working_size(Self::budget_document(occurrence_id)?, occurrence_id)
     }
 
-    #[allow(clippy::too_many_lines)] // Keep the bounded fixture readable as one document.
+    #[allow(clippy::too_many_lines, reason = "Bounded fixture as one doc.")]
     fn budget_document(occurrence_id: &str) -> Result<Document, DesignerError> {
         let mut document = Document::empty(occurrence_id, "Monthly Budget");
         let budget_items = SchemaId::from("budget_items");
@@ -8437,7 +8437,7 @@ impl DesignerRuntime {
         self.paste_cell_inputs(expected, collection, start_entity, start_field, &rows)
     }
 
-    #[allow(clippy::too_many_lines)] // Validate and publish the rectangular range as one atomic action.
+    #[allow(clippy::too_many_lines, reason = "One atomic range publish.")]
     fn paste_cell_inputs(
         &mut self,
         expected: &str,
@@ -11501,7 +11501,7 @@ fn ensure_formula_reference_profile(
     Ok(())
 }
 
-#[allow(clippy::too_many_lines)] // One linear profile proof is easier to audit.
+#[allow(clippy::too_many_lines, reason = "Linear proof audits easier.")]
 fn ensure_static_profile(
     title: &str,
     default_collection: &str,
@@ -13582,7 +13582,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)] // One real runtime occurrence crosses both name transitions and history.
+    #[allow(clippy::too_many_lines, reason = "One end-to-end occurrence.")]
     fn saved_definitions_survive_named_nameless_transitions_and_history() {
         let mut runtime = native_column_runtime(
             &[
