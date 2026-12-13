@@ -84,10 +84,7 @@ depth	packages/browser-client/runtime/src/lib.rs	fill_new_rows	5
 depth	packages/browser-client/runtime/src/lib.rs	native_table_row	4
 depth	packages/browser-client/runtime/src/lib.rs	process_wire_request	4
 file	packages/browser-client/runtime/src/lib.rs		12559
-inline-test	packages/browser-client/runtime/src/lib.rs	admission_counters[cfg(test)]	25
 inline-test	packages/browser-client/runtime/src/lib.rs	tests[cfg(test)]	2767
-inline-test	packages/browser-client/runtime/src/lib.rs	totals_cache_counters[cfg(test)]	27
-inline-test	packages/browser-client/runtime/src/lib.rs	view_index_counters[cfg(test)]	13
 pub	packages/browser-client/runtime/src/lib.rs		294
 reason	packages/browser-client/runtime/src/lib.rs	<DesignerError>::generic_failure allow(clippy::too_many_lines)	1
 reason	packages/browser-client/runtime/src/lib.rs	<DesignerRuntime>::add_column_with_requiredness allow(clippy::too_many_arguments)	1

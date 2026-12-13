@@ -6,7 +6,5 @@ body	crates/workspace-engine/src/resident_session.rs	<ResidentPublicationAuthori
 body	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>::query_selection_statistics	68
 branches	crates/workspace-engine/src/resident_session.rs	<ResidentWorkspaceSession>::query_selection_statistics	14
 file	crates/workspace-engine/src/resident_session.rs		1565
-inline-test	crates/workspace-engine/src/resident_session.rs	installation_counters[cfg(test)]	19
-inline-test	crates/workspace-engine/src/resident_session.rs	local_validation_counters[cfg(test)]	30
 inline-test	crates/workspace-engine/src/resident_session.rs	tests[cfg(test)]	326
 pub	crates/workspace-engine/src/resident_session.rs		78
