@@ -2,8 +2,6 @@
 
 use std::cell::{Cell, RefCell};
 
-use serde::Deserialize;
-
 use crate::DesignerResponse::ImportPreview;
 use crate::source_reuse::{InspectedSource, SourceIdentity};
 use crate::spreadsheet_request::{SpreadsheetFormat, SpreadsheetImport, SpreadsheetOperation};
@@ -31,23 +29,8 @@ mod project_export;
 mod project_occurrence_request;
 mod spreadsheet_export_headers;
 mod spreadsheet_reply;
+mod spreadsheet_request_gate;
 mod tracker_csv;
-
-#[derive(Deserialize)]
-struct MetadataControl {
-    #[serde(rename = "type")]
-    kind: MetadataControlKind,
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum MetadataControlKind {
-    Export,
-    ExportNativeTracker,
-    ExportNativeBudget,
-    InspectProject,
-    OpenProject,
-}
 
 struct SpreadsheetResult {
     inspected_source: Option<(SourceIdentity, usize)>,
@@ -282,48 +265,10 @@ pub extern "C" fn tachiko_designer_spreadsheet_run() {
     let project = PROJECT.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
     RUNTIME.with(|slot| {
         let mut runtime = slot.borrow_mut();
-        let metadata_control = if request.len() > MAX_WIRE_REQUEST_BYTES {
-            request
-                .iter()
-                .copied()
-                .find(|byte| !byte.is_ascii_whitespace())
-                == Some(b'{')
-                && serde_json::from_slice::<MetadataControl>(&request).is_ok_and(|control| {
-                    matches!(
-                        control.kind,
-                        MetadataControlKind::Export
-                            | MetadataControlKind::InspectProject
-                            | MetadataControlKind::OpenProject
-                    ) || (matches!(
-                        control.kind,
-                        MetadataControlKind::ExportNativeTracker
-                            | MetadataControlKind::ExportNativeBudget
-                    ) && runtime
-                        .as_ref()
-                        .is_some_and(|runtime| runtime.profile == SessionProfile::WorkingSize))
-                })
-        } else {
-            true
-        };
-        let working_native = runtime
+        let working_size = runtime
             .as_ref()
-            .is_some_and(|runtime| runtime.profile == SessionProfile::WorkingSize)
-            && serde_json::from_slice::<MetadataControl>(&request).is_ok_and(|control| {
-                matches!(
-                    control.kind,
-                    MetadataControlKind::ExportNativeTracker
-                        | MetadataControlKind::ExportNativeBudget
-                )
-            });
-        if request_too_large
-            || request.len()
-                > if working_native {
-                    crate::MAX_WORKING_WIRE_REQUEST_BYTES
-                } else {
-                    MAX_SPREADSHEET_METADATA_REQUEST_BYTES
-                }
-            || !metadata_control
-        {
+            .is_some_and(|runtime| runtime.profile == SessionProfile::WorkingSize);
+        if spreadsheet_request_gate::request_too_large(&request, request_too_large, working_size) {
             RESPONSE.with(|response| {
                 *response.borrow_mut() = request_too_large_reply(runtime.as_ref());
             });
