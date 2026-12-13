@@ -398,14 +398,9 @@ fn spreadsheet_operation(
             metadata,
             format,
             collection,
-        } => {
-            let runtime = require_imported_export_runtime(runtime)?;
-            export_spreadsheet(runtime, &expected_revision, &metadata, format, &collection)
-        }
+        } => export_spreadsheet(runtime, &expected_revision, &metadata, format, &collection),
         SpreadsheetOperation::ExportXlsxOverwrite { expected } => {
-            let runtime = require_imported_export_runtime(runtime)?;
-            let (receipt, bytes) = crate::spreadsheet_overwrite::export(runtime, &expected)?;
-            Ok(SpreadsheetResult::exported(runtime.profile, receipt, bytes))
+            export_xlsx_overwrite(runtime, &expected)
         }
         SpreadsheetOperation::ExportNativeTables {
             expected_revision,
@@ -416,28 +411,12 @@ fn spreadsheet_operation(
             expected_revision,
             presentation,
             format,
-        } => export_native_tracker_spreadsheet(
-            runtime.ok_or_else(|| DesignerError::InvalidProjectTransfer {
-                message: "No Designer project is open for native Tracker spreadsheet export."
-                    .to_owned(),
-            })?,
-            &expected_revision,
-            &presentation,
-            format,
-        ),
+        } => export_native_tracker_spreadsheet(runtime, &expected_revision, &presentation, format),
         SpreadsheetOperation::ExportNativeBudget {
             expected_revision,
             presentation,
             format,
-        } => export_native_budget_spreadsheet(
-            runtime.ok_or_else(|| DesignerError::InvalidProjectTransfer {
-                message: "No Designer project is open for native Budget spreadsheet export."
-                    .to_owned(),
-            })?,
-            &expected_revision,
-            &presentation,
-            format,
-        ),
+        } => export_native_budget_spreadsheet(runtime, &expected_revision, &presentation, format),
     }
 }
 
@@ -530,12 +509,67 @@ fn export_native_tables_spreadsheet(
     })
 }
 
-fn export_native_tracker_spreadsheet(
+/// How one native workbook kind encodes and discloses its CSV/XLSX output.
+#[derive(Clone, Copy)]
+struct NativeEncoding<'a> {
+    profile: OutputProfile,
+    missing_sheet: &'a str,
+    csv_values_only: &'a str,
+}
+
+fn encode_native_workbook(
     runtime: &DesignerRuntime,
+    revision: &str,
+    mut workbook: SourceWorkbook,
+    format: SpreadsheetFormat,
+    encoding: NativeEncoding<'_>,
+) -> Result<SpreadsheetResult, DesignerError> {
+    let working = runtime.profile == SessionProfile::WorkingSize;
+    let profile = if working {
+        OutputProfile::WorkingSize
+    } else {
+        encoding.profile
+    };
+    let bytes =
+        match format {
+            SpreadsheetFormat::Csv => {
+                let sheet = workbook.sheets.first().ok_or_else(|| {
+                    DesignerError::InvalidProjectTransfer {
+                        message: encoding.missing_sheet.to_owned(),
+                    }
+                })?;
+                let bytes = export_csv_for_profile(sheet, profile)
+                    .map_err(|error| output_error(error, working))?;
+                workbook.ledger.push(FidelityFinding {
+                    category: FidelityCategory::LossyOnExport,
+                    code: "csv_values_only".to_owned(),
+                    location: sheet.name.clone(),
+                    message: encoding.csv_values_only.to_owned(),
+                    blocking: false,
+                });
+                bytes
+            }
+            SpreadsheetFormat::Xlsx => export_xlsx_for_profile(&workbook, profile)
+                .map_err(|error| output_error(error, working))?,
+        };
+    crate::enforce_project_transfer_limit(bytes.len())?;
+    let receipt = SpreadsheetExportProjection {
+        revision: revision.to_owned(),
+        byte_length: bytes.len(),
+        ledger: workbook.ledger,
+    };
+    Ok(SpreadsheetResult::exported(runtime.profile, receipt, bytes))
+}
+
+fn export_native_tracker_spreadsheet(
+    runtime: Option<&DesignerRuntime>,
     revision: &str,
     presentation: &NativeTrackerExportPresentation,
     format: SpreadsheetFormat,
 ) -> Result<SpreadsheetResult, DesignerError> {
+    let runtime = runtime.ok_or_else(|| DesignerError::InvalidProjectTransfer {
+        message: "No Designer project is open for native Tracker spreadsheet export.".to_owned(),
+    })?;
     let mut workbook = runtime.export_native_tracker_workbook(revision, presentation)?;
     workbook.ledger.push(FidelityFinding {
         category: FidelityCategory::NativeEquivalent,
@@ -551,58 +585,23 @@ fn export_native_tracker_spreadsheet(
         message: "Browser-only column widths, row height, header emphasis, and session Undo/Redo history have no declared spreadsheet mapping and are not exported. Supported per-cell bold, fill, wrap, border, alignment, and number formatting are preserved when valid.".to_owned(),
         blocking: false,
     });
-    let bytes = match format {
-        SpreadsheetFormat::Csv => {
-            let sheet =
-                workbook
-                    .sheets
-                    .first()
-                    .ok_or_else(|| DesignerError::InvalidProjectTransfer {
-                        message: "Native Tracker export has no worksheet.".to_owned(),
-                    })?;
-            let bytes = export_csv_for_profile(
-                sheet,
-                if runtime.profile == SessionProfile::WorkingSize {
-                    OutputProfile::WorkingSize
-                } else {
-                    OutputProfile::NativeTracker
-                },
-            )
-            .map_err(|error| output_error(error, runtime.profile == SessionProfile::WorkingSize))?;
-            workbook.ledger.push(FidelityFinding {
-                category: FidelityCategory::LossyOnExport,
-                code: "csv_values_only".to_owned(),
-                location: sheet.name.clone(),
-                message: "CSV exports Tracker scalar values only. Formatting is not preserved, and formula-leading Text is refused rather than changed; use typed XLSX for that Text.".to_owned(),
-                blocking: false,
-            });
-            bytes
-        }
-        SpreadsheetFormat::Xlsx => export_xlsx_for_profile(
-            &workbook,
-            if runtime.profile == SessionProfile::WorkingSize {
-                OutputProfile::WorkingSize
-            } else {
-                OutputProfile::NativeTracker
-            },
-        )
-        .map_err(|error| output_error(error, runtime.profile == SessionProfile::WorkingSize))?,
+    let encoding = NativeEncoding {
+        profile: OutputProfile::NativeTracker,
+        missing_sheet: "Native Tracker export has no worksheet.",
+        csv_values_only: "CSV exports Tracker scalar values only. Formatting is not preserved, and formula-leading Text is refused rather than changed; use typed XLSX for that Text.",
     };
-    crate::enforce_project_transfer_limit(bytes.len())?;
-    let receipt = SpreadsheetExportProjection {
-        revision: revision.to_owned(),
-        byte_length: bytes.len(),
-        ledger: workbook.ledger,
-    };
-    Ok(SpreadsheetResult::exported(runtime.profile, receipt, bytes))
+    encode_native_workbook(runtime, revision, workbook, format, encoding)
 }
 
 fn export_native_budget_spreadsheet(
-    runtime: &DesignerRuntime,
+    runtime: Option<&DesignerRuntime>,
     revision: &str,
     presentation: &NativeBudgetExportPresentation,
     format: SpreadsheetFormat,
 ) -> Result<SpreadsheetResult, DesignerError> {
+    let runtime = runtime.ok_or_else(|| DesignerError::InvalidProjectTransfer {
+        message: "No Designer project is open for native Budget spreadsheet export.".to_owned(),
+    })?;
     let mut workbook = match format {
         SpreadsheetFormat::Csv => {
             runtime.export_native_budget_csv_workbook(revision, presentation)?
@@ -625,50 +624,12 @@ fn export_native_budget_spreadsheet(
         message: "Browser-only view state, session Undo/Redo history, and chart composition have no declared spreadsheet mapping and are not exported. Supported per-cell styles are preserved when valid.".to_owned(),
         blocking: false,
     });
-    let bytes = match format {
-        SpreadsheetFormat::Csv => {
-            let sheet =
-                workbook
-                    .sheets
-                    .first()
-                    .ok_or_else(|| DesignerError::InvalidProjectTransfer {
-                        message: "Native Budget export active view is unavailable.".to_owned(),
-                    })?;
-            let bytes = export_csv_for_profile(
-                sheet,
-                if runtime.profile == SessionProfile::WorkingSize {
-                    OutputProfile::WorkingSize
-                } else {
-                    OutputProfile::Shared
-                },
-            )
-            .map_err(|error| output_error(error, runtime.profile == SessionProfile::WorkingSize))?;
-            workbook.ledger.push(FidelityFinding {
-                category: FidelityCategory::LossyOnExport,
-                code: "csv_values_only".to_owned(),
-                location: sheet.name.clone(),
-                message: "CSV exports the active Budget view's calculated scalar values only. Formula definitions, other source collections, presentation formatting, aliases, and charts are not preserved; retain the source project.".to_owned(),
-                blocking: false,
-            });
-            bytes
-        }
-        SpreadsheetFormat::Xlsx => export_xlsx_for_profile(
-            &workbook,
-            if runtime.profile == SessionProfile::WorkingSize {
-                OutputProfile::WorkingSize
-            } else {
-                OutputProfile::Shared
-            },
-        )
-        .map_err(|error| output_error(error, runtime.profile == SessionProfile::WorkingSize))?,
+    let encoding = NativeEncoding {
+        profile: OutputProfile::Shared,
+        missing_sheet: "Native Budget export active view is unavailable.",
+        csv_values_only: "CSV exports the active Budget view's calculated scalar values only. Formula definitions, other source collections, presentation formatting, aliases, and charts are not preserved; retain the source project.",
     };
-    crate::enforce_project_transfer_limit(bytes.len())?;
-    let receipt = SpreadsheetExportProjection {
-        revision: revision.to_owned(),
-        byte_length: bytes.len(),
-        ledger: workbook.ledger,
-    };
-    Ok(SpreadsheetResult::exported(runtime.profile, receipt, bytes))
+    encode_native_workbook(runtime, revision, workbook, format, encoding)
 }
 
 fn require_imported_export_runtime(
@@ -679,32 +640,46 @@ fn require_imported_export_runtime(
     })
 }
 
+fn export_xlsx_overwrite(
+    runtime: Option<&DesignerRuntime>,
+    expected: &crate::OccurrenceProjection,
+) -> Result<SpreadsheetResult, DesignerError> {
+    let runtime = require_imported_export_runtime(runtime)?;
+    let (receipt, bytes) = crate::spreadsheet_overwrite::export(runtime, expected)?;
+    Ok(SpreadsheetResult::exported(runtime.profile, receipt, bytes))
+}
+
+/// XLSX's declared import profile requires a header. Insert one only in
+/// the output mapping so bound formulas project to the shifted rows;
+/// neither the source metadata nor the resident document is changed.
+fn insert_export_headers(
+    profile: SessionProfile,
+    format: SpreadsheetFormat,
+    metadata: &mut InteropMetadata,
+) -> Vec<String> {
+    let mut inserted_headers = Vec::new();
+    if matches!(format, SpreadsheetFormat::Xlsx) && profile != SessionProfile::TextCapacity {
+        for sheet in &mut metadata.sheets {
+            if !sheet.has_header {
+                sheet.has_header = true;
+                inserted_headers.push(sheet.name.clone());
+            }
+        }
+    }
+    inserted_headers
+}
+
 fn export_spreadsheet(
-    runtime: &DesignerRuntime,
+    runtime: Option<&DesignerRuntime>,
     revision: &str,
     metadata: &InteropMetadata,
     format: SpreadsheetFormat,
     collection: &str,
 ) -> Result<SpreadsheetResult, DesignerError> {
+    let runtime = require_imported_export_runtime(runtime)?;
     runtime.check_revision(revision)?;
-    // XLSX's declared import profile requires a header. Insert one only in
-    // the output mapping so bound formulas project to the shifted rows;
-    // neither the source metadata nor the resident document is changed.
     let mut export_metadata = runtime.metadata_for_export(metadata)?.clone();
-    let mut inserted_headers = Vec::new();
-    if matches!(format, SpreadsheetFormat::Xlsx) {
-        match runtime.profile {
-            SessionProfile::Ordinary | SessionProfile::WorkingSize => {
-                for sheet in &mut export_metadata.sheets {
-                    if !sheet.has_header {
-                        sheet.has_header = true;
-                        inserted_headers.push(sheet.name.clone());
-                    }
-                }
-            }
-            SessionProfile::TextCapacity => {}
-        }
-    }
+    let inserted_headers = insert_export_headers(runtime.profile, format, &mut export_metadata);
     let (mut workbook, errors) = runtime.export_imported_workbook(
         revision,
         &export_metadata,
