@@ -581,14 +581,7 @@ impl DesignerRuntime {
         projection: SheetProjection<'_>,
         selected: &str,
         ledger: &mut Vec<FidelityFinding>,
-    ) -> Result<
-        (
-            Vec<SourceSheet>,
-            Vec<ProjectedFormulas>,
-            Vec<&CollectionSpec>,
-        ),
-        DesignerError,
-    > {
+    ) -> Result<ProjectedNativeSheets<'_>, DesignerError> {
         let csv = projection.format == ProjectionFormat::Csv;
         let (mut sheets, mut formulas) = (Vec::new(), Vec::new());
         let mut exported = Vec::new();
@@ -621,6 +614,13 @@ impl DesignerRuntime {
         Ok((sheets, formulas, exported))
     }
 }
+
+/// Exported sheets, their projected formulas and the specs they came from, in client order.
+type ProjectedNativeSheets<'a> = (
+    Vec<SourceSheet>,
+    Vec<ProjectedFormulas>,
+    Vec<&'a CollectionSpec>,
+);
 
 fn outbound_profile_finding(working: bool) -> FidelityFinding {
     finding(FidelityCategory::NativeEquivalent, "native_tables_outbound_profile", "workbook",
