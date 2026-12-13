@@ -4,8 +4,9 @@ use tachiko_workspace_engine::{FieldRef, Value};
 
 use super::{DesignerError, DesignerResponse, DesignerRuntime, ImportFieldType, SpreadsheetImport};
 use crate::{
-    FormulaCalculationOutcome,
+    DesignerWireReply, FormulaCalculationOutcome,
     capacity::SessionProfile,
+    ensure_wire_reply_size,
     interop_adapter::{
         FidelityCategory, FidelityFinding, ImportOptions, SourceValue, SourceWorkbook,
         export_xlsx_for_profile, import_xlsx_source,
@@ -47,26 +48,45 @@ pub(super) fn admit(
         Ok(true) => Ok(candidate),
         Ok(false) => legacy_result,
         Err(message) => {
-            let (runtime, mut response) = legacy_result?;
-            report_round_trip_error(&mut response, message);
+            let (runtime, response) = legacy_result?;
+            let response = report_round_trip_error(response, runtime.profile, message);
             Ok((runtime, response))
         }
     }
 }
 
-fn report_round_trip_error(response: &mut DesignerResponse, message: String) {
-    let ledger = match response {
-        DesignerResponse::Imported(imported) => &mut imported.ledger,
-        DesignerResponse::ImportedWindow(imported) => &mut imported.ledger,
-        _ => unreachable!("spreadsheet admission returns an import response"),
-    };
-    ledger.push(FidelityFinding {
+fn report_round_trip_error(
+    mut response: DesignerResponse,
+    profile: SessionProfile,
+    message: String,
+) -> DesignerResponse {
+    import_ledger(&mut response).push(FidelityFinding {
         category: FidelityCategory::PreservedReadable,
         code: "xlsx_auto_promotion_round_trip_failed".into(),
         location: "workbook".into(),
         message,
         blocking: false,
     });
+    let reply = DesignerWireReply::Ok { response };
+    let exceeds_budget = matches!(
+        ensure_wire_reply_size(&reply, profile),
+        Err(DesignerError::ProjectionTooLarge { .. })
+    );
+    let DesignerWireReply::Ok { mut response } = reply else {
+        unreachable!("the reply wraps a successful import");
+    };
+    if exceeds_budget {
+        import_ledger(&mut response).pop();
+    }
+    response
+}
+
+fn import_ledger(response: &mut DesignerResponse) -> &mut Vec<FidelityFinding> {
+    match response {
+        DesignerResponse::Imported(imported) => &mut imported.ledger,
+        DesignerResponse::ImportedWindow(imported) => &mut imported.ledger,
+        _ => unreachable!("spreadsheet admission returns an import response"),
+    }
 }
 
 fn promote_selection(

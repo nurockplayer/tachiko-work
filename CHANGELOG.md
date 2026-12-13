@@ -4,6 +4,7 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Keep mixed XLSX imports within the reply limit when an Auto promotion finding would make the fallback too large (#1385).
 - Keep empty table totals consistent after XLSX recalculation (#1151).
 - Disclose in Prepare XLSX, in one finding, negative elapsed times that Excel
   will show as `#####`, including generated footers written with an elapsed
