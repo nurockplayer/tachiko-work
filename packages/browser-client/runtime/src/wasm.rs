@@ -399,14 +399,9 @@ fn spreadsheet_operation(
             metadata,
             format,
             collection,
-        } => {
-            let runtime = require_imported_export_runtime(runtime)?;
-            export_spreadsheet(runtime, &expected_revision, &metadata, format, &collection)
-        }
+        } => export_spreadsheet(runtime, &expected_revision, &metadata, format, &collection),
         SpreadsheetOperation::ExportXlsxOverwrite { expected } => {
-            let runtime = require_imported_export_runtime(runtime)?;
-            let (receipt, bytes) = crate::spreadsheet_overwrite::export(runtime, &expected)?;
-            Ok(SpreadsheetResult::exported(runtime.profile, receipt, bytes))
+            export_xlsx_overwrite(runtime, &expected)
         }
         SpreadsheetOperation::ExportNativeTables {
             expected_revision,
@@ -417,28 +412,12 @@ fn spreadsheet_operation(
             expected_revision,
             presentation,
             format,
-        } => export_native_tracker_spreadsheet(
-            runtime.ok_or_else(|| DesignerError::InvalidProjectTransfer {
-                message: "No Designer project is open for native Tracker spreadsheet export."
-                    .to_owned(),
-            })?,
-            &expected_revision,
-            &presentation,
-            format,
-        ),
+        } => export_native_tracker_spreadsheet(runtime, &expected_revision, &presentation, format),
         SpreadsheetOperation::ExportNativeBudget {
             expected_revision,
             presentation,
             format,
-        } => export_native_budget_spreadsheet(
-            runtime.ok_or_else(|| DesignerError::InvalidProjectTransfer {
-                message: "No Designer project is open for native Budget spreadsheet export."
-                    .to_owned(),
-            })?,
-            &expected_revision,
-            &presentation,
-            format,
-        ),
+        } => export_native_budget_spreadsheet(runtime, &expected_revision, &presentation, format),
     }
 }
 
@@ -531,11 +510,14 @@ fn export_native_tables_spreadsheet(
 }
 
 fn export_native_tracker_spreadsheet(
-    runtime: &DesignerRuntime,
+    runtime: Option<&DesignerRuntime>,
     revision: &str,
     presentation: &NativeTrackerExportPresentation,
     format: SpreadsheetFormat,
 ) -> Result<SpreadsheetResult, DesignerError> {
+    let runtime = runtime.ok_or_else(|| DesignerError::InvalidProjectTransfer {
+        message: "No Designer project is open for native Tracker spreadsheet export.".to_owned(),
+    })?;
     let mut workbook = runtime.export_native_tracker_workbook(revision, presentation)?;
     workbook.ledger.push(FidelityFinding {
         category: FidelityCategory::NativeEquivalent,
@@ -556,31 +538,20 @@ fn export_native_tracker_spreadsheet(
             &mut workbook,
             runtime.profile == SessionProfile::WorkingSize,
         )?,
-        SpreadsheetFormat::Xlsx => export_xlsx_for_profile(
-            &workbook,
-            if runtime.profile == SessionProfile::WorkingSize {
-                OutputProfile::WorkingSize
-            } else {
-                OutputProfile::NativeTracker
-            },
-        )
-        .map_err(|error| output_error(error, runtime.profile == SessionProfile::WorkingSize))?,
+        SpreadsheetFormat::Xlsx => native_xlsx(runtime, &workbook, OutputProfile::NativeTracker)?,
     };
-    crate::enforce_project_transfer_limit(bytes.len())?;
-    let receipt = SpreadsheetExportProjection {
-        revision: revision.to_owned(),
-        byte_length: bytes.len(),
-        ledger: workbook.ledger,
-    };
-    Ok(SpreadsheetResult::exported(runtime.profile, receipt, bytes))
+    finish_native_export(runtime, revision, workbook, bytes)
 }
 
 fn export_native_budget_spreadsheet(
-    runtime: &DesignerRuntime,
+    runtime: Option<&DesignerRuntime>,
     revision: &str,
     presentation: &NativeBudgetExportPresentation,
     format: SpreadsheetFormat,
 ) -> Result<SpreadsheetResult, DesignerError> {
+    let runtime = runtime.ok_or_else(|| DesignerError::InvalidProjectTransfer {
+        message: "No Designer project is open for native Budget spreadsheet export.".to_owned(),
+    })?;
     let mut workbook = match format {
         SpreadsheetFormat::Csv => {
             runtime.export_native_budget_csv_workbook(revision, presentation)?
@@ -604,42 +575,60 @@ fn export_native_budget_spreadsheet(
         blocking: false,
     });
     let bytes = match format {
-        SpreadsheetFormat::Csv => {
-            let sheet =
-                workbook
-                    .sheets
-                    .first()
-                    .ok_or_else(|| DesignerError::InvalidProjectTransfer {
-                        message: "Native Budget export active view is unavailable.".to_owned(),
-                    })?;
-            let bytes = export_csv_for_profile(
-                sheet,
-                if runtime.profile == SessionProfile::WorkingSize {
-                    OutputProfile::WorkingSize
-                } else {
-                    OutputProfile::Shared
-                },
-            )
-            .map_err(|error| output_error(error, runtime.profile == SessionProfile::WorkingSize))?;
-            workbook.ledger.push(FidelityFinding {
-                category: FidelityCategory::LossyOnExport,
-                code: "csv_values_only".to_owned(),
-                location: sheet.name.clone(),
-                message: "CSV exports the active Budget view's calculated scalar values only. Formula definitions, other source collections, presentation formatting, aliases, and charts are not preserved; retain the source project.".to_owned(),
-                blocking: false,
-            });
-            bytes
-        }
-        SpreadsheetFormat::Xlsx => export_xlsx_for_profile(
-            &workbook,
-            if runtime.profile == SessionProfile::WorkingSize {
-                OutputProfile::WorkingSize
-            } else {
-                OutputProfile::Shared
-            },
-        )
-        .map_err(|error| output_error(error, runtime.profile == SessionProfile::WorkingSize))?,
+        SpreadsheetFormat::Csv => budget_csv(runtime, &mut workbook)?,
+        SpreadsheetFormat::Xlsx => native_xlsx(runtime, &workbook, OutputProfile::Shared)?,
     };
+    finish_native_export(runtime, revision, workbook, bytes)
+}
+
+fn budget_csv(
+    runtime: &DesignerRuntime,
+    workbook: &mut SourceWorkbook,
+) -> Result<Vec<u8>, DesignerError> {
+    let sheet = workbook
+        .sheets
+        .first()
+        .ok_or_else(|| DesignerError::InvalidProjectTransfer {
+            message: "Native Budget export active view is unavailable.".to_owned(),
+        })?;
+    let working = runtime.profile == SessionProfile::WorkingSize;
+    let profile = native_profile(runtime, OutputProfile::Shared);
+    let bytes =
+        export_csv_for_profile(sheet, profile).map_err(|error| output_error(error, working))?;
+    workbook.ledger.push(FidelityFinding {
+        category: FidelityCategory::LossyOnExport,
+        code: "csv_values_only".to_owned(),
+        location: sheet.name.clone(),
+        message: "CSV exports the active Budget view's calculated scalar values only. Formula definitions, other source collections, presentation formatting, aliases, and charts are not preserved; retain the source project.".to_owned(),
+        blocking: false,
+    });
+    Ok(bytes)
+}
+
+fn native_xlsx(
+    runtime: &DesignerRuntime,
+    workbook: &SourceWorkbook,
+    native: OutputProfile,
+) -> Result<Vec<u8>, DesignerError> {
+    let working = runtime.profile == SessionProfile::WorkingSize;
+    let profile = native_profile(runtime, native);
+    export_xlsx_for_profile(workbook, profile).map_err(|error| output_error(error, working))
+}
+
+fn native_profile(runtime: &DesignerRuntime, native: OutputProfile) -> OutputProfile {
+    if runtime.profile == SessionProfile::WorkingSize {
+        OutputProfile::WorkingSize
+    } else {
+        native
+    }
+}
+
+fn finish_native_export(
+    runtime: &DesignerRuntime,
+    revision: &str,
+    workbook: SourceWorkbook,
+    bytes: Vec<u8>,
+) -> Result<SpreadsheetResult, DesignerError> {
     crate::enforce_project_transfer_limit(bytes.len())?;
     let receipt = SpreadsheetExportProjection {
         revision: revision.to_owned(),
@@ -657,13 +646,23 @@ fn require_imported_export_runtime(
     })
 }
 
+fn export_xlsx_overwrite(
+    runtime: Option<&DesignerRuntime>,
+    expected: &crate::OccurrenceProjection,
+) -> Result<SpreadsheetResult, DesignerError> {
+    let runtime = require_imported_export_runtime(runtime)?;
+    let (receipt, bytes) = crate::spreadsheet_overwrite::export(runtime, expected)?;
+    Ok(SpreadsheetResult::exported(runtime.profile, receipt, bytes))
+}
+
 fn export_spreadsheet(
-    runtime: &DesignerRuntime,
+    runtime: Option<&DesignerRuntime>,
     revision: &str,
     metadata: &InteropMetadata,
     format: SpreadsheetFormat,
     collection: &str,
 ) -> Result<SpreadsheetResult, DesignerError> {
+    let runtime = require_imported_export_runtime(runtime)?;
     runtime.check_revision(revision)?;
     let mut export_metadata = runtime.metadata_for_export(metadata)?.clone();
     let header_findings =
