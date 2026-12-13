@@ -128,7 +128,11 @@ fn report(step: &str, samples: &mut [Duration]) -> Duration {
 }
 
 #[test]
-#[allow(clippy::too_many_lines, clippy::assertions_on_constants)]
+#[allow(
+    clippy::too_many_lines,
+    clippy::assertions_on_constants,
+    reason = "The guard refuses debug builds at run time and keeps one measured formula-table trace together."
+)]
 #[ignore = "#809 capacity guard; run explicitly in release with --features capacity-bench"]
 fn capacity_809_formula_table() {
     assert!(!cfg!(debug_assertions), "run this guard with --release");

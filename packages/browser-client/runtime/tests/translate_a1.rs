@@ -474,7 +474,10 @@ fn refused(runtime: &mut Option<DesignerRuntime>, request: &Json, code: &str) {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Preserve the Steward's ordered 20-case acceptance table.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Preserve the Steward's ordered 20-case acceptance table."
+)]
 fn translate_a1_steward_acceptance() {
     let mut rt = Some(fixture());
     ok(&mut rt, "B3*C3", "[.qty]*[.price]", &[]);
@@ -845,7 +848,10 @@ fn translate_a1_review_guard_expansion_has_source_token_span() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // Preserve the brief's ordered conditional-call table.
+#[allow(
+    clippy::too_many_lines,
+    reason = "Preserve the brief's ordered conditional-call table."
+)]
 fn translate_a1_conditional_aggregates_translate_whole_columns() {
     let mut rt = Some(fixture());
     for (text, source) in [

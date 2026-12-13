@@ -199,7 +199,10 @@ fn capacity_stage5_small() {
 
 #[test]
 #[ignore = "Stage 5c: explicit release-only measurement; never run 10k rows on the Owner's Mac"]
-#[allow(clippy::assertions_on_constants)] // The measurement must refuse debug builds at run time.
+#[allow(
+    clippy::assertions_on_constants,
+    reason = "The measurement must refuse debug builds at run time."
+)]
 fn capacity_stage5_qualification() {
     assert!(!cfg!(debug_assertions), "run with --release");
     let rows = std::env::var("STAGE5_ROWS").map_or(10_000, |value| value.parse().unwrap());

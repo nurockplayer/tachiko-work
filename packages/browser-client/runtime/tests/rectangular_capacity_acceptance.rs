@@ -171,7 +171,10 @@ fn verify(actual: &TableProjection, expected: &Expected) {
     }
 }
 
-#[allow(clippy::too_many_lines)] // One generated rectangular source and its independent typed oracle stay together.
+#[allow(
+    clippy::too_many_lines,
+    reason = "One generated rectangular source and its independent typed oracle stay together."
+)]
 fn fixture(rows: usize, columns: usize, mixed: bool) -> (Vec<u8>, ImportSelection, Expected) {
     let headers: Vec<String> = match columns {
         2 => vec!["date".into(), "amount".into()],
@@ -571,7 +574,10 @@ fn assert_required_mixed_history_replay(runtime: &mut DesignerRuntime, collectio
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // One complete import, refusal, carrier, process-reopen and history trace.
+#[allow(
+    clippy::too_many_lines,
+    reason = "One complete import, refusal, carrier, process-reopen and history trace."
+)]
 fn native_rectangular_capacity_complete_lifecycle() {
     if let Ok(directory) = env::var("TACHIKO_RECTANGULAR_REOPEN") {
         let directory = Path::new(&directory);
