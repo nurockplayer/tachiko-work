@@ -4352,7 +4352,6 @@ fn emit_matrix_sample(
 
 #[test]
 #[ignore = "run explicitly in release mode to record Issue #175 B evidence"]
-#[allow(clippy::too_many_lines)]
 fn issue_175_progressive_background_interference_and_cancellation() {
     require_release_profile();
     let entity_count = std::env::var("TACHIKO_ISSUE_175_BACKGROUND_ENTITIES")
@@ -4385,189 +4384,282 @@ fn issue_175_progressive_background_interference_and_cancellation() {
     println!(
         "arm,foreground_contract,cache_state,entities,source_sha256,repetition,arm_order,foreground_samples,operations_per_sample,background_started_after_records,baseline_p50_us,baseline_p95_us,baseline_p99_us,baseline_min_us,baseline_max_us,background_p50_us,background_p95_us,background_p99_us,background_min_us,background_max_us,foreground_p95_ratio_ppm,baseline_elapsed_us,background_foreground_elapsed_us,background_semantic_current_us,background_join_wall_us,cancelled_after_records,cancellation_outcome,cancellation_latency_us"
     );
+    let foreground_settings = ForegroundSettings {
+        resident: &resident,
+        count: foreground_count,
+        batch_ops: foreground_batch_ops,
+    };
     for repetition in 0..repetitions {
-        let run_baseline = || {
-            let started = Instant::now();
-            let samples = foreground_exact_navigation_samples(
-                &resident,
-                foreground_count,
-                foreground_batch_ops,
-            );
-            (samples, started.elapsed())
-        };
-        let run_interfered = || {
-            const BACKGROUND_START_RECORDS: usize = 64;
-            let worker_root = root.clone();
-            let background_records = Arc::new(AtomicUsize::new(0));
-            let background_cancel = Arc::new(AtomicBool::new(false));
-            let worker_records = Arc::clone(&background_records);
-            let worker_cancel = Arc::clone(&background_cancel);
-            let background_started = Instant::now();
-            let worker = std::thread::spawn(move || {
-                admit_one_pass_host_controlled(
-                    &worker_root,
-                    false,
-                    HostAdmissionControls {
-                        cancel: Some(&worker_cancel),
-                        records_completed: Some(&worker_records),
-                        pause_before_final_validation: None,
-                        validation_cancel_at_poll: None,
-                        post_read_probe: None,
-                        semantic_current_published: None,
-                    },
-                )
-            });
-            while background_records.load(Ordering::Acquire) < BACKGROUND_START_RECORDS
-                && !worker.is_finished()
-            {
-                std::thread::yield_now();
-            }
-            assert!(
-                !worker.is_finished(),
-                "background admission completed before the synchronized foreground sample"
-            );
-            let background_started_after_records = background_records.load(Ordering::Acquire);
-            let interfered_started = Instant::now();
-            let samples = foreground_exact_navigation_samples(
-                &resident,
-                foreground_count,
-                foreground_batch_ops,
-            );
-            let elapsed = interfered_started.elapsed();
-            let background = worker.join().unwrap().unwrap().expect_semantic_current();
-            (
-                samples,
-                elapsed,
-                background,
-                background_started.elapsed(),
-                background_started_after_records,
-            )
-        };
-        let (
-            arm_order,
-            baseline,
-            baseline_elapsed,
-            interfered,
-            interfered_elapsed,
-            background,
-            background_time,
-            background_started_after_records,
-        ) = if repetition % 2 == 0 {
-            let (baseline, baseline_elapsed) = run_baseline();
-            let (
-                interfered,
-                interfered_elapsed,
-                background,
-                background_time,
-                background_started_after_records,
-            ) = run_interfered();
-            (
-                "baseline_then_background",
-                baseline,
-                baseline_elapsed,
-                interfered,
-                interfered_elapsed,
-                background,
-                background_time,
-                background_started_after_records,
-            )
-        } else {
-            let (
-                interfered,
-                interfered_elapsed,
-                background,
-                background_time,
-                background_started_after_records,
-            ) = run_interfered();
-            let (baseline, baseline_elapsed) = run_baseline();
-            (
-                "background_then_baseline",
-                baseline,
-                baseline_elapsed,
-                interfered,
-                interfered_elapsed,
-                background,
-                background_time,
-                background_started_after_records,
-            )
-        };
-        let baseline_distribution = latency_distribution(&baseline);
-        let interfered_distribution = latency_distribution(&interfered);
-        let regression_ppm = interfered_distribution
-            .1
-            .as_nanos()
-            .saturating_mul(1_000_000)
-            .checked_div(baseline_distribution.1.as_nanos())
-            .unwrap_or(0);
-
-        let cancel = Arc::new(AtomicBool::new(false));
-        let records = Arc::new(AtomicUsize::new(0));
-        let worker_root = root.clone();
-        let worker_cancel = Arc::clone(&cancel);
-        let worker_records = Arc::clone(&records);
-        let cancellation_worker = std::thread::spawn(move || {
-            admit_one_pass_host_controlled(
-                &worker_root,
-                false,
-                HostAdmissionControls {
-                    cancel: Some(&worker_cancel),
-                    records_completed: Some(&worker_records),
-                    pause_before_final_validation: None,
-                    validation_cancel_at_poll: None,
-                    post_read_probe: None,
-                    semantic_current_published: None,
-                },
-            )
-        });
-        let cancellation_threshold = entity_count.min(64);
-        while records.load(Ordering::Relaxed) < cancellation_threshold
-            && !cancellation_worker.is_finished()
-        {
-            std::thread::yield_now();
-        }
-        let completed_before_cancel = cancellation_worker.is_finished();
-        let cancellation_started = Instant::now();
-        if !completed_before_cancel {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        let cancellation = cancellation_worker.join().unwrap();
-        let cancellation_time = cancellation_started.elapsed();
-        let cancellation_outcome = match (completed_before_cancel, cancellation) {
-            (true, Ok(_)) => "completed_before_cancel",
-            (false, Err(_)) => "cancelled",
-            (false, Ok(_)) => "completed_during_cancel_race",
-            (true, Err(error)) => panic!("completed worker returned an error: {error}"),
-        };
-        println!(
-            "B-progressive,resident_exact_id_field_navigation,not_source_io,{entity_count},{source_sha256},{repetition},{arm_order},{foreground_count},{foreground_batch_ops},{background_started_after_records},{},{},{},{},{},{},{},{},{},{},{regression_ppm},{},{},{},{},{},{cancellation_outcome},{}",
-            baseline_distribution.0.as_micros(),
-            baseline_distribution.1.as_micros(),
-            baseline_distribution.2.as_micros(),
-            baseline_distribution.3.as_micros(),
-            baseline_distribution.4.as_micros(),
-            interfered_distribution.0.as_micros(),
-            interfered_distribution.1.as_micros(),
-            interfered_distribution.2.as_micros(),
-            interfered_distribution.3.as_micros(),
-            interfered_distribution.4.as_micros(),
-            baseline_elapsed.as_micros(),
-            interfered_elapsed.as_micros(),
-            background.2.semantic_current.as_micros(),
-            background_time.as_micros(),
-            records.load(Ordering::Relaxed),
-            cancellation_time.as_micros(),
+        let foreground = sample_progressive_foreground(&root, foreground_settings, repetition);
+        let latencies = compare_foreground_latencies(&foreground);
+        let cancellation = sample_progressive_cancellation(&root, entity_count);
+        emit_progressive_sample(
+            ProgressiveRowContext {
+                entity_count,
+                source_sha256: &source_sha256,
+                repetition,
+                foreground_settings,
+            },
+            &foreground,
+            latencies,
+            &cancellation,
         );
     }
 }
 
-fn latency_distribution(
-    samples: &[Duration],
-) -> (Duration, Duration, Duration, Duration, Duration) {
+#[derive(Clone, Copy)]
+struct ForegroundSettings<'a> {
+    resident: &'a Document,
+    count: usize,
+    batch_ops: usize,
+}
+
+struct ForegroundSample {
+    samples: Vec<Duration>,
+    elapsed: Duration,
+}
+
+struct InterferedForegroundSample {
+    foreground: ForegroundSample,
+    // Hold the admitted document through cancellation and CSV reporting.
+    _admitted_document: Document,
+    semantic_current: Duration,
+    join_wall: Duration,
+    started_after_records: usize,
+}
+
+struct ProgressiveForegroundSamples {
+    arm_order: &'static str,
+    baseline: ForegroundSample,
+    interfered: InterferedForegroundSample,
+}
+
+fn sample_progressive_foreground(
+    root: &Path,
+    settings: ForegroundSettings<'_>,
+    repetition: usize,
+) -> ProgressiveForegroundSamples {
+    if repetition % 2 == 0 {
+        ProgressiveForegroundSamples {
+            arm_order: "baseline_then_background",
+            baseline: sample_isolated_foreground(settings),
+            interfered: sample_interfered_foreground(root, settings),
+        }
+    } else {
+        ProgressiveForegroundSamples {
+            arm_order: "background_then_baseline",
+            interfered: sample_interfered_foreground(root, settings),
+            baseline: sample_isolated_foreground(settings),
+        }
+    }
+}
+
+fn sample_isolated_foreground(settings: ForegroundSettings<'_>) -> ForegroundSample {
+    let started = Instant::now();
+    let samples =
+        foreground_exact_navigation_samples(settings.resident, settings.count, settings.batch_ops);
+    ForegroundSample {
+        samples,
+        elapsed: started.elapsed(),
+    }
+}
+
+fn sample_interfered_foreground(
+    root: &Path,
+    settings: ForegroundSettings<'_>,
+) -> InterferedForegroundSample {
+    const BACKGROUND_START_RECORDS: usize = 64;
+    let worker_root = root.to_path_buf();
+    let background_records = Arc::new(AtomicUsize::new(0));
+    let background_cancel = Arc::new(AtomicBool::new(false));
+    let worker_records = Arc::clone(&background_records);
+    let worker_cancel = Arc::clone(&background_cancel);
+    let background_started = Instant::now();
+    let worker = std::thread::spawn(move || {
+        admit_one_pass_host_controlled(
+            &worker_root,
+            false,
+            HostAdmissionControls {
+                cancel: Some(&worker_cancel),
+                records_completed: Some(&worker_records),
+                pause_before_final_validation: None,
+                validation_cancel_at_poll: None,
+                post_read_probe: None,
+                semantic_current_published: None,
+            },
+        )
+    });
+    while background_records.load(Ordering::Acquire) < BACKGROUND_START_RECORDS
+        && !worker.is_finished()
+    {
+        std::thread::yield_now();
+    }
+    assert!(
+        !worker.is_finished(),
+        "background admission completed before the synchronized foreground sample"
+    );
+    let started_after_records = background_records.load(Ordering::Acquire);
+    let interfered_started = Instant::now();
+    let samples =
+        foreground_exact_navigation_samples(settings.resident, settings.count, settings.batch_ops);
+    let elapsed = interfered_started.elapsed();
+    let (admitted_document, _, timings) = worker.join().unwrap().unwrap().expect_semantic_current();
+    let join_wall = background_started.elapsed();
+    InterferedForegroundSample {
+        foreground: ForegroundSample { samples, elapsed },
+        _admitted_document: admitted_document,
+        semantic_current: timings.semantic_current,
+        join_wall,
+        started_after_records,
+    }
+}
+
+struct ForegroundLatencies {
+    baseline: LatencyDistribution,
+    interfered: LatencyDistribution,
+    regression_ppm: u128,
+}
+
+fn compare_foreground_latencies(foreground: &ProgressiveForegroundSamples) -> ForegroundLatencies {
+    let baseline = latency_distribution(&foreground.baseline.samples);
+    let interfered = latency_distribution(&foreground.interfered.foreground.samples);
+    let regression_ppm = interfered
+        .p95
+        .as_nanos()
+        .saturating_mul(1_000_000)
+        .checked_div(baseline.p95.as_nanos())
+        .unwrap_or(0);
+    ForegroundLatencies {
+        baseline,
+        interfered,
+        regression_ppm,
+    }
+}
+
+struct LatencyDistribution {
+    p50: Duration,
+    p95: Duration,
+    p99: Duration,
+    min: Duration,
+    max: Duration,
+}
+
+fn latency_distribution(samples: &[Duration]) -> LatencyDistribution {
     let mut sorted = samples.to_vec();
     let p50 = percentile(&mut sorted, 50);
     let p95 = percentile(&mut sorted, 95);
     let p99 = percentile(&mut sorted, 99);
-    (p50, p95, p99, sorted[0], sorted[sorted.len() - 1])
+    LatencyDistribution {
+        p50,
+        p95,
+        p99,
+        min: sorted[0],
+        max: sorted[sorted.len() - 1],
+    }
+}
+
+struct CancellationSample {
+    records: usize,
+    outcome: &'static str,
+    elapsed: Duration,
+}
+
+fn sample_progressive_cancellation(root: &Path, entity_count: usize) -> CancellationSample {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let records = Arc::new(AtomicUsize::new(0));
+    let worker_root = root.to_path_buf();
+    let worker_cancel = Arc::clone(&cancel);
+    let worker_records = Arc::clone(&records);
+    let cancellation_worker = std::thread::spawn(move || {
+        admit_one_pass_host_controlled(
+            &worker_root,
+            false,
+            HostAdmissionControls {
+                cancel: Some(&worker_cancel),
+                records_completed: Some(&worker_records),
+                pause_before_final_validation: None,
+                validation_cancel_at_poll: None,
+                post_read_probe: None,
+                semantic_current_published: None,
+            },
+        )
+    });
+    let cancellation_threshold = entity_count.min(64);
+    while records.load(Ordering::Relaxed) < cancellation_threshold
+        && !cancellation_worker.is_finished()
+    {
+        std::thread::yield_now();
+    }
+    let completed_before_cancel = cancellation_worker.is_finished();
+    let cancellation_started = Instant::now();
+    if !completed_before_cancel {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    let cancellation = cancellation_worker.join().unwrap();
+    let elapsed = cancellation_started.elapsed();
+    let outcome = match (completed_before_cancel, cancellation) {
+        (true, Ok(_)) => "completed_before_cancel",
+        (false, Err(_)) => "cancelled",
+        (false, Ok(_)) => "completed_during_cancel_race",
+        (true, Err(error)) => panic!("completed worker returned an error: {error}"),
+    };
+    CancellationSample {
+        records: records.load(Ordering::Relaxed),
+        outcome,
+        elapsed,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ProgressiveRowContext<'a> {
+    entity_count: usize,
+    source_sha256: &'a str,
+    repetition: usize,
+    foreground_settings: ForegroundSettings<'a>,
+}
+
+fn emit_progressive_sample(
+    context: ProgressiveRowContext<'_>,
+    foreground: &ProgressiveForegroundSamples,
+    latencies: ForegroundLatencies,
+    cancellation: &CancellationSample,
+) {
+    let ProgressiveRowContext {
+        entity_count,
+        source_sha256,
+        repetition,
+        foreground_settings,
+    } = context;
+    let foreground_count = foreground_settings.count;
+    let foreground_batch_ops = foreground_settings.batch_ops;
+    let arm_order = foreground.arm_order;
+    let interfered = &foreground.interfered;
+    let background_started_after_records = interfered.started_after_records;
+    let ForegroundLatencies {
+        baseline: baseline_distribution,
+        interfered: interfered_distribution,
+        regression_ppm,
+    } = latencies;
+    let cancellation_outcome = cancellation.outcome;
+    println!(
+        "B-progressive,resident_exact_id_field_navigation,not_source_io,{entity_count},{source_sha256},{repetition},{arm_order},{foreground_count},{foreground_batch_ops},{background_started_after_records},{},{},{},{},{},{},{},{},{},{},{regression_ppm},{},{},{},{},{},{cancellation_outcome},{}",
+        baseline_distribution.p50.as_micros(),
+        baseline_distribution.p95.as_micros(),
+        baseline_distribution.p99.as_micros(),
+        baseline_distribution.min.as_micros(),
+        baseline_distribution.max.as_micros(),
+        interfered_distribution.p50.as_micros(),
+        interfered_distribution.p95.as_micros(),
+        interfered_distribution.p99.as_micros(),
+        interfered_distribution.min.as_micros(),
+        interfered_distribution.max.as_micros(),
+        foreground.baseline.elapsed.as_micros(),
+        interfered.foreground.elapsed.as_micros(),
+        interfered.semantic_current.as_micros(),
+        interfered.join_wall.as_micros(),
+        cancellation.records,
+        cancellation.elapsed.as_micros(),
+    );
 }
 
 #[test]
