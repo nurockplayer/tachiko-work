@@ -11131,72 +11131,15 @@ fn beyond_both_profiles(strict: DesignerError, capacity: Option<DesignerError>) 
 }
 
 #[cfg(test)]
-mod admission_counters {
-    use std::cell::Cell;
-
-    thread_local! {
-        static VALUE_DELTA_ADMISSIONS: Cell<usize> = const { Cell::new(0) };
-        static FULL_WALK_ADMISSIONS: Cell<usize> = const { Cell::new(0) };
-    }
-
-    pub(super) fn record_value_delta() {
-        VALUE_DELTA_ADMISSIONS.with(|count| count.set(count.get().saturating_add(1)));
-    }
-
-    pub(super) fn record_full_walk() {
-        FULL_WALK_ADMISSIONS.with(|count| count.set(count.get().saturating_add(1)));
-    }
-
-    pub(super) fn value_delta_admissions() -> usize {
-        VALUE_DELTA_ADMISSIONS.with(Cell::get)
-    }
-
-    pub(super) fn full_walk_admissions() -> usize {
-        FULL_WALK_ADMISSIONS.with(Cell::get)
-    }
-}
+mod admission_counters;
 
 /// Test-only evidence that a query read the whole-collection totals cache
 /// instead of summing again.
 #[cfg(test)]
-mod totals_cache_counters {
-    use std::cell::Cell;
-
-    thread_local! {
-        static FILLS: Cell<usize> = const { Cell::new(0) };
-        static HITS: Cell<usize> = const { Cell::new(0) };
-    }
-
-    pub(super) fn record_fill() {
-        FILLS.with(|count| count.set(count.get().saturating_add(1)));
-    }
-
-    pub(super) fn record_hit() {
-        HITS.with(|count| count.set(count.get().saturating_add(1)));
-    }
-
-    pub(super) fn fills() -> usize {
-        FILLS.with(Cell::get)
-    }
-
-    pub(super) fn hits() -> usize {
-        HITS.with(Cell::get)
-    }
-}
+mod totals_cache_counters;
 
 #[cfg(test)]
-mod view_index_counters {
-    use std::cell::Cell;
-    thread_local! {
-        static BUILDS: Cell<usize> = const { Cell::new(0) };
-    }
-    pub(super) fn record_build() {
-        BUILDS.with(|count| count.set(count.get().saturating_add(1)));
-    }
-    pub(super) fn builds() -> usize {
-        BUILDS.with(Cell::get)
-    }
-}
+mod view_index_counters;
 
 /// The running totals the working-size string walk accumulates, retained so a
 /// value edit can re-derive them from the base's.

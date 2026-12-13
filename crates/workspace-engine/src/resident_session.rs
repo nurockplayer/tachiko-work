@@ -1417,52 +1417,13 @@ fn revision_for(generation: u64) -> SemanticRevision {
 /// It proves the differential publication tests exercise both paths, not just
 /// the fallback.
 #[cfg(test)]
-pub(crate) mod installation_counters {
-    use std::cell::Cell;
-
-    thread_local! {
-        static PREPARED_INSTALLATIONS: Cell<usize> = const { Cell::new(0) };
-    }
-
-    pub(crate) fn record_prepared_installation() {
-        PREPARED_INSTALLATIONS.with(|count| count.set(count.get() + 1));
-    }
-
-    pub(crate) fn prepared_installations() -> usize {
-        PREPARED_INSTALLATIONS.with(Cell::get)
-    }
-}
+pub(crate) mod installation_counters;
 
 /// Test-only counts of updates that built their report from the changed fields
 /// and of those that fell back to whole-document validation. They prove the
 /// differential tests exercise both paths.
 #[cfg(test)]
-pub(crate) mod local_validation_counters {
-    use std::cell::Cell;
-
-    thread_local! {
-        static LOCAL_REPORTS: Cell<usize> = const { Cell::new(0) };
-        static FULL_REPORTS: Cell<usize> = const { Cell::new(0) };
-    }
-
-    pub(crate) fn reset() {
-        LOCAL_REPORTS.with(|count| count.set(0));
-        FULL_REPORTS.with(|count| count.set(0));
-    }
-
-    pub(crate) fn record_local() {
-        LOCAL_REPORTS.with(|count| count.set(count.get() + 1));
-    }
-
-    pub(crate) fn record_full() {
-        FULL_REPORTS.with(|count| count.set(count.get() + 1));
-    }
-
-    /// Return `(local reports, full reports)` since the last [`reset`].
-    pub(crate) fn counts() -> (usize, usize) {
-        (LOCAL_REPORTS.with(Cell::get), FULL_REPORTS.with(Cell::get))
-    }
-}
+pub(crate) mod local_validation_counters;
 
 fn projection_invalidation(
     before: &Document,

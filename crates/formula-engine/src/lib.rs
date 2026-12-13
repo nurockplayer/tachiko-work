@@ -3058,38 +3058,10 @@ enum GraphNode {
 
 /// Counts [`column_cells`] calls so a test can bound one calculation's walks.
 #[cfg(test)]
-mod column_walk_counter {
-    use std::cell::Cell;
-
-    thread_local! {
-        static WALKS: Cell<usize> = const { Cell::new(0) };
-    }
-
-    pub(crate) fn record() {
-        WALKS.with(|walks| walks.set(walks.get() + 1));
-    }
-
-    pub(crate) fn take() -> usize {
-        WALKS.with(|walks| walks.replace(0))
-    }
-}
+mod column_walk_counter;
 
 #[cfg(test)]
-mod causal_visits {
-    use std::cell::Cell;
-
-    thread_local! {
-        static VISITS: Cell<usize> = const { Cell::new(0) };
-    }
-
-    pub(super) fn record() {
-        VISITS.with(|visits| visits.set(visits.get() + 1));
-    }
-
-    pub(super) fn take() -> usize {
-        VISITS.with(|visits| visits.replace(0))
-    }
-}
+mod causal_visits;
 
 impl tachiko_semantic_core::FormulaValueLookup for PartitionedMap<FieldRef, CalculatedValue> {
     fn formula_value(&self, field: &FieldRef) -> Option<&Number> {
