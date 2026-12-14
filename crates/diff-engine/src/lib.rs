@@ -232,7 +232,6 @@ pub fn diff_with_calculations(
     require_diff_supported(before, after)?;
     let mut changes = Vec::new();
     let mut changed_fields = BTreeSet::new();
-    let mut descriptors = BTreeMap::new();
 
     compare_document(before, after, &mut changes);
     compare_schemas(before, after, &mut changes);
@@ -249,8 +248,8 @@ pub fn diff_with_calculations(
         &entity_ids,
         &mut changes,
         &mut changed_fields,
-        Some(&mut descriptors),
     );
+    let descriptors = describe_entities(before, after, &entity_ids);
 
     push_formula_impacts(
         formula_fields(before)
@@ -316,7 +315,6 @@ pub fn diff_changes_scoped(
         &scope.entities,
         &mut changes,
         &mut changed_fields,
-        None,
     );
 
     // Values outside the scope can change (for example through column totals).
@@ -432,29 +430,26 @@ fn push_changed_formula_impacts(
 ///
 /// Returns the first unsupported [`DiffError`] for the pair.
 pub fn require_diff_supported(before: &Document, after: &Document) -> Result<(), DiffError> {
-    if before.has_auto_fields() || after.has_auto_fields() {
+    let either = |has: fn(&Document) -> bool| has(before) || has(after);
+    if either(Document::has_auto_fields) {
         return Err(DiffError::UnsupportedAutoField);
     }
-    if before.has_headerless_schemas() || after.has_headerless_schemas() {
+    if either(Document::has_headerless_schemas) {
         return Err(DiffError::UnsupportedHeaderless);
     }
-    if before.has_row_ranks() || after.has_row_ranks() {
+    if either(Document::has_row_ranks) {
         return Err(DiffError::UnsupportedRowRank);
     }
-    if before.has_number_formats()
-        || after.has_number_formats()
-        || before.has_date_formats()
-        || after.has_date_formats()
-    {
+    if either(Document::has_number_formats) || either(Document::has_date_formats) {
         return Err(DiffError::UnsupportedNumberFormat);
     }
-    if before.has_field_orders() || after.has_field_orders() {
+    if either(Document::has_field_orders) {
         return Err(DiffError::UnsupportedFieldOrder);
     }
-    if before.has_display_names() || after.has_display_names() {
+    if either(Document::has_display_names) {
         return Err(DiffError::UnsupportedDisplayName);
     }
-    if has_field_constraints(before) || has_field_constraints(after) {
+    if either(has_field_constraints) {
         return Err(DiffError::UnsupportedFieldConstraintChange);
     }
     if before.keyed_grouped_sum_definitions != after.keyed_grouped_sum_definitions {
@@ -542,83 +537,76 @@ fn compare_schema(
         .cloned()
         .collect();
     for field_id in field_ids {
-        match (before.fields.get(&field_id), after.fields.get(&field_id)) {
-            (None, Some(definition)) => changes.push(SemanticChange::SchemaFieldAdded {
-                schema: schema_id.clone(),
-                field: field_id,
-                definition: definition.clone(),
-            }),
-            (Some(definition), None) => changes.push(SemanticChange::SchemaFieldRemoved {
-                schema: schema_id.clone(),
-                field: field_id,
-                definition: definition.clone(),
-            }),
-            (Some(before_definition), Some(after_definition))
-                if before_definition != after_definition =>
-            {
-                if before_definition.key != after_definition.key {
-                    changes.push(SemanticChange::FieldKeyChanged {
-                        schema: schema_id.clone(),
-                        field: field_id.clone(),
-                        before: before_definition.key.clone(),
-                        after: after_definition.key.clone(),
-                    });
-                }
-                if before_definition.field_type != after_definition.field_type
-                    || before_definition.required != after_definition.required
-                    || before_definition.id != after_definition.id
-                {
-                    changes.push(SemanticChange::SchemaFieldChanged {
-                        schema: schema_id.clone(),
-                        field: field_id,
-                        before: before_definition.clone(),
-                        after: after_definition.clone(),
-                    });
-                }
+        let definitions = (before.fields.get(&field_id), after.fields.get(&field_id));
+        compare_schema_field(schema_id, field_id, definitions, changes);
+    }
+}
+
+fn compare_schema_field(
+    schema_id: &SchemaId,
+    field_id: FieldId,
+    definitions: (Option<&FieldDefinition>, Option<&FieldDefinition>),
+    changes: &mut Vec<SemanticChange>,
+) {
+    match definitions {
+        (None, Some(definition)) => changes.push(SemanticChange::SchemaFieldAdded {
+            schema: schema_id.clone(),
+            field: field_id,
+            definition: definition.clone(),
+        }),
+        (Some(definition), None) => changes.push(SemanticChange::SchemaFieldRemoved {
+            schema: schema_id.clone(),
+            field: field_id,
+            definition: definition.clone(),
+        }),
+        (Some(before_definition), Some(after_definition))
+            if before_definition != after_definition =>
+        {
+            if before_definition.key != after_definition.key {
+                changes.push(SemanticChange::FieldKeyChanged {
+                    schema: schema_id.clone(),
+                    field: field_id.clone(),
+                    before: before_definition.key.clone(),
+                    after: after_definition.key.clone(),
+                });
             }
-            (Some(_), Some(_)) => {}
-            (None, None) => unreachable!("field id came from the schema field key union"),
+            if before_definition.field_type != after_definition.field_type
+                || before_definition.required != after_definition.required
+                || before_definition.id != after_definition.id
+            {
+                changes.push(SemanticChange::SchemaFieldChanged {
+                    schema: schema_id.clone(),
+                    field: field_id,
+                    before: before_definition.clone(),
+                    after: after_definition.clone(),
+                });
+            }
         }
+        (Some(_), Some(_)) => {}
+        (None, None) => unreachable!("field id came from the schema field key union"),
     }
 }
 
 /// Compare one pair per entity id, in the caller's order.
-///
-/// Descriptors are presentation for [`SemanticDiff::render_text`], so a caller
-/// that only reads changes passes `None`.
 fn compare_entities(
     before: &Document,
     after: &Document,
     entity_ids: &BTreeSet<EntityId>,
     changes: &mut Vec<SemanticChange>,
     changed_fields: &mut BTreeSet<FieldRef>,
-    mut descriptors: Option<&mut BTreeMap<EntityId, EntityDescriptor>>,
 ) {
     for entity_id in entity_ids {
         match (
             before.entities.get(entity_id),
             after.entities.get(entity_id),
         ) {
-            (None, Some(entity)) => {
-                if let Some(descriptors) = descriptors.as_deref_mut() {
-                    descriptors.insert(entity_id.clone(), descriptor(after, entity));
-                }
-                changes.push(SemanticChange::EntityAdded {
-                    entity: entity_id.clone(),
-                });
-            }
-            (Some(entity), None) => {
-                if let Some(descriptors) = descriptors.as_deref_mut() {
-                    descriptors.insert(entity_id.clone(), descriptor(before, entity));
-                }
-                changes.push(SemanticChange::EntityRemoved {
-                    entity: entity_id.clone(),
-                });
-            }
+            (None, Some(_)) => changes.push(SemanticChange::EntityAdded {
+                entity: entity_id.clone(),
+            }),
+            (Some(_), None) => changes.push(SemanticChange::EntityRemoved {
+                entity: entity_id.clone(),
+            }),
             (Some(before_entity), Some(after_entity)) => {
-                if let Some(descriptors) = descriptors.as_deref_mut() {
-                    descriptors.insert(entity_id.clone(), descriptor(after, after_entity));
-                }
                 compare_entity(
                     entity_id,
                     before_entity,
@@ -631,6 +619,25 @@ fn compare_entities(
             (None, None) => {}
         }
     }
+}
+
+/// Describe each entity for [`SemanticDiff::render_text`]: from `after` when
+/// it is there, else from `before`.
+fn describe_entities(
+    before: &Document,
+    after: &Document,
+    entity_ids: &BTreeSet<EntityId>,
+) -> BTreeMap<EntityId, EntityDescriptor> {
+    entity_ids
+        .iter()
+        .filter_map(|entity_id| {
+            let described = match after.entities.get(entity_id) {
+                Some(entity) => descriptor(after, entity),
+                None => descriptor(before, before.entities.get(entity_id)?),
+            };
+            Some((entity_id.clone(), described))
+        })
+        .collect()
 }
 
 fn compare_entity(

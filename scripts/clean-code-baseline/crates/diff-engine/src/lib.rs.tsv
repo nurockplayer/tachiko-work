@@ -1,5 +1,0 @@
-rule	path	item	ceiling
-args	crates/diff-engine/src/lib.rs	compare_entities	6
-branches	crates/diff-engine/src/lib.rs	compare_entities	15
-branches	crates/diff-engine/src/lib.rs	compare_schema	17
-branches	crates/diff-engine/src/lib.rs	require_diff_supported	17
