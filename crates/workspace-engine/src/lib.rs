@@ -1654,15 +1654,9 @@ pub fn explain_field(
     let display_value = if let Some(failure) = calculation.cell_failure(&field) {
         format!("{} (from {})", failure.code.display(), failure.origin)
     } else {
-        calculation.calculated_value(&field).map_or_else(
-            || format_value(document, value),
-            |value| match value {
-                CalculatedValue::Number(number) => format_number(number),
-                CalculatedValue::Date(date) => date.to_string(),
-                CalculatedValue::Text(text) => text,
-                CalculatedValue::Boolean(value) => value.to_string(),
-            },
-        )
+        calculation
+            .calculated_value(&field)
+            .map_or_else(|| format_value(document, value), calculated_display_value)
     };
     let expression = match value {
         Value::Formula(expression) => Some(
@@ -1689,12 +1683,7 @@ pub fn explain_field(
             affected_formulas.push(AffectedFormula {
                 address: index.field_address(document, &affected)?,
                 field: affected,
-                display_value: match value {
-                    CalculatedValue::Number(number) => format_number(number),
-                    CalculatedValue::Date(date) => date.to_string(),
-                    CalculatedValue::Text(text) => text,
-                    CalculatedValue::Boolean(value) => value.to_string(),
-                },
+                display_value: calculated_display_value(value),
             });
         }
     }
@@ -1708,6 +1697,15 @@ pub fn explain_field(
         dependency_addresses,
         affected_formulas,
     })
+}
+
+fn calculated_display_value(value: CalculatedValue) -> String {
+    match value {
+        CalculatedValue::Number(number) => format_number(number),
+        CalculatedValue::Date(date) => date.to_string(),
+        CalculatedValue::Text(text) => text,
+        CalculatedValue::Boolean(value) => value.to_string(),
+    }
 }
 
 /// Apply a schema-typed scalar edit addressed by current human keys.
@@ -2922,7 +2920,6 @@ fn unmaterialized_qualified_field_diagnostic(fact: &UnmaterializedStoredFact) ->
 
 const FORMULA_PROVIDER: DiagnosticProvider = DiagnosticProvider::new("tachiko.formula-engine");
 
-#[allow(clippy::too_many_lines, reason = "One arm per calculation failure.")]
 fn formula_diagnostics(
     document: &Document,
     failures: &BTreeMap<FieldRef, CalculationFailure>,
@@ -2946,53 +2943,10 @@ fn formula_diagnostics(
             pending_failed_dependencies.push((formula, path, dependencies));
             continue;
         }
-        let subject = SemanticSubject::EntityField(formula.clone());
-        let diagnostic = match failure {
-            CalculationFailure::TypeMismatch => formula_diagnostic(
-                diagnostic_codes::FORMULA_TYPE_MISMATCH,
-                vec![subject],
-                path,
-                "formula has incompatible Number and condition types".to_owned(),
-            ),
-            CalculationFailure::InvalidExpression { error } => formula_diagnostic(
-                diagnostic_codes::FORMULA_STRUCTURAL,
-                vec![subject],
-                path,
-                format!("formula '{formula}' violates the bound expression contract"),
-            )
-            .with_fact(DiagnosticFact::new(
-                "limit",
-                match error {
-                    ExpressionComplexityError::NodeLimit => "node_limit",
-                    ExpressionComplexityError::DepthLimit => "depth_limit",
-                    ExpressionComplexityError::CanonicalLengthLimit => "canonical_length_limit",
-                },
-            )),
-            CalculationFailure::InvalidReferences { targets } => {
-                let Some(diagnostic) = project_invalid_reference_diagnostic(
-                    document, formula, path, targets, &blockers,
-                ) else {
-                    continue;
-                };
-                diagnostic
-            }
-            CalculationFailure::InvalidColumn { columns } => {
-                invalid_column_diagnostic(formula, path.clone(), columns)
-            }
-            CalculationFailure::Cycle { members } => formula_diagnostic(
-                diagnostic_codes::FORMULA_CYCLE,
-                members
-                    .iter()
-                    .cloned()
-                    .map(SemanticSubject::EntityField)
-                    .collect(),
-                path,
-                format!("formula dependency cycle contains {} values", members.len()),
-            ),
-            CalculationFailure::FailedDependencies { .. } => {
-                unreachable!("failed dependencies are projected after primary failures")
-            }
-            local => formula_projection::local_failure_diagnostic(local, formula, subject, path),
+        let Some(diagnostic) = formula_projection::primary_failure_diagnostic(
+            document, formula, failure, path, &blockers,
+        ) else {
+            continue;
         };
         if let CalculationFailure::Cycle { members } = failure {
             surviving_failures.extend(members.iter().cloned());
@@ -3003,17 +2957,17 @@ fn formula_diagnostics(
     }
 
     propagate_surviving_failed_dependencies(&pending_failed_dependencies, &mut surviving_failures);
-    for (formula, path, dependencies) in pending_failed_dependencies {
-        if let Some(diagnostic) = project_failed_dependency_diagnostic(
-            formula,
-            &path,
-            dependencies,
-            &surviving_failures,
-            cell_failures,
-        ) {
-            diagnostics.push(diagnostic);
-        }
-    }
+    diagnostics.extend(pending_failed_dependencies.into_iter().filter_map(
+        |(formula, path, dependencies)| {
+            project_failed_dependency_diagnostic(
+                formula,
+                &path,
+                dependencies,
+                &surviving_failures,
+                cell_failures,
+            )
+        },
+    ));
     diagnostics
 }
 

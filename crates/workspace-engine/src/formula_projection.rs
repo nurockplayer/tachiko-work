@@ -24,6 +24,66 @@ pub(super) fn unindexed(
     Ok(())
 }
 
+pub(super) fn primary_failure_diagnostic(
+    document: &Document,
+    formula: &FieldRef,
+    failure: &super::CalculationFailure,
+    path: String,
+    blockers: &super::FormulaPrerequisiteBlockers,
+) -> Option<super::Diagnostic> {
+    use super::{
+        CalculationFailure, DiagnosticFact, SemanticSubject, diagnostic_codes, formula_diagnostic,
+    };
+    let subject = SemanticSubject::EntityField(formula.clone());
+    let diagnostic = match failure {
+        CalculationFailure::TypeMismatch => formula_diagnostic(
+            diagnostic_codes::FORMULA_TYPE_MISMATCH,
+            vec![subject],
+            path,
+            "formula has incompatible Number and condition types".to_owned(),
+        ),
+        CalculationFailure::InvalidExpression { error } => formula_diagnostic(
+            diagnostic_codes::FORMULA_STRUCTURAL,
+            vec![subject],
+            path,
+            format!("formula '{formula}' violates the bound expression contract"),
+        )
+        .with_fact(DiagnosticFact::new("limit", complexity_limit(*error))),
+        CalculationFailure::InvalidReferences { targets } => {
+            return super::project_invalid_reference_diagnostic(
+                document, formula, path, targets, blockers,
+            );
+        }
+        CalculationFailure::InvalidColumn { columns } => {
+            super::invalid_column_diagnostic(formula, path, columns)
+        }
+        CalculationFailure::Cycle { members } => formula_diagnostic(
+            diagnostic_codes::FORMULA_CYCLE,
+            members
+                .iter()
+                .cloned()
+                .map(SemanticSubject::EntityField)
+                .collect(),
+            path,
+            format!("formula dependency cycle contains {} values", members.len()),
+        ),
+        CalculationFailure::FailedDependencies { .. } => {
+            unreachable!("failed dependencies are projected after primary failures")
+        }
+        local => local_failure_diagnostic(local, formula, subject, path),
+    };
+    Some(diagnostic)
+}
+
+fn complexity_limit(error: super::ExpressionComplexityError) -> &'static str {
+    use super::ExpressionComplexityError;
+    match error {
+        ExpressionComplexityError::NodeLimit => "node_limit",
+        ExpressionComplexityError::DepthLimit => "depth_limit",
+        ExpressionComplexityError::CanonicalLengthLimit => "canonical_length_limit",
+    }
+}
+
 pub(super) fn local_failure_diagnostic(
     failure: &super::CalculationFailure,
     formula: &super::FieldRef,
