@@ -9,8 +9,10 @@ use full_calculation::full_calculation_parts;
 mod lookup_binding;
 mod range_aggregate;
 pub use range_aggregate::{extract_cell_dependencies, extract_dependencies};
+mod bound_render;
 mod parser;
 mod partitioned;
+use bound_render::render_bound;
 mod typed_nodes;
 
 /// Test-only counts of actual full calculation executions on this thread.
@@ -744,144 +746,6 @@ fn project_through_index(
     Ok(projected)
 }
 
-#[allow(clippy::too_many_lines, reason = "Closed expression dispatch.")]
-fn render_bound(
-    expression: &Expression,
-    owner: &FieldRef,
-    addresses: &BTreeMap<FieldRef, FieldAddress>,
-    columns: &BTreeMap<ColumnRef, ColumnAddress>,
-) -> String {
-    match expression {
-        Expression::Number(number) => parser::format_number(*number),
-        Expression::DeletedReference {} => "#REF!".to_owned(),
-        Expression::Reference(reference) | Expression::AnchoredReference(reference) => {
-            render_bound_reference(
-                &addresses[reference],
-                matches!(expression, Expression::AnchoredReference(_)),
-                false,
-            )
-        }
-        Expression::SameRowReference(field) | Expression::AnchoredSameRowReference(field) => {
-            render_bound_reference(
-                &addresses[&FieldRef::new(owner.entity.clone(), field.clone())],
-                matches!(expression, Expression::AnchoredSameRowReference(_)),
-                true,
-            )
-        }
-        Expression::ColumnTotal(column) => {
-            let address = &columns[column];
-            format!("[{}.{}:total]", address.schema, address.field)
-        }
-        Expression::ColumnAggregate { function, column } => {
-            let address = &columns[column];
-            format!(
-                "[{}.{}:{}]",
-                address.schema,
-                address.field,
-                function.suffix()
-            )
-        }
-        Expression::ColumnConditional {
-            aggregate,
-            criteria,
-        } => render_conditional(aggregate, criteria, owner, addresses, columns),
-        Expression::Lookup {
-            key,
-            key_column,
-            result_column,
-            if_missing,
-            rows,
-        } => {
-            let keys = parser::format_lookup_column(&columns[key_column], *rows);
-            let results = parser::format_lookup_column(&columns[result_column], *rows);
-            let fallback = if_missing
-                .as_deref()
-                .map(|value| format!(", {}", render_bound(value, owner, addresses, columns)))
-                .unwrap_or_default();
-            format!(
-                "LOOKUP({}, {keys}, {results}{fallback})",
-                render_bound(key, owner, addresses, columns)
-            )
-        }
-        Expression::Add { left, right } => {
-            render_bound_binary(left, "+", right, owner, addresses, columns)
-        }
-        Expression::Subtract { left, right } => {
-            render_bound_binary(left, "-", right, owner, addresses, columns)
-        }
-        Expression::Multiply { left, right } => {
-            render_bound_binary(left, "*", right, owner, addresses, columns)
-        }
-        Expression::Divide { left, right } => {
-            render_bound_binary(left, "/", right, owner, addresses, columns)
-        }
-        Expression::Minimum { left, right } => format!(
-            "min({}, {})",
-            render_bound(left, owner, addresses, columns),
-            render_bound(right, owner, addresses, columns)
-        ),
-        Expression::Maximum { left, right } => format!(
-            "max({}, {})",
-            render_bound(left, owner, addresses, columns),
-            render_bound(right, owner, addresses, columns)
-        ),
-        Expression::Compare {
-            operator,
-            left,
-            right,
-        } => render_bound_binary(left, operator.as_str(), right, owner, addresses, columns),
-        Expression::If {
-            condition,
-            then_value,
-            else_value,
-        } => format!(
-            "IF({}, {}, {})",
-            render_bound(condition, owner, addresses, columns),
-            render_bound(then_value, owner, addresses, columns),
-            render_bound(else_value, owner, addresses, columns)
-        ),
-        Expression::IfError { value, fallback } => format!(
-            "IFERROR({}, {})",
-            render_bound(value, owner, addresses, columns),
-            render_bound(fallback, owner, addresses, columns)
-        ),
-        Expression::And(arguments) => {
-            render_bound_function("AND", arguments, owner, addresses, columns)
-        }
-        Expression::Or(arguments) => {
-            render_bound_function("OR", arguments, owner, addresses, columns)
-        }
-        Expression::Not(value) => {
-            format!("NOT({})", render_bound(value, owner, addresses, columns))
-        }
-        Expression::Round { value, digits } => {
-            format!(
-                "ROUND({}, {digits})",
-                render_bound(value, owner, addresses, columns)
-            )
-        }
-        Expression::Abs(value) => {
-            format!("ABS({})", render_bound(value, owner, addresses, columns))
-        }
-        Expression::RoundUp { value, digits } => format!(
-            "ROUNDUP({}, {digits})",
-            render_bound(value, owner, addresses, columns)
-        ),
-        Expression::RoundDown { value, digits } => format!(
-            "ROUNDDOWN({}, {digits})",
-            render_bound(value, owner, addresses, columns)
-        ),
-        Expression::DatePart { .. }
-        | Expression::Weekday { .. }
-        | Expression::Days { .. }
-        | Expression::TextLiteral(_)
-        | Expression::TextFormat { .. }
-        | Expression::DateConstructor(_)
-        | Expression::RangeAggregate { .. }
-        | Expression::IsBlank(_) => typed_nodes::render(expression, owner, addresses, columns),
-    }
-}
-
 fn render_bound_reference(address: &FieldAddress, anchored: bool, same_row: bool) -> String {
     let entity = if same_row {
         ""
@@ -906,21 +770,6 @@ fn render_bound_function(
             .map(|argument| render_bound(argument, owner, addresses, columns))
             .collect::<Vec<_>>()
             .join(", ")
-    )
-}
-
-fn render_bound_binary(
-    left: &Expression,
-    operator: &str,
-    right: &Expression,
-    owner: &FieldRef,
-    addresses: &BTreeMap<FieldRef, FieldAddress>,
-    columns: &BTreeMap<ColumnRef, ColumnAddress>,
-) -> String {
-    format!(
-        "({} {operator} {})",
-        render_bound(left, owner, addresses, columns),
-        render_bound(right, owner, addresses, columns)
     )
 }
 
