@@ -9,7 +9,7 @@ use tachiko_workspace_engine::FieldType;
 use super::{
     CellStyle, FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck,
     NumberFormatKind, OutputProfile, REL, Result, SourceCell, SourceSheet, SourceValue,
-    SourceWorkbook, Xml, cell_reference, checked_number_format, column_name, escape,
+    SourceWorkbook, Xml, call_argument, cell_reference, checked_number_format, column_name, escape,
     escape_xstring, fail, finding, future_ooxml_formula, grid_visibility, is_general_format,
     keep_cached_value, lookup_call, named_call, native_tables_compatibility, output_style,
     same_plain_tree, top_level_colon, unsupported_formula_function, worksheet_path, xml_part,
@@ -25,7 +25,23 @@ fn formula_needs_cache(cell: &Xml, raw: &str, source: &SourceCell) -> bool {
     let formula = source.formula.as_deref().unwrap_or(raw);
     local_table_sum(raw)
         || unsupported_formula_function(formula, true)
-        || (calculated_date_value(cell, source) && named_call(raw, "DATE").is_none())
+        || (calculated_date_value(cell, source) && !date_constructor(raw))
+}
+
+/// Only unwrap parentheses enclosing the entire expression, never part of a sum.
+fn date_constructor(source: &str) -> bool {
+    let mut expression = source.trim();
+    // Match the formula parser’s nesting limit (semantic-core MAX_EXPRESSION_DEPTH).
+    for _ in 0..64 {
+        let Some((inner, consumed)) = call_argument(expression) else {
+            break;
+        };
+        if consumed != expression.len() {
+            return false;
+        }
+        expression = inner.trim();
+    }
+    named_call(expression, "DATE").is_some()
 }
 
 /// Keeps Excel's value for formulas whose operators the grammar cannot read.
@@ -37,10 +53,11 @@ pub(super) fn keep_unsupported_operators(
     for sheet in sheets {
         let first_row = sheet.layout.rows_above_header as usize + usize::from(sheet.has_header) + 1;
         for (row, cells) in sheet.rows.iter_mut().enumerate() {
-            let unsupported = cells
-                .iter_mut()
-                .enumerate()
-                .filter(|(_, cell)| cell.formula.as_deref().is_some_and(unsupported_operator));
+            let unsupported = cells.iter_mut().enumerate().filter(|(_, cell)| {
+                cell.formula
+                    .as_deref()
+                    .is_some_and(|formula| unsupported_operator(formula, true))
+            });
             for (column, cell) in unsupported {
                 let location = format!("{}!{}{}", sheet.name, column_name(column), first_row + row);
                 keep_cached_value(&mut cell.value, &mut cell.formula, &location, ledger, None);
@@ -51,7 +68,7 @@ pub(super) fn keep_unsupported_operators(
 
 /// Whether the formula uses `&`, `^` or a percent sign the grammar cannot read.
 /// Quoted text and sheet names are skipped.
-pub(super) fn unsupported_operator(source: &str) -> bool {
+pub(super) fn unsupported_operator(source: &str, check_percent: bool) -> bool {
     let mut quoted = None;
     source.char_indices().any(|(index, character)| {
         if let Some(open) = quoted {
@@ -61,7 +78,7 @@ pub(super) fn unsupported_operator(source: &str) -> bool {
         match character {
             '\'' | '"' => quoted = Some(character),
             '&' | '^' => return true,
-            '%' => return !ends_with_number(&source[..index]),
+            '%' if check_percent => return !ends_with_number(&source[..index]),
             _ => {}
         }
         false

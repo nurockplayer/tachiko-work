@@ -190,9 +190,13 @@ fn resolve_cell(
     location: impl FnOnce() -> String,
 ) -> Option<FidelityFinding> {
     let source = cell.formula.as_deref()?;
-    match resolve_formula(source, sheet, names) {
-        // Keep the original spelling for the cached-value finding after name validation.
-        Ok(_) if unsupported_operator(source) => None,
+    let resolved = resolve_formula(source, sheet, names);
+    // Keep the original expression for cache admission even if a name failed.
+    // Percent refusals on names retain their own finding.
+    if unsupported_operator(source, resolved.is_ok()) {
+        return None;
+    }
+    match resolved {
         Ok(formula) => {
             cell.formula = Some(formula);
             None

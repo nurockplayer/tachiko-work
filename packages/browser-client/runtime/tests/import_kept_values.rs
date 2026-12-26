@@ -197,20 +197,44 @@ fn an_unsupported_formula_without_a_usable_value_stays_one_refusal() {
 
 #[test]
 fn excel_numeric_date_constructor_stays_live() {
+    assert_live_date("DATE(2026,12,B2)");
+}
+
+#[test]
+fn grouped_date_constructor_stays_live() {
+    assert_live_date("(DATE(2026,12,B2))");
+    assert_live_date("( ( DATE(2026,12,B2) ) )");
+}
+
+fn numeric_date_formula(formula: &str) -> SourceWorkbook {
+    let bytes = edit_sheet(&orders(date("2026-12-04", Some(formula))), |xml| {
+        let original = format!(r#"t="d"><f>{formula}</f><v>2026-12-04"#);
+        assert!(xml.contains(&original), "{xml}");
+        xml.replace(&original, &format!(r#"t="n"><f>{formula}</f><v>46360"#))
+    });
+    import_xlsx(&bytes).unwrap()
+}
+
+#[test]
+fn date_arithmetic_keeps_serial_result() {
+    for formula in ["DATE(2026,11,B2)+30", "(DATE(2026,11,B2))+(30)"] {
+        let source = numeric_date_formula(formula);
+        assert!(blocking(&source).is_empty(), "{:?}", source.ledger);
+        let (cell, kept) = import(&source, ImportFieldType::Date);
+        assert_eq!(cell.value, date("2026-12-04", None).value);
+        assert_eq!(cell.formula, None);
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].message.contains(&format!("={formula};")));
+    }
+}
+
+fn assert_live_date(formula: &str) {
     use tachiko_designer_runtime::{DesignerRequest, FieldTarget, ScalarEditInput};
-    let bytes = edit_sheet(
-        &orders(date("2026-12-04", Some("DATE(2026,12,B2)"))),
-        |xml| {
-            let original = r#"t="d"><f>DATE(2026,12,B2)</f><v>2026-12-04"#;
-            assert!(xml.contains(original), "{xml}");
-            xml.replace(original, r#"t="n"><f>DATE(2026,12,B2)</f><v>46360"#)
-        },
-    );
-    let source = import_xlsx(&bytes).unwrap();
+    let source = numeric_date_formula(formula);
     assert!(blocking(&source).is_empty(), "{:?}", source.ledger);
     assert_eq!(
         source.sheets[0].rows[0][3].formula.as_deref(),
-        Some("DATE(2026,12,B2)")
+        Some(formula)
     );
     let selection = ImportSelection {
         column_types: vec![vec![
