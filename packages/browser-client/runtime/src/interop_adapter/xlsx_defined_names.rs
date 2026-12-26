@@ -5,6 +5,7 @@ use crate::interop_document::quoted_sheet_name;
 use super::{
     FidelityCategory, FidelityFinding, SourceCell, SourceSheet, SourceValue, Xml, column_name,
     coordinate, finding, is_decimal, refuse_foreign_aggregates,
+    xlsx_cells::keep_unsupported_operators,
 };
 
 type NameKey = (Option<usize>, String);
@@ -66,6 +67,7 @@ impl DefinedNames {
                 )
             }));
         }
+        keep_unsupported_operators(sheets, ledger);
         refuse_foreign_aggregates(sheets, ledger);
     }
 
