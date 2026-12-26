@@ -5,7 +5,7 @@ use crate::interop_document::quoted_sheet_name;
 use super::{
     FidelityCategory, FidelityFinding, SourceCell, SourceSheet, SourceValue, Xml, column_name,
     coordinate, finding, is_decimal, refuse_foreign_aggregates,
-    xlsx_cells::keep_unsupported_operators,
+    xlsx_cells::{keep_unsupported_operators, unsupported_operator},
 };
 
 type NameKey = (Option<usize>, String);
@@ -191,6 +191,8 @@ fn resolve_cell(
 ) -> Option<FidelityFinding> {
     let source = cell.formula.as_deref()?;
     match resolve_formula(source, sheet, names) {
+        // Keep the original spelling for the cached-value finding after name validation.
+        Ok(_) if unsupported_operator(source) => None,
         Ok(formula) => {
             cell.formula = Some(formula);
             None

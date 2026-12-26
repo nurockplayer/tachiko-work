@@ -25,7 +25,7 @@ fn formula_needs_cache(cell: &Xml, raw: &str, source: &SourceCell) -> bool {
     let formula = source.formula.as_deref().unwrap_or(raw);
     local_table_sum(raw)
         || unsupported_formula_function(formula, true)
-        || calculated_date_value(cell, source)
+        || (calculated_date_value(cell, source) && named_call(raw, "DATE").is_none())
 }
 
 /// Keeps Excel's value for formulas whose operators the grammar cannot read.
@@ -51,7 +51,7 @@ pub(super) fn keep_unsupported_operators(
 
 /// Whether the formula uses `&`, `^` or a percent sign the grammar cannot read.
 /// Quoted text and sheet names are skipped.
-fn unsupported_operator(source: &str) -> bool {
+pub(super) fn unsupported_operator(source: &str) -> bool {
     let mut quoted = None;
     source.char_indices().any(|(index, character)| {
         if let Some(open) = quoted {

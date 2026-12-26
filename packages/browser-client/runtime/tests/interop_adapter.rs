@@ -3526,3 +3526,42 @@ fn invalid_st_xstring_cannot_hide_in_formula_caches_or_capacity_errors() {
     assert!(error.contains("!A2"), "{error}");
     assert!(error.contains("Invalid ST_Xstring Text"), "{error}");
 }
+
+#[test]
+fn kept_power_quotes_the_original_defined_name() {
+    let bytes = reviewed_names_fixture(
+        &[
+            ("Data", b"Service,Subtotal,Tax\nSupport,200,100\n"),
+            ("Rates", b"Rate plan,Value\nStandard,10\n"),
+        ],
+        &[(0, 0, 2, "TaxRate^2")],
+        r#"<definedName name="TaxRate">Rates!$B$2</definedName>"#,
+    );
+    let source = import_xlsx(&bytes).unwrap();
+    let (runtime, imported) = import_workbook(
+        &source,
+        &corpus23_selection(),
+        "00000000-0000-4000-8000-000000001418",
+    )
+    .unwrap();
+    for ledger in [&source.ledger, &imported.ledger] {
+        let kept: Vec<_> = ledger
+            .iter()
+            .filter(|f| f.code == "unsupported_formula_kept_value")
+            .collect();
+        assert_eq!(kept.len(), 1, "{ledger:?}");
+        assert_eq!(kept[0].location, "Data!C2");
+        assert!(
+            !kept[0].blocking && kept[0].message.contains("=TaxRate^2;"),
+            "{kept:?}"
+        );
+    }
+    let out = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    assert_eq!(out.sheets[0].rows[0][2].formula, None);
+    assert_eq!(
+        out.sheets[0].rows[0][2].value,
+        SourceValue::Number { value: 100.0 }
+    );
+}

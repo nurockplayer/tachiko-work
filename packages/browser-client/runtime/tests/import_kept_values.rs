@@ -194,3 +194,50 @@ fn an_unsupported_formula_without_a_usable_value_stays_one_refusal() {
         assert!(!source.ledger.iter().any(|finding| finding.code == KEPT));
     }
 }
+
+#[test]
+fn excel_numeric_date_constructor_stays_live() {
+    use tachiko_designer_runtime::{DesignerRequest, FieldTarget, ScalarEditInput};
+    let bytes = edit_sheet(
+        &orders(date("2026-12-04", Some("DATE(2026,12,B2)"))),
+        |xml| {
+            let original = r#"t="d"><f>DATE(2026,12,B2)</f><v>2026-12-04"#;
+            assert!(xml.contains(original), "{xml}");
+            xml.replace(original, r#"t="n"><f>DATE(2026,12,B2)</f><v>46360"#)
+        },
+    );
+    let source = import_xlsx(&bytes).unwrap();
+    assert!(blocking(&source).is_empty(), "{:?}", source.ledger);
+    assert_eq!(
+        source.sheets[0].rows[0][3].formula.as_deref(),
+        Some("DATE(2026,12,B2)")
+    );
+    let selection = ImportSelection {
+        column_types: vec![vec![
+            ImportFieldType::Text,
+            ImportFieldType::Number,
+            ImportFieldType::Date,
+            ImportFieldType::Date,
+        ]],
+        extra_columns: vec![vec![]],
+    };
+    let (mut runtime, imported) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
+    assert!(!imported.ledger.iter().any(|finding| finding.code == KEPT));
+    let sheet = &imported.metadata.sheets[0];
+    runtime
+        .handle(DesignerRequest::EditScalar {
+            expected_revision: "resident/0".into(),
+            target: FieldTarget {
+                entity: sheet.rows[0].entity_id.clone(),
+                field: sheet.columns[1].field_id.clone(),
+            },
+            input: ScalarEditInput::Number { input: "3".into() },
+        })
+        .unwrap();
+    let exported = runtime
+        .export_workbook("resident/1", &imported.metadata)
+        .unwrap();
+    let result = &exported.sheets[0].rows[0][3];
+    assert!(result.formula.is_some());
+    assert_eq!(result.value, date("2026-12-03", None).value);
+}
