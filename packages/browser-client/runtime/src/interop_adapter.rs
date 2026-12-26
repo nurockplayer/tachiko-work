@@ -3545,6 +3545,7 @@ pub(crate) fn import_xlsx_profile(
     let mut sheets = Vec::new();
     let mut worksheet_paths = BTreeMap::new();
     let mut scalar_lookup_used = false;
+    let mut formulas = xlsx_cells::FormulaInspection::new(lookup_metadata);
     let mut formula_count = 0;
     let single_sheet = sheet_inventory.len() == 1;
     for (sheet_index, name, path) in sheet_inventory {
@@ -3715,7 +3716,7 @@ pub(crate) fn import_xlsx_profile(
                 };
                 let mut cell = SourceCell {
                     value,
-                    formula: formula.map(|f| future_ooxml_formula(&f.text, false)),
+                    formula: formula.map(|f| xlsx_cells::import_formula(&f.text)),
                     style,
                 };
                 if formula.is_some() {
@@ -3731,12 +3732,11 @@ pub(crate) fn import_xlsx_profile(
                         None,
                         true,
                     )?;
-                    scalar_lookup_used |= xlsx_cells::inspect_formula(
+                    scalar_lookup_used |= formulas.inspect(
                         c,
                         &mut cell,
-                        &location(),
+                        (&location(), sheets.len(), r, col),
                         &mut ledger,
-                        lookup_metadata,
                     );
                 }
                 if matches!(cell.value, SourceValue::Date { .. }) {
@@ -3898,7 +3898,7 @@ pub(crate) fn import_xlsx_profile(
             layout,
         });
     }
-    names.finish_formulas(&mut sheets, &mut ledger);
+    names.finish_formulas(&mut sheets, &mut ledger, formulas.serial_dates);
     root_inventory(
         &parts,
         &worksheet_paths,

@@ -208,6 +208,7 @@ fn grouped_date_constructor_stays_live() {
 
 fn numeric_date_formula(formula: &str) -> SourceWorkbook {
     let bytes = edit_sheet(&orders(date("2026-12-04", Some(formula))), |xml| {
+        let formula = formula.replace('>', "&gt;");
         let original = format!(r#"t="d"><f>{formula}</f><v>2026-12-04"#);
         assert!(xml.contains(&original), "{xml}");
         xml.replace(&original, &format!(r#"t="n"><f>{formula}</f><v>46360"#))
@@ -264,4 +265,192 @@ fn assert_live_date(formula: &str) {
     let result = &exported.sheets[0].rows[0][3];
     assert!(result.formula.is_some());
     assert_eq!(result.value, date("2026-12-03", None).value);
+}
+
+fn assert_disclosure(
+    source: &SourceWorkbook,
+    imported: &[FidelityFinding],
+    formula: &str,
+    address: &str,
+) {
+    for ledger in [&source.ledger[..], imported] {
+        let kept: Vec<_> = ledger.iter().filter(|f| f.code == KEPT).collect();
+        assert_eq!(kept.len(), 1, "{ledger:?}");
+        let f = kept[0];
+        assert_eq!(
+            f.category,
+            tachiko_designer_runtime::interop_adapter::FidelityCategory::LossyOnExport
+        );
+        assert!(!f.blocking && f.location.ends_with(address), "{f:?}");
+        assert!(f.message.contains(&format!("={formula};")), "{f:?}");
+        assert!(
+            f.message.contains("will not recalculate")
+                && f.message.contains("export writes the value")
+        );
+    }
+}
+
+#[test]
+fn amber_unsupported_date_argument_keeps_excel_date() {
+    for formula in ["(DATE(2026,12,IF(B2>0,B2)))", "DATE(2026,12,IF(B2>0,B2))"] {
+        let source = numeric_date_formula(formula);
+        assert!(blocking(&source).is_empty(), "{:?}", source.ledger);
+        let (out, ledger) = import(&source, ImportFieldType::Date);
+        assert_disclosure(&source, &ledger, formula, "!D2");
+        for cell in [&source.sheets[0].rows[0][3], &out] {
+            assert_eq!(cell.value, date("2026-12-04", None).value);
+            assert_eq!(cell.formula, None);
+        }
+    }
+}
+
+#[test]
+fn amber_unary_plus_date_stays_live() {
+    assert_live_date("+DATE(2026,12,B2)");
+    assert_live_date("( + ( +DATE(2026,12,IF(B2>0,B2,1)) ) )");
+}
+
+#[test]
+fn amber_date_argument_controls() {
+    assert_live_date("DATE(2026,12,IF(B2>0,B2,1))");
+    let bytes = orders(date("2026-12-04", Some("DATE(2026,12,IF(B2>0,B2))")));
+    for cache in ["", "<v/>", "<v>46360.5</v>"] {
+        let edited = edit_sheet(&bytes, |xml| {
+            let original = r#"t="d"><f>DATE(2026,12,IF(B2&gt;0,B2))</f><v>2026-12-04</v>"#;
+            assert!(xml.contains(original), "{xml}");
+            xml.replace(
+                original,
+                &format!(r#"t="n"><f>DATE(2026,12,IF(B2&gt;0,B2))</f>{cache}"#),
+            )
+        });
+        let source = import_xlsx(&edited).unwrap();
+        assert!(!blocking(&source).is_empty(), "{:?}", source.ledger);
+        assert!(!source.ledger.iter().any(|f| f.code == KEPT));
+    }
+}
+
+fn text_formula(formula: &str, value: SourceValue) -> SourceWorkbook {
+    let bytes = edit_sheet(&orders(calculated(value, "A2")), |xml| {
+        assert!(xml.contains("<f>A2</f>"));
+        xml.replace(
+            "<f>A2</f>",
+            &format!("<f>{}</f>", formula.replace('&', "&amp;")),
+        )
+    });
+    import_xlsx(&bytes).unwrap()
+}
+
+#[test]
+fn amber_brackets_in_text_keep_concatenation() {
+    for (formula, text) in [
+        (r#""["&A2&"]""#, "[Paper]"),
+        (r#""a""["&A2&"]""#, "a\"[Paper]"),
+    ] {
+        let value = SourceValue::Text { value: text.into() };
+        let source = text_formula(formula, value.clone());
+        assert!(blocking(&source).is_empty(), "{:?}", source.ledger);
+        let (out, ledger) = import(&source, ImportFieldType::Text);
+        assert_disclosure(&source, &ledger, formula, "!D2");
+        for cell in [&source.sheets[0].rows[0][3], &out] {
+            assert_eq!(cell.value, value);
+            assert_eq!(cell.formula, None);
+        }
+    }
+}
+
+#[test]
+fn amber_external_references_stay_blocked() {
+    for formula in [
+        r#""["&[Other.xlsx]Rates!A2"#,
+        r#""a""["&'[Other.xlsx]Rates'!A2"#,
+        "'[Other.xlsx]Rates'!A2",
+        r#""["&DDE("a","b","c")"#,
+        r#""unterminated[Other.xlsx]Rates!A2"#,
+        r#"'a"[Other.xlsx]Rates'!A2"#,
+    ] {
+        let source = text_formula(
+            formula,
+            SourceValue::Text {
+                value: "Paper".into(),
+            },
+        );
+        assert!(
+            blocking(&source)
+                .iter()
+                .any(|f| f.code == "external_or_dde_formula"),
+            "{formula}: {:?}",
+            source.ledger
+        );
+        assert!(!source.ledger.iter().any(|f| f.code == KEPT));
+    }
+}
+
+#[test]
+fn amber_future_function_retains_original_operator_source() {
+    use ImportFieldType::{Date, Number};
+    let mut book = import_csv(b"End,Start,Result\n,,9\n", &ImportOptions::default()).unwrap();
+    let selection = ImportSelection {
+        column_types: vec![vec![Date, Date, Number]],
+        extra_columns: vec![vec![]],
+    };
+    for (formula, value) in [("DAYS(A2,B2)^2", 9.0), ("DAYS(A2,B2)", 3.0)] {
+        let row = &mut book.sheets[0].rows[0];
+        row[0] = date("2026-12-04", None);
+        row[1] = date("2026-12-01", None);
+        row[2] = calculated(SourceValue::Number { value }, formula);
+        let raw = format!("_xlfn.{formula}");
+        let bytes = edit_sheet(&export_xlsx(&book).unwrap(), |xml| {
+            assert!(
+                xml.contains(&format!("<f>{raw}</f><v>{value}</v>")),
+                "{xml}"
+            );
+            xml
+        });
+        let source = import_xlsx(&bytes).unwrap();
+        assert!(blocking(&source).is_empty(), "{:?}", source.ledger);
+        let (runtime, imported) = import_workbook(&source, &selection, OCCURRENCE).unwrap();
+        let out = runtime
+            .export_workbook("resident/0", &imported.metadata)
+            .unwrap();
+        let result = &out.sheets[0].rows[0][2];
+        assert_eq!(result.value, SourceValue::Number { value });
+        let inspected = &source.sheets[0].rows[0][2];
+        if formula.contains('^') {
+            assert_disclosure(&source, &imported.ledger, &raw, "!C2");
+            assert_eq!(inspected.formula, None);
+            assert_eq!(result.formula, None);
+        } else {
+            assert_eq!(inspected.formula.as_deref(), Some(formula));
+            assert!(result.formula.is_some());
+            assert!(
+                !source
+                    .ledger
+                    .iter()
+                    .chain(&imported.ledger)
+                    .any(|f| f.code == KEPT)
+            );
+        }
+    }
+}
+
+#[test]
+fn amber_serial_cache_does_not_mask_bad_references_or_parser_limits() {
+    let selection = ImportSelection {
+        column_types: vec![vec![
+            ImportFieldType::Text,
+            ImportFieldType::Number,
+            ImportFieldType::Date,
+            ImportFieldType::Date,
+        ]],
+        extra_columns: vec![vec![]],
+    };
+    let nested = format!("{}DATE(2026,12,B2)", "+".repeat(65));
+    for formula in ["DATE(2026,12,IF(Z99>0,B2))", nested.as_str()] {
+        let source = numeric_date_formula(formula);
+        assert!(!source.ledger.iter().any(|f| f.code == KEPT), "{formula}");
+        assert!(
+            import_workbook(&source, &selection, OCCURRENCE).is_err(),
+            "{formula}"
+        );
+    }
 }

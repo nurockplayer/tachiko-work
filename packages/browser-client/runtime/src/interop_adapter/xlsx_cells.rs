@@ -3,45 +3,153 @@ use std::{
     fmt::Write,
 };
 
-use tachiko_formula_engine::CellFailureCode;
+use tachiko_formula_engine::{CellFailureCode, UnboundExpression, parse_expression};
 use tachiko_workspace_engine::FieldType;
 
 use super::{
     CellStyle, FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck,
     NumberFormatKind, OutputProfile, REL, Result, SourceCell, SourceSheet, SourceValue,
-    SourceWorkbook, Xml, call_argument, cell_reference, checked_number_format, column_name, escape,
-    escape_xstring, fail, finding, future_ooxml_formula, grid_visibility, is_general_format,
-    keep_cached_value, lookup_call, named_call, native_tables_compatibility, output_style,
-    same_plain_tree, top_level_colon, unsupported_formula_function, worksheet_path, xml_part,
+    SourceWorkbook, Xml, cell_reference, checked_number_format, column_name, criterion_cell,
+    escape, escape_xstring, fail, finding, future_ooxml_formula, grid_visibility,
+    is_general_format, keep_cached_value, lookup_call, named_call, native_tables_compatibility,
+    output_style, same_plain_tree, top_level_colon, unsupported_formula_function, worksheet_path,
+    xml_part,
 };
-use crate::interop_document::{qualified_a1_range, vertical_a1_range};
+use crate::interop_document::{
+    formula_string_length, qualified_a1_range, quoted_sheet_name, vertical_a1_range,
+};
 
-fn external_reference(formula: &str) -> bool {
-    formula.contains('[') && !local_table_sum(formula)
+fn external_or_dde(formula: &str) -> bool {
+    formula
+        .as_bytes()
+        .windows(4)
+        .any(|part| part.eq_ignore_ascii_case(b"DDE("))
+        || (formula.contains('[') && !local_table_sum(formula) && external_reference(formula))
 }
 
-/// Whether Tachiko keeps Excel's value because it cannot calculate the formula.
-fn formula_needs_cache(cell: &Xml, raw: &str, source: &SourceCell) -> bool {
-    let formula = source.formula.as_deref().unwrap_or(raw);
-    local_table_sum(raw)
-        || unsupported_formula_function(formula, true)
-        || (calculated_date_value(cell, source) && !date_constructor(raw))
-}
-
-/// Only unwrap parentheses enclosing the entire expression, never part of a sum.
-fn date_constructor(source: &str) -> bool {
-    let mut expression = source.trim();
-    // Match the formula parser’s nesting limit (semantic-core MAX_EXPRESSION_DEPTH).
-    for _ in 0..64 {
-        let Some((inner, consumed)) = call_argument(expression) else {
-            break;
-        };
-        if consumed != expression.len() {
-            return false;
+/// Only text literals can hide a bracket. A quoted sheet name can contain a
+/// double quote, so consume it as one reference and check the path itself.
+fn external_reference(mut formula: &str) -> bool {
+    while let Some(index) = formula.find(['[', '\'', '"']) {
+        formula = &formula[index..];
+        let mut cursor = 0;
+        match formula.as_bytes()[0] {
+            b'"' => {
+                let Some(length) = formula_string_length(formula) else {
+                    return true;
+                };
+                cursor = length;
+            }
+            b'\'' => {
+                if !quoted_sheet_name(formula, &mut cursor).is_ok_and(|name| !name.contains('[')) {
+                    return true;
+                }
+            }
+            _ => return true,
         }
-        expression = inner.trim();
+        formula = &formula[cursor..];
     }
-    named_call(expression, "DATE").is_some()
+    false
+}
+
+/// Only live formulas need function-name normalization. Keep the source
+/// spelling through defined-name validation for operator disclosures.
+pub(super) fn import_formula(raw: &str) -> String {
+    if unsupported_operator(raw, true) {
+        raw.to_owned()
+    } else {
+        future_ooxml_formula(raw, false)
+    }
+}
+
+pub(super) struct FormulaInspection {
+    lookup_metadata: bool,
+    pub(super) serial_dates: Vec<(usize, usize, usize)>,
+}
+
+impl FormulaInspection {
+    pub(super) fn new(lookup_metadata: bool) -> Self {
+        Self {
+            lookup_metadata,
+            serial_dates: Vec::new(),
+        }
+    }
+
+    pub(super) fn inspect(
+        &mut self,
+        cell: &Xml,
+        source: &mut SourceCell,
+        (location, sheet, row, column): (&str, usize, usize, usize),
+        ledger: &mut Vec<FidelityFinding>,
+    ) -> bool {
+        let used = inspect_formula(cell, source, location, ledger, self.lookup_metadata);
+        if source.formula.is_some() && calculated_date_value(cell, source) {
+            self.serial_dates.push((sheet, row, column));
+        }
+        used
+    }
+}
+
+/// Defer serial dates until sheet bounds, headers and defined names are known.
+pub(super) fn keep_serial_dates(
+    sheets: &mut [SourceSheet],
+    ledger: &mut Vec<FidelityFinding>,
+    dates: Vec<(usize, usize, usize)>,
+) {
+    for (index, row, column) in dates {
+        let sheet = &sheets[index];
+        let Some(data_row) = data_row(sheet, row) else {
+            continue;
+        };
+        let Some(formula) = sheet.rows[data_row][column].formula.as_deref() else {
+            continue;
+        };
+        if date_needs_cache(formula, index, sheets) {
+            let location = format!("{}!{}{}", sheet.name, column_name(column), row + 1);
+            let cell = &mut sheets[index].rows[data_row][column];
+            keep_cached_value(&mut cell.value, &mut cell.formula, &location, ledger, None);
+        }
+    }
+}
+
+fn data_row(sheet: &SourceSheet, row: usize) -> Option<usize> {
+    row.checked_sub(sheet.layout.rows_above_header as usize + usize::from(sheet.has_header))
+        .filter(|&index| index < sheet.rows.len())
+}
+
+/// Use the engine's AST for grouping, signs and function signatures. Only
+/// unsupported arity is a cache decision on parse failure. Other errors,
+/// including parser limits, remain with the authoritative import path.
+fn date_needs_cache(formula: &str, current: usize, sheets: &[SourceSheet]) -> bool {
+    let Some(source) = date_syntax(formula, current, sheets) else {
+        return false;
+    };
+    match parse_expression(&source) {
+        Ok(expression) => !matches!(expression, UnboundExpression::DateConstructor(_)),
+        Err(error) => error.message.starts_with("invalid arity for "),
+    }
+}
+
+/// Reuse the name resolver's tokens. Give the parser a scalar reference for
+/// each existing A1 cell, leaving actual identities and types to binding.
+fn date_syntax(mut formula: &str, current: usize, sheets: &[SourceSheet]) -> Option<String> {
+    if formula.len() > crate::MAX_PROFILE_STRING_BYTES {
+        return None;
+    }
+    let mut source = String::with_capacity(formula.len());
+    while !formula.is_empty() {
+        let (token, rest) = formula.split_at(super::xlsx_defined_names::token_length(formula));
+        if let Some((index, column, row)) = criterion_cell(token, current, sheets) {
+            let sheet = &sheets[index];
+            let row = data_row(sheet, row.checked_sub(1)?)?;
+            sheet.rows[row].get(column)?;
+            source.push_str("[.cell]");
+        } else {
+            source.push_str(token);
+        }
+        formula = rest;
+    }
+    Some(source)
 }
 
 /// Keeps Excel's value for formulas whose operators the grammar cannot read.
@@ -137,7 +245,7 @@ pub(super) fn source_formula_format_supported(cell: &Xml, format: NumberFormatKi
 }
 
 /// Inspect the formula element and report whether it used the mapped array metadata.
-pub(super) fn inspect_formula(
+fn inspect_formula(
     cell: &Xml,
     source: &mut SourceCell,
     location: &str,
@@ -170,13 +278,7 @@ pub(super) fn inspect_formula(
             "TRUE()/FALSE() converted to Boolean",
             false,
         ));
-    } else if external_reference(&formula.text)
-        || formula
-            .text
-            .as_bytes()
-            .windows(4)
-            .any(|part| part.eq_ignore_ascii_case(b"DDE("))
-    {
+    } else if external_or_dde(&formula.text) {
         ledger.push(finding(
             FidelityCategory::UnsupportedSafeDisabled,
             "external_or_dde_formula",
@@ -185,7 +287,9 @@ pub(super) fn inspect_formula(
             true,
         ));
         source.value = SourceValue::Empty;
-    } else if formula_needs_cache(cell, &formula.text, source) {
+    } else if local_table_sum(&formula.text)
+        || unsupported_formula_function(source.formula.as_deref().unwrap_or(&formula.text), true)
+    {
         keep_cached_value(
             &mut source.value,
             &mut source.formula,
