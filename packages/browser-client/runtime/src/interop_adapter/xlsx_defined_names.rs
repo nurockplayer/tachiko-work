@@ -41,7 +41,7 @@ impl DefinedNames {
         mut self,
         sheets: &mut [SourceSheet],
         ledger: &mut Vec<FidelityFinding>,
-        serial_dates: Vec<(usize, usize, usize)>,
+        serial_dates: Vec<super::xlsx_cells::SerialDate>,
     ) {
         if !self.definitions.is_empty() {
             self.sheet_scopes = sheets

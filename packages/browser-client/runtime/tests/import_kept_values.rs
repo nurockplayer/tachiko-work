@@ -454,3 +454,186 @@ fn amber_serial_cache_does_not_mask_bad_references_or_parser_limits() {
         );
     }
 }
+
+fn recovery_orders(
+    column: usize,
+    cell: SourceCell,
+    serial: Option<u32>,
+    name: Option<(&str, &str)>,
+) -> SourceWorkbook {
+    let mut book = import_csv(
+        b"Item,Qty,Price,Due,Label,Square,Extended,Note,Live\nPaper,4,5,,,,,,\nPen,2,5,,,,,,\n",
+        &ImportOptions::default(),
+    )
+    .unwrap();
+    let sheet = &mut book.sheets[0];
+    sheet.name = "Orders".into();
+    for (row, qty) in sheet.rows.iter_mut().zip([4., 2.]) {
+        row[1].value = SourceValue::Number { value: qty };
+        row[2].value = SourceValue::Number { value: 5. };
+        row[3] = date("2026-11-01", None);
+    }
+    sheet.rows[0][column] = cell;
+    if column == 7 {
+        sheet.rows[0][column] = calculated(SourceValue::Text { value: "x".into() }, "A2");
+    }
+    let mut bytes = export_xlsx(&book).unwrap();
+    if column == 7 {
+        bytes = edit_sheet(&bytes, |xml| {
+            assert!(xml.contains("<f>A2</f><v>x</v>"));
+            xml.replace("<f>A2</f><v>x</v>", r#"<f>IF(B2&gt;0,"[","x")</f><v>[</v>"#)
+        });
+    }
+    if let Some(n) = serial {
+        bytes = edit_sheet(&bytes, |xml| {
+            let start = xml.find(r#"t="d"><f>"#).unwrap();
+            let end = start + xml[start..].find("</v>").unwrap();
+            let value = start + xml[start..].find("<v>").unwrap() + 3;
+            format!(
+                "{}{}{n}{}",
+                &xml[..start],
+                xml[start..value].replacen("t=\"d\"", "t=\"n\"", 1),
+                &xml[end..]
+            )
+        });
+    }
+    if let Some((key, reference)) = name {
+        let mut archive = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for i in 0..archive.len() {
+            let mut file = archive.by_index(i).unwrap();
+            writer
+                .start_file(file.name(), SimpleFileOptions::default())
+                .unwrap();
+            if file.name() == "xl/workbook.xml" {
+                let mut xml = String::new();
+                file.read_to_string(&mut xml).unwrap();
+                let names = format!(
+                    r#"<definedNames><definedName name="{key}">Orders!{reference}</definedName></definedNames></workbook>"#
+                );
+                writer
+                    .write_all(xml.replace("</workbook>", &names).as_bytes())
+                    .unwrap();
+            } else {
+                std::io::copy(&mut file, &mut writer).unwrap();
+            }
+        }
+        bytes = writer.finish().unwrap().into_inner();
+    }
+    import_xlsx(&bytes).unwrap()
+}
+
+fn recovery_check(
+    source: &SourceWorkbook,
+    column: usize,
+    kept: Option<&str>,
+    edit: &str,
+    expected: &SourceValue,
+) {
+    use tachiko_designer_runtime::{
+        DesignerRequest, FieldTarget,
+        ImportFieldType::{Date, Number, Text},
+        ScalarEditInput, import_workbook_working_size,
+    };
+    assert!(blocking(source).is_empty(), "{:?}", source.ledger);
+    let selection = ImportSelection {
+        column_types: vec![vec![
+            Text, Number, Number, Date, Text, Number, Date, Text, Date,
+        ]],
+        extra_columns: vec![vec![]],
+    };
+    for working in [false, true] {
+        let (mut runtime, metadata, ledger, entity) = if working {
+            let (rt, p) = import_workbook_working_size(source, &selection, OCCURRENCE).unwrap();
+            (rt, p.metadata, p.ledger, p.opened.window.rows[0].id.clone())
+        } else {
+            let (rt, p) = import_workbook(source, &selection, OCCURRENCE).unwrap();
+            let entity = p.metadata.sheets[0].rows[0].entity_id.clone();
+            (rt, p.metadata, p.ledger, entity)
+        };
+        if let Some(formula) = kept {
+            assert_disclosure(source, &ledger, formula, "Orders!G2");
+        } else {
+            assert!(source.ledger.iter().chain(&ledger).all(|f| f.code != KEPT));
+        }
+        let original = &source.sheets[0].rows[0][column];
+        assert_eq!(original.formula.is_some(), kept.is_none());
+        let before = runtime.export_workbook("resident/0", &metadata).unwrap();
+        assert_eq!(before.sheets[0].rows[0][column].value, original.value);
+        let sheet = &metadata.sheets[0];
+        runtime
+            .handle(DesignerRequest::EditScalar {
+                expected_revision: "resident/0".into(),
+                target: FieldTarget {
+                    entity,
+                    field: sheet.columns[1].field_id.clone(),
+                },
+                input: ScalarEditInput::Number { input: edit.into() },
+            })
+            .unwrap();
+        let out = runtime.export_workbook("resident/1", &metadata).unwrap();
+        let reloaded = import_xlsx(&export_xlsx(&out).unwrap()).unwrap();
+        assert!(blocking(&reloaded).is_empty(), "{:?}", reloaded.ledger);
+        for book in [&out, &reloaded] {
+            let cell = &book.sheets[0].rows[0][column];
+            assert_eq!(&cell.value, expected);
+            assert_eq!(cell.formula.is_some(), kept.is_none());
+        }
+    }
+}
+
+fn offset_case(formula: &str, serial: u32, name: Option<(&str, &str)>) {
+    let iso = if serial == 46357 {
+        "2026-12-01"
+    } else {
+        "2026-11-05"
+    };
+    let source = recovery_orders(6, date(iso, Some(formula)), Some(serial), name);
+    recovery_check(&source, 6, Some(formula), "0", &date(iso, None).value);
+}
+#[test]
+fn recovery_range_arity() {
+    offset_case("D2+IF(SUM(B2:B3)>0,30)", 46357, None);
+}
+#[test]
+fn recovery_range_offset() {
+    offset_case("D2+IF(SUM(B2:B3)>0,30,1)", 46357, None);
+}
+#[test]
+fn recovery_missing_operand() {
+    offset_case("D2+IF(B2>0,B2,)", 46331, None);
+}
+#[test]
+fn recovery_due() {
+    offset_case("DueDate+30", 46357, Some(("DueDate", "$D$2")));
+}
+#[test]
+fn recovery_grace() {
+    offset_case("D2+GraceDays", 46331, Some(("GraceDays", "$B$2")));
+}
+fn conditional_date(serial: Option<u32>) {
+    let source = recovery_orders(
+        8,
+        date(
+            "2026-12-04",
+            Some("IF(B2>0,DATE(2026,12,B2),DATE(2026,12,1))"),
+        ),
+        serial,
+        None,
+    );
+    recovery_check(&source, 8, None, "3", &date("2026-12-03", None).value);
+}
+#[test]
+fn recovery_serial() {
+    conditional_date(Some(46360));
+}
+#[test]
+fn recovery_iso() {
+    conditional_date(None);
+}
+#[test]
+fn recovery_bracket() {
+    let text = |s: &str| SourceValue::Text { value: s.into() };
+    let source = recovery_orders(7, calculated(text("["), r#"IF(B2>0,"[","x")"#), None, None);
+    recovery_check(&source, 7, None, "0", &text("x"));
+}

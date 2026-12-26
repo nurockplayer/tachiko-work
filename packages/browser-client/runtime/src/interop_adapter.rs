@@ -5678,8 +5678,8 @@ pub(crate) fn validate_output_for_profile(
                 }
                 if let Some(formula) = &c.formula {
                     formulas += 1;
-                    if formula.contains('[')
-                        || formula.to_ascii_uppercase().contains("DDE(")
+                    if xlsx_cells::external_reference(formula)
+                        || xlsx_cells::contains_dde(formula)
                         || unsupported_formula_function(formula, true)
                     {
                         return fail("Unsafe or unsupported export formula");
