@@ -10,8 +10,65 @@ use super::{CanonicalDirectFact as Fact, EntityDefinitionPayload};
 #[derive(Clone, PartialEq)]
 pub struct RetainedExcelFact {
     pub(super) fact: Fact,
-    before: BTreeMap<FieldId, String>,
-    after: BTreeMap<FieldId, String>,
+    sources: Sources,
+}
+
+/// What a review may learn about a cell's source, relative to the prior state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RetainedSourceStatus {
+    Added,
+    Changed,
+    Removed,
+}
+
+#[derive(Clone, PartialEq)]
+enum Sources {
+    Exact {
+        before: BTreeMap<FieldId, String>,
+        after: BTreeMap<FieldId, String>,
+    },
+    Review(BTreeMap<FieldId, RetainedSourceStatus>),
+}
+
+impl RetainedExcelFact {
+    /// The scalar or whole-entity fact the sources belong to.
+    #[must_use]
+    pub fn fact(&self) -> &Fact {
+        &self.fact
+    }
+
+    /// Status of every differing source. An equal source is not reported.
+    #[must_use]
+    pub fn source_statuses(&self) -> BTreeMap<FieldId, RetainedSourceStatus> {
+        let (before, after) = match &self.sources {
+            Sources::Review(statuses) => return statuses.clone(),
+            Sources::Exact { before, after } => (before, after),
+        };
+        before
+            .keys()
+            .chain(after.keys())
+            .filter_map(|field| {
+                let status = match (before.get(field), after.get(field)) {
+                    (None, _) => RetainedSourceStatus::Added,
+                    (_, None) => RetainedSourceStatus::Removed,
+                    (old, new) if old != new => RetainedSourceStatus::Changed,
+                    _ => return None,
+                };
+                Some((field.clone(), status))
+            })
+            .collect()
+    }
+
+    pub(super) fn into_review(self) -> Fact {
+        let statuses = self.source_statuses();
+        if statuses.is_empty() {
+            return self.fact;
+        }
+        Fact::WithRetainedExcel(Box::new(Self {
+            fact: self.fact,
+            sources: Sources::Review(statuses),
+        }))
+    }
 }
 
 impl fmt::Debug for RetainedExcelFact {
@@ -30,8 +87,7 @@ fn complete(
     } else {
         Fact::WithRetainedExcel(Box::new(RetainedExcelFact {
             fact,
-            before,
-            after,
+            sources: Sources::Exact { before, after },
         }))
     }
 }

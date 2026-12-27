@@ -1,7 +1,8 @@
 //! Steward acceptance for #1434. Exercise only public evidence boundaries.
 use tachiko_diff_engine::{
-    CANONICAL_SEMANTIC_DELTA_V2 as V2, CanonicalSemanticDelta, DiffError, DiffScope,
-    canonical_delta, canonical_delta_scoped, canonical_delta_with_calculations, diff,
+    CANONICAL_SEMANTIC_DELTA_V2 as V2, CanonicalDirectFact, CanonicalSemanticDelta, DiffError,
+    DiffScope, RetainedSourceStatus, canonical_delta, canonical_delta_scoped,
+    canonical_delta_with_calculations, diff,
 };
 use tachiko_formula_engine::calculate;
 use tachiko_semantic_core::{
@@ -131,4 +132,56 @@ fn invalid_source_is_refused_even_outside_the_scoped_targets() {
         let error = result.unwrap_err();
         assert!(!format!("{error:?} {error}").contains("PRIVATE_XL_CANARY"));
     }
+}
+
+fn review(a: &Document, b: &Document) -> CanonicalSemanticDelta {
+    canonical_delta(V2, a, b).unwrap().into_review()
+}
+
+#[test]
+fn review_reports_only_the_source_status() {
+    let plain = row(None);
+    let [a, b] = ["PRIVATE_XL_CANARY()", "PRIVATE_XL_CANARY(1,2)"].map(|text| row(Some(text)));
+    let mut empty = plain.clone();
+    empty.entities.clear();
+    for (before, after, status) in [
+        (&plain, &a, RetainedSourceStatus::Added),
+        (&a, &b, RetainedSourceStatus::Changed),
+        (&a, &plain, RetainedSourceStatus::Removed),
+        (&empty, &a, RetainedSourceStatus::Added),
+        (&a, &empty, RetainedSourceStatus::Removed),
+    ] {
+        let delta = review(before, after);
+        let [CanonicalDirectFact::WithRetainedExcel(marked)] = delta.facts() else {
+            panic!("expected one marked fact");
+        };
+        assert_eq!(marked.source_statuses(), [("amount".into(), status)].into());
+        assert!(!format!("{delta:?}").contains("PRIVATE_XL_CANARY"));
+    }
+}
+
+#[test]
+fn review_equality_never_replaces_exact_equality() {
+    let plain = row(None);
+    let [a, b] = ["PRIVATE_A()", "PRIVATE_LONGER_B()"].map(|text| row(Some(text)));
+    assert_eq!(review(&a, &plain), review(&b, &plain));
+    assert_eq!(review(&a, &b), review(&b, &a));
+    assert_ne!(evidence(&a, &plain), evidence(&b, &plain));
+    assert_ne!(evidence(&a, &plain), review(&a, &plain));
+}
+
+#[test]
+fn review_stays_silent_about_an_equal_source() {
+    let before = row(Some(SOURCE));
+    let mut after = before.clone();
+    after
+        .entities
+        .get_mut("row")
+        .unwrap()
+        .fields
+        .insert("amount".into(), Value::Number(Number::new(43.0).unwrap()));
+    assert!(matches!(
+        review(&before, &after).facts(),
+        [CanonicalDirectFact::EntityFieldValueChanged { .. }]
+    ));
 }

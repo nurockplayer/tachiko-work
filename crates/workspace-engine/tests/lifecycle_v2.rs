@@ -1900,3 +1900,6 @@ fn v2_batch_removing_one_field_and_appending_another_keeps_its_existing_admissio
 
 #[path = "lifecycle_v2/retained_excel.rs"]
 mod retained_excel;
+
+#[path = "lifecycle_v2/retained_excel_delivery.rs"]
+mod retained_excel_delivery;

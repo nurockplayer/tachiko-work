@@ -35,14 +35,13 @@ use super::{
     EntityKey, Expression, FieldDefinition, FieldEditPlanning, FieldId, FieldKey, FieldRef,
     FieldType, Number, PreparedEvaluation, PreparedInstallation, PreparedVerdict, RowRank,
     SchemaId, SemanticChange, ValidationReport, Value, WorkspaceError,
-    apply_field_value_candidate_with_planning, finalize_edit_changes_with_validation,
-    formula_inverse_restore_candidate_in_place,
+    finalize_edit_changes_with_validation, formula_inverse_restore_candidate_in_place,
     resident_session::{DocumentWitness, ResidentWorkspaceSession},
-    unset_field_candidate_in_place,
 };
 
 mod append_collection_collision;
 mod authored_formula;
+mod retained_excel;
 
 /// What a run of `AppendEntity` commands has already proved about the candidate:
 /// its entity keys, once its whole structure has been checked.
@@ -1468,6 +1467,8 @@ struct ProposalRecord {
     patch: SemanticPatch,
     originator: PrincipalId,
     footprint: Option<AuthorizationFootprint>,
+    /// Exact private evidence, kept only for a document with Excel sources.
+    source_evidence: Option<PatchEvidence>,
     propose_grants: BTreeSet<GrantId>,
     policy_version: AuthorizationPolicyVersion,
     history: Vec<PatchLifecycleState>,
@@ -2182,6 +2183,7 @@ impl PatchLifecycle {
             patch: patch.clone(),
             originator: request.originator,
             footprint: None,
+            source_evidence: None,
             propose_grants: BTreeSet::new(),
             policy_version: self.effective_policy.clone(),
             history: vec![PatchLifecycleState::Draft, PatchLifecycleState::Planned],
@@ -2224,15 +2226,14 @@ impl PatchLifecycle {
         let plan = if let Some(planned) = planned {
             Ok((None, planned.writes.clone()))
         } else {
-            self.plan_commands(document, patch.exact_change.body())
+            self.plan_proposal(document, &record, now)
                 .map(|(candidate, writes)| (Some(candidate), writes))
         };
         let (candidate, writes) = match plan {
             Ok(planned) => planned,
             Err(source) => {
-                let originator = record.originator.clone();
                 if self
-                    .authorize_query(&originator, &conservative_disclosure, now)
+                    .authorize_query(&record.originator, &conservative_disclosure, now)
                     .is_err()
                 {
                     return Err(PatchLifecycleError::DisclosureDenied);
@@ -2318,7 +2319,7 @@ impl PatchLifecycle {
                 return Err(error);
             }
         };
-        record.footprint = Some(evaluated.footprint.clone());
+        record.bind(document, &evaluated);
         self.proposals.insert(patch.id.clone(), record);
         let base = if let Some(witness) = witness {
             MemoBase::Witnessed {
@@ -2606,7 +2607,7 @@ impl PatchLifecycle {
                 }
                 PatchEvidence::V2(delta) => Ok(Some(ProfiledPreview::V2(PatchPreviewV2 {
                     proposal: patch.clone(),
-                    delta: delta.clone(),
+                    delta: delta.clone().into_review(),
                     constraint_reviews,
                     formula_impacts: evaluated.formula_impacts.clone(),
                     validation_report: evaluated.validation_report.clone(),
@@ -2992,12 +2993,7 @@ impl PatchLifecycle {
                 if let Some(stored) = self.execution_receipts_v2.last_mut() {
                     *stored = receipt.clone();
                 }
-                if !can_disclose {
-                    receipt.authorization_footprint = None;
-                    receipt.formula_impacts.clear();
-                    receipt.validation_report = None;
-                    receipt.evidence = V2ReceiptEvidence::Redacted;
-                }
+                receipt.reduce(can_disclose);
             }
         }
         Ok(receipt)
@@ -4280,6 +4276,9 @@ impl PatchLifecycle {
                 ..FieldEditPlanning::default()
             },
         )?;
+        if !session.document().retained_excel_formulas.is_empty() {
+            return Err(WorkspaceError::UnsupportedRetainedExcel);
+        }
         #[cfg(test)]
         super::planning_counters::cross_check(|| {
             let (old_candidate, old_writes) = self.plan_commands(session.document(), body).unwrap();
@@ -4689,7 +4688,7 @@ impl PatchLifecycle {
                             scope: scope.clone(),
                         });
                     }
-                    apply_field_value_candidate_with_planning(
+                    retained_excel::set_field_value(
                         &mut candidate,
                         field,
                         value,
@@ -4718,7 +4717,7 @@ impl PatchLifecycle {
                             scope,
                         });
                     }
-                    unset_field_candidate_in_place(&mut candidate, field, &mut field_edits)?;
+                    retained_excel::unset_field(&mut candidate, field, &mut field_edits)?;
                 }
                 SemanticCommand::FormulaUpdate(command) => {
                     let field = command.target();
@@ -4803,7 +4802,7 @@ impl PatchLifecycle {
                 }
             }
         }
-        authored_formula::finish_batch(document, &mut candidate, body.commands())?;
+        self.finish_batch(document, &mut candidate, body.commands())?;
         include_write_entities(&mut entity_scope, &writes);
         Ok(CandidatePlan {
             candidate,
@@ -5095,19 +5094,6 @@ impl PatchLifecycle {
             });
         });
         self.evaluations.set(evaluations);
-    }
-
-    fn evaluate_patch(
-        &self,
-        document: &Document,
-        patch: &SemanticPatch,
-    ) -> Result<EvaluatedPatch, PatchLifecycleError> {
-        let (candidate, writes) = self
-            .plan_commands(document, patch.exact_change.body())
-            .map_err(|source| PatchLifecycleError::CommandRejected {
-                source: Box::new(source),
-            })?;
-        self.finalize_evaluation(document, candidate, patch.exact_change.body(), writes, None)
     }
 
     /// Run one read-only step over the retained evaluation for this exact base
