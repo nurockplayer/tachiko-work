@@ -60,6 +60,7 @@ For project-wide authority rules, read [`../governance/knowledge-authority.md`](
 | [ADR-0048](ADR-0048-stored-row-order-and-positional-ranges.md) | Stored row order and positional ranges | Accepted | Adds an optional entity rank, positional range and read references that insert and delete rewrite, a `#REF!` failure on deleting what they read, and a conflict when row order and a new positional reference meet in a merge |
 | [ADR-0049](ADR-0049-stored-presentation.md) | Stored presentation: cell styles, display, rules, footer and title | Accepted | Adds an optional `presentation.jsonl` member separate from `Value`, a column Date format, and conditional-formatting rules as bound conditions outside the dependency graph; none of it is a semantic change or can block a merge |
 | [ADR-0050](ADR-0050-additive-roproj-v4-window.md) | Additive .roproj/v4 window | Accepted | Keeps the v3 vocabulary frozen and encodes new constructs at the lowest representable version |
+| [ADR-0051](ADR-0051-retained-excel-source-evidence.md) | Retained Excel sources in semantic delta and conflict v2 | Accepted | Keeps each scalar and optional source atomic in internal evidence and limits ordinary source review to authorized status changes. Authority only. |
 
 ## How to use ADRs
 
