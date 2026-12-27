@@ -129,3 +129,31 @@ fn frozen_merge_keeps_refusing_marked_documents() {
         MergeOutcome::UnsupportedRetainedExcel
     ));
 }
+
+#[test]
+fn concurrent_addition_cannot_follow_a_namesake_across_schemas() {
+    let mut base = row(None);
+    let mut archive = base.schemas["orders"].clone();
+    archive.id = "archive".into();
+    archive.key = "archive".into();
+    base.schemas.insert(archive.id.clone(), archive);
+    let mut added = base.clone();
+    added
+        .retained_excel_formulas
+        .insert(FieldRef::new("row", "amount"), SOURCE.into());
+    base.entities.get_mut("row").unwrap().fields.clear();
+    let mut moved = base.clone();
+    moved.entities.get_mut("row").unwrap().schema = "archive".into();
+    for (left, right) in [(&added, &moved), (&moved, &added)] {
+        let MergeOutcomeV2::Merged(candidate) = merge_v2(&base, left, right) else {
+            panic!("retain the unmaterialized fact for finalization")
+        };
+        assert!(candidate.entities["row"].fields.is_empty());
+        assert!(candidate.retained_excel_formulas.is_empty());
+        let facts = candidate.unmaterialized_fields();
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].source_schema().as_str(), "orders");
+        assert_eq!(facts[0].selected_schema().as_str(), "archive");
+        assert!(!format!("{facts:?}").contains("PRIVATE_XL_CANARY"));
+    }
+}
