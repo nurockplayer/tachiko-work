@@ -202,6 +202,14 @@ impl SemanticConflictContract {
     }
 }
 
+impl std::str::FromStr for SemanticConflictContract {
+    type Err = UnsupportedConflictContract;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value)
+    }
+}
+
 impl TryFrom<&str> for SemanticConflictContract {
     type Error = UnsupportedConflictContract;
 
@@ -397,6 +405,14 @@ impl ConflictKind {
             (Some(_), Some(_), Some(_)) => Some(Self::ConcurrentChange),
             _ => None,
         }
+    }
+}
+
+impl std::str::FromStr for ConflictKind {
+    type Err = UnsupportedConflictKind;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value)
     }
 }
 
