@@ -71,7 +71,7 @@ fn identical_result_does_not_hide_a_source_transition() {
     let plain = row(None);
     let marked = row(Some(SOURCE));
     let changed = row(Some(&format!("{SOURCE} ")));
-    assert!(evidence(&marked, &marked).facts().is_empty());
+    assert_eq!(evidence(&marked, &marked).facts(), []);
     let added = evidence(&plain, &marked);
     let removed = evidence(&marked, &plain);
     let revised = evidence(&marked, &changed);
