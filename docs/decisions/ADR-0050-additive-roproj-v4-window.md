@@ -31,3 +31,14 @@ version. The declared version selects the corresponding payload hash domain.
 No new direct JSON writer is needed.
 
 See the [v4 DTO delta](../specs/roproj-format-v4.md).
+
+## Retained Excel formulas
+
+Accepted on merge under the [#1426 Steward decision](https://github.com/nurockplayer/tachiko-work/issues/1426#issuecomment-8125364745)
+and [Owner direction](https://github.com/nurockplayer/tachiko-work/issues/1426#issuecomment-8124556415).
+The bounded import report cannot identify every retained result after transfer.
+Work therefore stores [inert source text by stable scalar cell](../specs/roproj-format-v4.md#retained-excel-formulas)
+in the v4 manifest. This keeps the original readable across devices without
+embedding the workbook or relying on a host companion. Sharing that text
+requires [disclosure before portable export](../specs/portable-package-v1.md#retained-excel-formula-disclosure).
+Import eligibility and calculation are unchanged.
