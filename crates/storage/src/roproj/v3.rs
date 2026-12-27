@@ -2,7 +2,8 @@
 
 mod authored_formulas;
 mod current;
-use authored_formulas::AuthoredFormulaRecord;
+mod retained_excel;
+use authored_formulas::FormulaRecord;
 mod typed;
 use current::check_document_version;
 pub(crate) use current::manifest_version;
@@ -250,7 +251,8 @@ struct ManifestV3 {
     format_version: u32,
     document: DocumentIdentityV3,
     collection_order: Option<Vec<String>>,
-    authored_formulas: Option<Vec<AuthoredFormulaRecord>>,
+    authored_formulas: Option<Vec<FormulaRecord>>,
+    retained_excel_formulas: Option<Vec<FormulaRecord>>,
 }
 
 #[derive(Deserialize)]
@@ -909,6 +911,7 @@ fn decode_unvalidated(
         schemas,
         entities,
         authored_formulas,
+        retained_excel_formulas: retained_excel::decode(manifest.retained_excel_formulas)?,
         keyed_grouped_sum_definitions: definitions,
     };
     check_document_version(&document, manifest.format_version)?;
@@ -1611,6 +1614,7 @@ impl ManifestV3 {
             },
             collection_order: custom_order.then(|| order.iter().map(ToString::to_string).collect()),
             authored_formulas: authored_formulas::encode(document),
+            retained_excel_formulas: retained_excel::encode(document),
         }
     }
 }
@@ -1834,8 +1838,7 @@ impl BinaryArgumentsV3 {
 }
 
 fn render_manifest(manifest: &ManifestV3) -> Result<String, FormatError> {
-    let mut output = String::new();
-    output.push_str("{\n");
+    let mut output = String::from("{\n");
     pretty_member_string(&mut output, 1, "format", &manifest.format, true)?;
     pretty_member_literal(
         &mut output,
@@ -1848,8 +1851,7 @@ fn render_manifest(manifest: &ManifestV3) -> Result<String, FormatError> {
     output.push_str("{\n");
     pretty_member_string(&mut output, 2, "id", &manifest.document.id, true)?;
     pretty_member_string(&mut output, 2, "title", &manifest.document.title, false)?;
-    push_indent(&mut output, 1);
-    output.push('}');
+    output.push_str("  }");
     if let Some(order) = &manifest.collection_order {
         output.push_str(",\n");
         pretty_member_prefix(&mut output, 1, "collection_order")?;
@@ -1862,19 +1864,17 @@ fn render_manifest(manifest: &ManifestV3) -> Result<String, FormatError> {
         }
         output.push(']');
     }
-    if let Some(records) = &manifest.authored_formulas {
-        output.push_str(",\n");
-        pretty_member_literal(
-            &mut output,
-            1,
-            "authored_formulas",
-            &serde_json::to_string(records).map_err(FormatError::Json)?,
-            false,
-        )?;
-    } else {
-        output.push('\n');
+    for (name, records) in [
+        ("authored_formulas", &manifest.authored_formulas),
+        ("retained_excel_formulas", &manifest.retained_excel_formulas),
+    ] {
+        if let Some(records) = records {
+            output.push_str(",\n");
+            pretty_member_prefix(&mut output, 1, name)?;
+            output.push_str(&serde_json::to_string(records)?);
+        }
     }
-    output.push_str("}\n");
+    output.push_str("\n}\n");
     Ok(output)
 }
 

@@ -214,6 +214,7 @@ fn document(rows: Vec<Entity>, summary_fields: &[(&str, Value)]) -> Document {
         ]),
         entities,
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

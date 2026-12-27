@@ -1300,6 +1300,7 @@ fn oracle_document() -> Document {
             (EntityId::from(PLAN_ROW), plan_row(PLAN_ROW, 10.0)),
         ]),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

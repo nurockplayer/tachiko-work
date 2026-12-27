@@ -4,6 +4,9 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Preserve original Excel formula text on stored scalar cells in native v4
+  and portable package bytes. Refuse edits, merges and portable file export
+  until those operations can preserve or disclose the text safely (#1428).
 - Keep mixed XLSX imports within the reply limit when an Auto promotion finding would make the fallback too large (#1385).
 - Keep empty table totals consistent after XLSX recalculation (#1151).
 - Disclose in Prepare XLSX, in one finding, negative elapsed times that Excel

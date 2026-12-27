@@ -500,12 +500,10 @@ impl UnorderedRoProjectV2 {
             })
             .collect::<Result<_, FormatError>>()?;
         Ok(Document {
-            id: DocumentId::from(self.manifest.document.id),
-            title: self.manifest.document.title,
             schemas,
             entities,
             keyed_grouped_sum_definitions,
-            authored_formulas: BTreeMap::new(),
+            ..Document::empty(self.manifest.document.id, self.manifest.document.title)
         })
     }
 }

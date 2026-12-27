@@ -29,6 +29,8 @@ pub enum DeltaInputSide {
 pub enum CanonicalDeltaError {
     #[error("unsupported canonical semantic delta contract: {contract}")]
     UnsupportedContract { contract: String },
+    #[error("canonical delta cannot represent retained Excel formulas")]
+    UnsupportedRetainedExcel,
     #[error("canonical revision delta requires equal DocumentId values ({before} != {after})")]
     DocumentIdMismatch {
         before: DocumentId,
@@ -384,23 +386,18 @@ pub fn canonical_delta_with_calculations(
 /// same pair when `scope` names every schema and entity that differs between
 /// the two documents.
 ///
-/// The caller must have admitted both documents. This entry keeps only the
-/// contract and document-id refusals, so it skips the whole-document checks of
-/// [`canonical_delta_with_calculations`]: schema and entity validation,
-/// complete formula constraints, and saved-definition bindings. Those checks
-/// refuse an unadmitted pair rather than change the facts of an admitted one,
-/// and they produce no direct fact, so skipping them costs an unadmitted caller
-/// a missing refusal, never a different delta. The supplied calculations are
-/// therefore not read; they keep the call shape of the full entry.
+/// Callers must have admitted both documents, including formula constraints
+/// and saved definitions. The supplied calculations keep the full entry's
+/// call shape and are not read here.
 ///
 /// The document title and every saved keyed grouped-sum definition are compared
 /// in full because [`DiffScope`] names neither. A scoped id that neither
 /// document has is not a change.
 ///
 /// # Errors
-/// Returns [`CanonicalDeltaError::UnsupportedContract`] and
-/// [`CanonicalDeltaError::DocumentIdMismatch`] for the same selectors and pairs
-/// as [`canonical_delta_with_calculations`].
+/// Refuses unsupported contracts, retained Excel formulas and mismatched
+/// document IDs on the same pairs as [`canonical_delta_with_calculations`].
+/// These checks also apply when the supplied scope is empty.
 pub fn canonical_delta_scoped(
     contract: &str,
     before: &Document,
@@ -457,6 +454,9 @@ fn admit_delta_selector(
         return Err(CanonicalDeltaError::UnsupportedContract {
             contract: contract.to_owned(),
         });
+    }
+    if !before.retained_excel_formulas.is_empty() || !after.retained_excel_formulas.is_empty() {
+        return Err(CanonicalDeltaError::UnsupportedRetainedExcel);
     }
     if before.id != after.id {
         return Err(CanonicalDeltaError::DocumentIdMismatch {

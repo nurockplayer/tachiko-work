@@ -9,6 +9,12 @@ pub(super) fn first_refusal(
 ) -> Option<MergeOutcome> {
     if [base, ours, theirs]
         .iter()
+        .any(|doc| !doc.retained_excel_formulas.is_empty())
+    {
+        return Some(MergeOutcome::UnsupportedRetainedExcel);
+    }
+    if [base, ours, theirs]
+        .iter()
         .any(|document| document.has_row_ranks())
     {
         return Some(MergeOutcome::UnsupportedRowRank);

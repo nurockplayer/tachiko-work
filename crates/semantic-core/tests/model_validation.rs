@@ -71,6 +71,7 @@ fn valid_document() -> Document {
         schemas: BTreeMap::from([(SchemaId::from("weapon"), weapon_schema)]),
         entities: BTreeMap::from([(EntityId::from("sword"), sword)]),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

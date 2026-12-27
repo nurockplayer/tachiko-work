@@ -138,6 +138,9 @@ pub(super) fn finish_batch(
     candidate: &mut Document,
     commands: &[SemanticCommand],
 ) -> Result<(), WorkspaceError> {
+    if !base.retained_excel_formulas.is_empty() {
+        return Err(WorkspaceError::UnsupportedRetainedExcel);
+    }
     invalidate_layout_changes(base, candidate, commands);
     for command in commands {
         if let SemanticCommand::FormulaRestore(command) = command {

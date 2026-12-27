@@ -89,6 +89,7 @@ fn large_document() -> Document {
         schemas: BTreeMap::from([(schema_id, schema)]),
         entities,
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

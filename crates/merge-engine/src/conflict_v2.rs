@@ -272,6 +272,7 @@ pub enum MergeOutcomeV2 {
     Conflicted(Vec<MergeConflictV2>),
     UnsupportedKeyedGroupedSumDefinitionChange,
     UnsupportedNumberFormat,
+    UnsupportedRetainedExcel,
 }
 
 /// Reconcile model facts under the constraint-aware v2 conflict profile.
@@ -305,6 +306,7 @@ pub fn merge_v2(base: &Document, left: &Document, right: &Document) -> MergeOutc
         MergeOutcome::UnsupportedKeyedGroupedSumDefinitionChange => {
             return MergeOutcomeV2::UnsupportedKeyedGroupedSumDefinitionChange;
         }
+        MergeOutcome::UnsupportedRetainedExcel => return MergeOutcomeV2::UnsupportedRetainedExcel,
         MergeOutcome::UnsupportedNumberFormat => {
             unreachable!("v2 rejects number formats before invoking v1")
         }
@@ -313,9 +315,8 @@ pub fn merge_v2(base: &Document, left: &Document, right: &Document) -> MergeOutc
         MergeOutcome::UnsupportedHeaderless => {
             unreachable!("v2 strips headerless state before invoking v1")
         }
-        MergeOutcome::UnsupportedRowRank => unreachable!("v2 strips ranks before invoking v1"),
-        MergeOutcome::UnsupportedFieldOrder => {
-            unreachable!("v2 strips field orders before invoking v1")
+        MergeOutcome::UnsupportedRowRank | MergeOutcome::UnsupportedFieldOrder => {
+            unreachable!("v2 strips ranks and field orders before invoking v1")
         }
         MergeOutcome::UnsupportedFieldConstraintChange => {
             unreachable!("v2 merge removes constraints before invoking frozen v1")
