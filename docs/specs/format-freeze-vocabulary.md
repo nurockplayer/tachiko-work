@@ -49,10 +49,10 @@ members and discriminators, including the pending expression forms tracked on
 
 ## Editable `.roproj/v4`
 
-The [v4 DTO delta](roproj-format-v4.md) inherits the v3 tree and adds
-`text_literal`, `text_format`, and `date_constructor`. Its manifest
+The [v4 DTO delta](roproj-format-v4.md) inherits the v3 tree. Its manifest
 version is 4. Writers use v3 for documents that fit the frozen vocabulary
-and v4 only when a new expression requires it.
+and v4 when any v4 construct is required, including
+[retained Excel formulas](roproj-format-v4.md#retained-excel-formulas).
 
 ## Direct `.ro` JSON v2
 

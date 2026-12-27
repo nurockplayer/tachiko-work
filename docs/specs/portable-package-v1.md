@@ -20,6 +20,10 @@ Payload profiles: `tachiko.roproj/v3` and `tachiko.roproj/v4`
 declares payload version 4, every v3 tree requirement below applies to the
 inherited v4 tree, and the payload root uses `tachiko.roproj/v4` in its
 domain separator. The container version and v3 profile bytes stay the same.
+For v4 this substitution governs all v3-only wording below, including the
+supported payload version, canonical bytes, dispatch, validation, round trips
+and failure meanings. The document writer selects the lowest representable
+version before packing. Pack preserves the selected canonical tree unchanged.
 
 Authority: [ADR-0042](../decisions/ADR-0042-first-public-portable-package-over-roproj-v3.md); unchanged container rules originate in
 [ADR-0025 §3](../decisions/ADR-0025-portable-package-v1.md#3-canonical-zip32-profile)
@@ -480,6 +484,35 @@ findings following [#513](https://github.com/nurockplayer/tachiko-work/issues/51
 Absent attachments MUST NOT generate invented loss findings. A lossless CORE
 package round trip alone does not satisfy #488's complete user-owned workbook
 exit. Work and Sheet consumer qualification remain separate obligations.
+
+### Retained Excel formula disclosure
+
+Accepted on merge under [ADR-0050](../decisions/ADR-0050-additive-roproj-v4-window.md#retained-excel-formulas).
+The [#1426 records](roproj-format-v4.md#retained-excel-formulas) are CORE
+data inside `payload/manifest.json`. Include every current record, even in
+hidden or filtered cells. Add no entry, workbook bytes, import ledger or edit
+history. Require outer `payload_format_version` and inner `format_version`
+both 4 and cover the exact manifest bytes under the v4 root domain. Reject
+version disagreement, a v3 claim carrying records, integrity failures and
+invalid records before publication or replacement of the open document.
+
+Export preparation must report inclusion and exact count for the document
+occurrence and revision that will supply the bytes. For a nonzero count,
+show this disclosure before consent to write the `.ro` file.
+
+> This file includes original Excel formulas. Anyone who opens it can read them. The saved results are static and won’t recalculate.
+
+| Export case | Required outcome |
+| --- | --- |
+| Zero records, including v4 for another reason | No inclusion claim. Keep actual attachment-loss findings accurate in every case. |
+| Cancelled, absent or lost confirmation for an export requiring consent | Write nothing. |
+| Occurrence or revision changed since preparation | Invalidate confirmation, prepare again and obtain fresh consent before writing. |
+| Confirmed matching snapshot | Count and sources match the emitted records exactly. Inspect every unpacked entry for absence of unique deleted, overwritten and redo-only source sentinels. |
+
+Qualify tampered payload bytes, a wrong root domain, mismatched inner and
+outer versions, and invalid targets even with recomputed integrity fields.
+Check the existing complete-input limit at 64 MiB and one byte over, retaining
+the distinct resource refusal and atomic publication rules.
 
 ## Required implementation evidence
 
