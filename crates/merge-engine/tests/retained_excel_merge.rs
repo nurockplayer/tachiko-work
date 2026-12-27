@@ -62,7 +62,7 @@ fn one_sided_changes_and_identical_outcomes_retain_exact_pairs() {
         let MergeOutcomeV2::Merged(candidate) = merge_v2(&base, a, b) else {
             panic!("compatible changes must merge")
         };
-        assert!(candidate.unmaterialized_fields().is_empty());
+        assert_eq!(candidate.unmaterialized_fields(), []);
         assert_eq!(candidate.title, expected.title);
         assert_eq!(candidate.entities, expected.entities);
         assert_eq!(
@@ -148,8 +148,8 @@ fn concurrent_addition_cannot_follow_a_namesake_across_schemas() {
         let MergeOutcomeV2::Merged(candidate) = merge_v2(&base, left, right) else {
             panic!("retain the unmaterialized fact for finalization")
         };
-        assert!(candidate.entities["row"].fields.is_empty());
-        assert!(candidate.retained_excel_formulas.is_empty());
+        assert_eq!(candidate.entities["row"].fields.len(), 0);
+        assert_eq!(candidate.retained_excel_formulas.len(), 0);
         let facts = candidate.unmaterialized_fields();
         assert_eq!(facts.len(), 1);
         assert_eq!(facts[0].source_schema().as_str(), "orders");
