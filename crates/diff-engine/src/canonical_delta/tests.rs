@@ -787,3 +787,5 @@ fn rank_delta_contains_complete_create_delete_and_change_facts() {
         Err(crate::DiffError::UnsupportedRowRank)
     ));
 }
+
+mod retained_excel;
