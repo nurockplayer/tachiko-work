@@ -219,3 +219,52 @@ fn move_and_old_schema_addition_keep_namesakes_distinct() {
     assert_ne!(a.unmaterialized_fields(), b.unmaterialized_fields());
     assert_eq!(format!("{a:?}"), format!("{b:?}"));
 }
+
+#[test]
+fn positional_retained_facts_follow_the_formula_target_schema() {
+    use tachiko_semantic_core::{ColumnRef, RangeAggregateFunction, RowRank};
+
+    let mut base = basic_document();
+    let mut archive = base.schemas["schema"].clone();
+    archive.id = "archive".into();
+    archive.key = "archive".into();
+    base.schemas.insert(archive.id.clone(), archive);
+    let mut item = base.entities["row"].clone();
+    item.id = "item".into();
+    item.key = "item".into();
+    base.entities.insert(item.id.clone(), item);
+
+    let mut edited = base.clone();
+    let row = edited.entities.get_mut("row").unwrap();
+    row.schema = "archive".into();
+    let formula = Value::Formula(Expression::RangeAggregate {
+        function: RangeAggregateFunction::Sum,
+        column: ColumnRef::new("schema", "value"),
+        first_row: 1,
+        last_row: 2,
+    });
+    row.fields.insert("value".into(), formula.clone());
+    let mut reordered = base.clone();
+    reordered.entities.get_mut("item").unwrap().rank = Some(RowRank::new("A").unwrap());
+    reordered.retained_excel_formulas = marked(BODY).retained_excel_formulas;
+    let positional = |side: &Document| {
+        conflicts(&base, &edited, side)
+            .into_iter()
+            .find(|c| c.kind() == ConflictKind::PositionalOrderChange)
+            .unwrap()
+    };
+    let moved = positional(&reordered);
+    assert_eq!(moved.base(), &ConflictFactV2::Absent);
+    assert_eq!(moved.right(), &ConflictFactV2::Absent);
+    assert_eq!(
+        moved.left(),
+        &ConflictFactV2::Present(MergeValueV2::FieldValue(formula))
+    );
+
+    reordered.entities.get_mut("row").unwrap().schema = "archive".into();
+    let same_schema = positional(&reordered);
+    assert_eq!(same_schema.base(), &ConflictFactV2::Absent);
+    assert_ne!(same_schema.right(), &ConflictFactV2::Absent);
+    reordered.retained_excel_formulas = marked("PRIVATE_BODY(second)").retained_excel_formulas;
+    assert_ne!(same_schema.right(), positional(&reordered).right());
+}

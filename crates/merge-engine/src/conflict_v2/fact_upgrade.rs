@@ -65,7 +65,9 @@ fn upgrade_non_schema_value(
 ) -> MergeValueV2 {
     match value {
         MergeValue::DocumentTitle(value) => MergeValueV2::DocumentTitle(value.clone()),
-        MergeValue::SchemaSubject(_) | MergeValue::SchemaFieldSubject(_) => unreachable!(),
+        MergeValue::SchemaSubject(_)
+        | MergeValue::SchemaFieldSubject(_)
+        | MergeValue::FieldValue(_) => unreachable!(),
         MergeValue::EntitySubject(_) => {
             let ConflictTarget::Entity(entity_id) = target else {
                 unreachable!("entity subject requires an entity target")
@@ -78,6 +80,5 @@ fn upgrade_non_schema_value(
         MergeValue::FieldKey(value) => MergeValueV2::FieldKey(value.clone()),
         MergeValue::FieldType(value) => MergeValueV2::FieldType(value.clone()),
         MergeValue::Required(value) => MergeValueV2::Required(*value),
-        MergeValue::FieldValue(_) => unreachable!(),
     }
 }

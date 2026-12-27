@@ -44,8 +44,11 @@ pub(super) fn add_conflicts(
     let mut fields = conflicting_fields(documents, 0, &lookup_rows);
     fields.extend(conflicting_fields(documents, 1, &lookup_rows));
     for (field, schema) in fields {
+        let marked = documents
+            .iter()
+            .any(|doc| doc.retained_excel_formulas.contains_key(&field));
         let fact = |doc: &Document| {
-            if doc.retained_excel_formulas.contains_key(&field) {
+            if marked {
                 super::retained_excel::stored(doc, &schema, &field).into()
             } else {
                 value_at(doc, &field)
