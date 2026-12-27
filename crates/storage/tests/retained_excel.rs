@@ -72,3 +72,15 @@ fn reject_invalid_retained_records() {
         assert!(with_sources(4, &bad).is_err(), "accepted {bad}");
     }
 }
+
+#[test]
+fn retained_text_is_not_subject_to_the_authored_expression_limit() {
+    let body = format!("  {}  ", "日本語".repeat(500));
+    assert!(body.len() > 4096);
+    let tree = with_sources(4, &SECOND.replace("B4+1", &body)).unwrap();
+    let doc = decode_roproj_current(&tree).unwrap();
+    assert_eq!(
+        encode_roproj_current(&doc, &tree.presentation().unwrap()).unwrap(),
+        tree
+    );
+}
