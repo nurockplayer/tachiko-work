@@ -109,3 +109,26 @@ fn unsupported_comparison_cannot_silently_drop_provenance() {
     ));
     assert!(canonical_delta("tachiko.semantic-delta/v1", &plain, &marked).is_err());
 }
+
+#[test]
+fn marked_document_diagnostics_do_not_print_formula_bodies() {
+    assert!(!format!("{:?}", row(Some(SOURCE))).contains("PRIVATE_XL_CANARY"));
+}
+
+#[test]
+fn invalid_source_is_refused_even_outside_the_scoped_targets() {
+    let plain = row(None);
+    let mut orphan = plain.clone();
+    orphan
+        .retained_excel_formulas
+        .insert(FieldRef::new("gone", "amount"), SOURCE.into());
+    let ca = calculate(&plain).unwrap();
+    let cb = calculate(&orphan).unwrap();
+    for result in [
+        canonical_delta(V2, &plain, &orphan),
+        canonical_delta_scoped(V2, &plain, &orphan, &ca, &cb, &DiffScope::default()),
+    ] {
+        let error = result.unwrap_err();
+        assert!(!format!("{error:?} {error}").contains("PRIVATE_XL_CANARY"));
+    }
+}
