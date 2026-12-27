@@ -1411,7 +1411,12 @@ pub fn merge_documents(
     }
 }
 
+mod merge_v2_admission;
+
 /// Merge three admitted snapshots through the explicitly selected conflict-v2 profile.
+///
+/// Retained Excel sources are supported only by structural reconciliation.
+/// Workspace refuses marked inputs even when the selected result would be unmarked.
 ///
 /// # Errors
 ///
@@ -1441,12 +1446,7 @@ pub fn merge_documents_v2(
         return Err(WorkspaceError::UnsupportedKeyedGroupedSumDefinitionMerge);
     }
 
-    require_merge_keyed_definitions(base, ValidationRole::MergeBase)?;
-    require_validated_calculation_for(base, ValidationRole::MergeBase)?;
-    require_merge_keyed_definitions(left, ValidationRole::MergeOurs)?;
-    require_validated_calculation_for(left, ValidationRole::MergeOurs)?;
-    require_merge_keyed_definitions(right, ValidationRole::MergeTheirs)?;
-    require_validated_calculation_for(right, ValidationRole::MergeTheirs)?;
+    merge_v2_admission::validate_inputs(base, left, right)?;
 
     match merge_v2(base, left, right) {
         MergeOutcomeV2::Merged(candidate) => {

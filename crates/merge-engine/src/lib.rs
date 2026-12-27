@@ -22,9 +22,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use tachiko_semantic_core::{Document, DocumentId, Entity, EntityId, FieldId, SchemaId, Value};
+use tachiko_semantic_core::{
+    Document, DocumentId, Entity, EntityId, FieldId, FieldRef, SchemaId, Value,
+};
 
-use entity_field_selection::EntityFieldSelection;
+use entity_field_selection::{EntityFieldSelection, RetainedSource, StoredCell};
 use entity_merge::merge_entities;
 use schema_merge::merge_schemas;
 
@@ -82,6 +84,7 @@ pub struct UnmaterializedStoredFact {
     selected_schema: SchemaId,
     field: FieldId,
     value: Value,
+    source: Option<RetainedSource>,
 }
 
 impl UnmaterializedStoredFact {
@@ -459,14 +462,13 @@ pub fn merge(base: &Document, ours: &Document, theirs: &Document) -> MergeOutcom
     {
         return MergeOutcome::UnsupportedAutoField;
     }
+    if let Some(refusal) = v1_support::first_refusal(base, ours, theirs) {
+        return refusal;
+    }
     merge_supported(base, ours, theirs)
 }
 
 fn merge_supported(base: &Document, ours: &Document, theirs: &Document) -> MergeOutcome {
-    if let Some(refusal) = v1_support::first_refusal(base, ours, theirs) {
-        return refusal;
-    }
-
     let mut conflicts = Vec::new();
     let mut unmaterialized_fields = Vec::new();
     let title = merge_scalar(
@@ -486,11 +488,14 @@ fn merge_supported(base: &Document, ours: &Document, theirs: &Document) -> Merge
         &theirs.schemas,
         &mut conflicts,
     );
+    let mut retained_excel_formulas = BTreeMap::new();
     let entities = merge_entities(
-        &base.id,
-        ThreeWay::new(&base.entities, &ours.entities, &theirs.entities),
-        &mut unmaterialized_fields,
-        &mut conflicts,
+        ThreeWay::new(base, ours, theirs),
+        &mut FieldMergeEvidence {
+            unmaterialized_fields: &mut unmaterialized_fields,
+            retained_excel_formulas: &mut retained_excel_formulas,
+            conflicts: &mut conflicts,
+        },
     );
 
     if !conflicts.is_empty() {
@@ -519,7 +524,7 @@ fn merge_supported(base: &Document, ours: &Document, theirs: &Document) -> Merge
             schemas,
             entities,
             authored_formulas,
-            retained_excel_formulas: BTreeMap::new(),
+            retained_excel_formulas,
             keyed_grouped_sum_definitions: base.keyed_grouped_sum_definitions.clone(),
         },
         unmaterialized_fields,
@@ -572,12 +577,13 @@ fn matching_authored_text<'a>(
 }
 
 struct FieldMergeEvidence<'evidence> {
+    retained_excel_formulas: &'evidence mut BTreeMap<FieldRef, String>,
     unmaterialized_fields: &'evidence mut Vec<UnmaterializedStoredFact>,
     conflicts: &'evidence mut Vec<MergeConflict>,
 }
 
 fn merge_entity_fields(
-    document: &DocumentId,
+    inputs: ThreeWay<&Document>,
     entity_id: &EntityId,
     selected_schema: Option<&SchemaId>,
     entities: ThreeWay<&Entity>,
@@ -604,9 +610,10 @@ fn merge_entity_fields(
     let mut complete = selected_schema.is_some();
 
     for (schema_id, field_id) in field_targets {
+        let cell = |doc| StoredCell::at(doc, entity_id, &schema_id, &field_id);
         match merge_optional(
             ConflictCoordinate::new(
-                document,
+                &inputs.base.id,
                 ConflictTarget::StoredEntityField {
                     entity: entity_id.clone(),
                     schema: schema_id.clone(),
@@ -614,8 +621,12 @@ fn merge_entity_fields(
                 },
                 ConflictFacet::StoredValue,
             ),
-            qualified_fields(entities, &schema_id, &field_id),
-            |field| MergeValue::FieldValue(field.clone()),
+            ThreeWay::new(
+                cell(inputs.base).as_ref(),
+                cell(inputs.ours).as_ref(),
+                cell(inputs.theirs).as_ref(),
+            ),
+            |field| MergeValue::FieldValue(field.value.clone()),
             evidence.conflicts,
         ) {
             OptionalChoice::Chosen(Some(field)) => {
@@ -623,7 +634,7 @@ fn merge_entity_fields(
                     continue;
                 };
                 if selected_schema == &schema_id {
-                    fields.insert(field_id, field);
+                    field.materialize(entity_id, field_id, &mut fields, evidence);
                 } else {
                     let selection = EntityFieldSelection::new(entity_id, selected_schema);
                     evidence
@@ -637,23 +648,6 @@ fn merge_entity_fields(
     }
 
     complete.then_some(fields)
-}
-
-fn qualified_fields<'entity>(
-    entities: ThreeWay<&'entity Entity>,
-    schema: &SchemaId,
-    field: &FieldId,
-) -> ThreeWay<Option<&'entity Value>> {
-    let lookup = |entity: &'entity Entity| {
-        (entity.schema == *schema)
-            .then(|| entity.fields.get(field))
-            .flatten()
-    };
-    ThreeWay {
-        base: lookup(entities.base),
-        ours: lookup(entities.ours),
-        theirs: lookup(entities.theirs),
-    }
 }
 
 struct ConflictCoordinate<'document> {

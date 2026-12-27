@@ -1,8 +1,8 @@
-use tachiko_semantic_core::Document;
+use tachiko_semantic_core::{Document, FieldRef};
 
 use crate::{ConflictFact, ConflictTarget, MergeValue};
 
-use super::{EntitySubjectV2, MergeValueV2, SchemaFieldSubjectV2, SchemaSubjectV2};
+use super::{MergeValueV2, SchemaFieldSubjectV2, SchemaSubjectV2, retained_excel};
 
 pub(super) fn upgrade_fact(
     fact: &ConflictFact,
@@ -36,6 +36,24 @@ pub(super) fn upgrade_fact(
                 ),
             ))
         }
+        ConflictFact::Present(MergeValue::FieldValue(_)) => {
+            let ConflictTarget::StoredEntityField {
+                entity,
+                schema,
+                field,
+            } = target
+            else {
+                unreachable!("stored value requires a qualified field target")
+            };
+            Some(
+                retained_excel::stored(
+                    source,
+                    schema,
+                    &FieldRef::new(entity.clone(), field.clone()),
+                )
+                .expect("present qualified source cell"),
+            )
+        }
         ConflictFact::Present(value) => Some(upgrade_non_schema_value(value, source, target)),
     }
 }
@@ -47,17 +65,14 @@ fn upgrade_non_schema_value(
 ) -> MergeValueV2 {
     match value {
         MergeValue::DocumentTitle(value) => MergeValueV2::DocumentTitle(value.clone()),
-        MergeValue::SchemaSubject(_) | MergeValue::SchemaFieldSubject(_) => unreachable!(),
+        MergeValue::SchemaSubject(_)
+        | MergeValue::SchemaFieldSubject(_)
+        | MergeValue::FieldValue(_) => unreachable!(),
         MergeValue::EntitySubject(_) => {
             let ConflictTarget::Entity(entity_id) = target else {
                 unreachable!("entity subject requires an entity target")
             };
-            MergeValueV2::EntitySubject(EntitySubjectV2::from(
-                source
-                    .entities
-                    .get(entity_id)
-                    .expect("present source entity"),
-            ))
+            retained_excel::subject(source, &source.entities[entity_id])
         }
         MergeValue::SchemaId(value) => MergeValueV2::SchemaId(value.clone()),
         MergeValue::SchemaKey(value) => MergeValueV2::SchemaKey(value.clone()),
@@ -65,6 +80,5 @@ fn upgrade_non_schema_value(
         MergeValue::FieldKey(value) => MergeValueV2::FieldKey(value.clone()),
         MergeValue::FieldType(value) => MergeValueV2::FieldType(value.clone()),
         MergeValue::Required(value) => MergeValueV2::Required(*value),
-        MergeValue::FieldValue(value) => MergeValueV2::FieldValue(value.clone()),
     }
 }

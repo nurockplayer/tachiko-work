@@ -1,20 +1,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use tachiko_semantic_core::{DocumentId, Entity, EntityId};
+use tachiko_semantic_core::{Document, Entity, EntityId, FieldRef};
 
 use super::{
     ConflictCoordinate, ConflictFacet, ConflictTarget, EntitySubject, FieldMergeEvidence,
-    MergeConflict, MergeValue, OptionalChoice, ThreeWay, UnmaterializedStoredFact,
-    merge_entity_fields, merge_optional, merge_scalar,
+    MergeValue, OptionalChoice, ThreeWay, merge_entity_fields, merge_optional, merge_scalar,
 };
 
 pub(super) fn merge_entities(
-    document: &DocumentId,
-    inputs: ThreeWay<&BTreeMap<EntityId, Entity>>,
-    unmaterialized_fields: &mut Vec<UnmaterializedStoredFact>,
-    conflicts: &mut Vec<MergeConflict>,
+    inputs: ThreeWay<&Document>,
+    evidence: &mut FieldMergeEvidence<'_>,
 ) -> Option<BTreeMap<EntityId, Entity>> {
-    let ThreeWay { base, ours, theirs } = inputs;
+    let (base, ours, theirs) = (
+        &inputs.base.entities,
+        &inputs.ours.entities,
+        &inputs.theirs.entities,
+    );
     let entity_ids: BTreeSet<_> = base
         .keys()
         .chain(ours.keys())
@@ -32,11 +33,10 @@ pub(super) fn merge_entities(
         ) {
             (Some(base), Some(ours), Some(theirs)) => {
                 if let Some(entity) = merge_entity(
-                    document,
+                    inputs,
                     &entity_id,
                     ThreeWay::new(base, ours, theirs),
-                    unmaterialized_fields,
-                    conflicts,
+                    evidence,
                 ) {
                     entities.insert(entity_id, entity);
                 } else {
@@ -45,15 +45,16 @@ pub(super) fn merge_entities(
             }
             (base, ours, theirs) => match merge_optional(
                 ConflictCoordinate::new(
-                    document,
+                    &inputs.base.id,
                     ConflictTarget::Entity(entity_id.clone()),
                     ConflictFacet::Subject,
                 ),
                 ThreeWay::new(base, ours, theirs),
                 |entity| MergeValue::EntitySubject(EntitySubject::from(entity)),
-                conflicts,
+                evidence.conflicts,
             ) {
                 OptionalChoice::Chosen(Some(entity)) => {
+                    copy_added_sources(inputs, &entity, evidence);
                     entities.insert(entity_id, entity);
                 }
                 OptionalChoice::Chosen(None) => {}
@@ -66,44 +67,33 @@ pub(super) fn merge_entities(
 }
 
 fn merge_entity(
-    document: &DocumentId,
+    inputs: ThreeWay<&Document>,
     entity_id: &EntityId,
     entities: ThreeWay<&Entity>,
-    unmaterialized_fields: &mut Vec<UnmaterializedStoredFact>,
-    conflicts: &mut Vec<MergeConflict>,
+    evidence: &mut FieldMergeEvidence<'_>,
 ) -> Option<Entity> {
     let ThreeWay { base, ours, theirs } = entities;
     let schema = merge_scalar(
         ConflictCoordinate::new(
-            document,
+            &inputs.base.id,
             ConflictTarget::Entity(entity_id.clone()),
             ConflictFacet::Schema,
         ),
         ThreeWay::new(&base.schema, &ours.schema, &theirs.schema),
         |schema| MergeValue::SchemaId(schema.clone()),
-        conflicts,
+        evidence.conflicts,
     );
     let key = merge_scalar(
         ConflictCoordinate::new(
-            document,
+            &inputs.base.id,
             ConflictTarget::Entity(entity_id.clone()),
             ConflictFacet::Key,
         ),
         ThreeWay::new(&base.key, &ours.key, &theirs.key),
         |key| MergeValue::EntityKey(key.clone()),
-        conflicts,
+        evidence.conflicts,
     );
-    let mut field_evidence = FieldMergeEvidence {
-        unmaterialized_fields,
-        conflicts,
-    };
-    let fields = merge_entity_fields(
-        document,
-        entity_id,
-        schema.as_ref(),
-        entities,
-        &mut field_evidence,
-    );
+    let fields = merge_entity_fields(inputs, entity_id, schema.as_ref(), entities, evidence);
 
     Some(Entity {
         rank: None,
@@ -112,4 +102,28 @@ fn merge_entity(
         schema: schema?,
         fields: fields?,
     })
+}
+
+fn copy_added_sources(
+    inputs: ThreeWay<&Document>,
+    entity: &Entity,
+    evidence: &mut FieldMergeEvidence<'_>,
+) {
+    // V2 checks complete subject equality before returning concurrent additions.
+    let doc = if inputs.ours.entities.contains_key(&entity.id) {
+        inputs.ours
+    } else {
+        inputs.theirs
+    };
+    if doc.retained_excel_formulas.is_empty() {
+        return;
+    }
+    for field in entity.fields.keys() {
+        let cell = FieldRef::new(entity.id.clone(), field.clone());
+        if let Some(source) = doc.retained_excel_formulas.get(&cell) {
+            evidence
+                .retained_excel_formulas
+                .insert(cell, source.clone());
+        }
+    }
 }

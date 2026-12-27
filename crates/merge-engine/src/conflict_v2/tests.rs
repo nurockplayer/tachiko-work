@@ -470,3 +470,5 @@ fn rank_merge_independent_equal_and_conflicting_changes() {
         MergeOutcome::UnsupportedRowRank
     ));
 }
+
+mod retained_excel;
