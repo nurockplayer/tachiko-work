@@ -68,6 +68,7 @@ fn balance_document() -> Document {
         schemas: BTreeMap::from([(SchemaId::from("weapon"), schema)]),
         entities: BTreeMap::from([(EntityId::from("sword"), weapon)]),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -414,6 +415,7 @@ fn long_acyclic_dependency_chains_are_stack_safe() {
             },
         )]),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     };
 
@@ -561,6 +563,7 @@ fn generated_dags_match_an_independent_oracle_and_survive_key_renames() {
                 },
             )]),
             authored_formulas: BTreeMap::new(),
+            retained_excel_formulas: BTreeMap::new(),
             keyed_grouped_sum_definitions: BTreeMap::new(),
         };
 
@@ -798,6 +801,7 @@ fn fan_out_document() -> Document {
         schemas: BTreeMap::from([(SchemaId::from("node"), schema)]),
         entities: BTreeMap::from([(EntityId::from("node"), entity)]),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -852,6 +856,7 @@ fn column_total_document() -> Document {
             ),
         ]),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -915,6 +920,7 @@ fn same_row_document() -> Document {
             ),
         ]),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

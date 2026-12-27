@@ -774,3 +774,6 @@ fn noncanonical_container<T>(message: &str) -> Result<T, PortablePackageError> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod retained_excel_tests;

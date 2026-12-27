@@ -15,6 +15,9 @@ pub struct Document {
     /// Editable A1 spelling keyed by stable entity and field IDs.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub authored_formulas: BTreeMap<EntityId, BTreeMap<FieldId, String>>,
+    /// Inert XLSX bodies by stable scalar cell, carried only by the v4 codec.
+    #[serde(skip_deserializing, skip_serializing_if = "BTreeMap::is_empty")]
+    pub retained_excel_formulas: BTreeMap<FieldRef, String>,
     #[serde(default)]
     pub keyed_grouped_sum_definitions:
         BTreeMap<KeyedGroupedSumDefinitionId, KeyedGroupedSumDefinition>,
@@ -29,6 +32,7 @@ impl Document {
             schemas: BTreeMap::new(),
             entities: BTreeMap::new(),
             authored_formulas: BTreeMap::new(),
+            retained_excel_formulas: BTreeMap::new(),
             keyed_grouped_sum_definitions: BTreeMap::new(),
         }
     }
@@ -46,6 +50,7 @@ impl Clone for Document {
             schemas: self.schemas.clone(),
             entities: self.entities.clone(),
             authored_formulas: self.authored_formulas.clone(),
+            retained_excel_formulas: self.retained_excel_formulas.clone(),
             keyed_grouped_sum_definitions: self.keyed_grouped_sum_definitions.clone(),
         }
     }

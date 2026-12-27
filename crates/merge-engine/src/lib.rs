@@ -42,6 +42,7 @@ pub enum MergeOutcome {
     UnsupportedHeaderless,
     UnsupportedRowRank,
     UnsupportedAutoField,
+    UnsupportedRetainedExcel,
 }
 
 /// Conflict-free structural result awaiting workspace finalization.
@@ -518,6 +519,7 @@ fn merge_supported(base: &Document, ours: &Document, theirs: &Document) -> Merge
             schemas,
             entities,
             authored_formulas,
+            retained_excel_formulas: BTreeMap::new(),
             keyed_grouped_sum_definitions: base.keyed_grouped_sum_definitions.clone(),
         },
         unmaterialized_fields,

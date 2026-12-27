@@ -34,6 +34,7 @@ fn document() -> Document {
             },
         )]),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

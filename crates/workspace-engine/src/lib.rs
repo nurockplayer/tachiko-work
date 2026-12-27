@@ -671,6 +671,8 @@ pub enum WorkspaceError {
     UnsupportedRowRankMerge,
     #[error("frozen v1 merge does not support Auto fields; use merge_documents_v2")]
     UnsupportedAutoFieldMerge,
+    #[error("this operation cannot preserve retained Excel formulas")]
+    UnsupportedRetainedExcel,
     #[error("the frozen runtime export cannot represent headerless schema")]
     UnsupportedHeaderlessRepresentation,
     #[error("the frozen runtime export cannot represent row rank")]
@@ -1351,7 +1353,6 @@ pub fn validate_field_value_suggestion(
 }
 
 /// Merge three semantic snapshots and calculate base-to-merged impact.
-///
 /// # Errors
 ///
 /// Returns the shared merge or semantic comparison failure.
@@ -1360,7 +1361,7 @@ pub fn merge_documents(
     ours: &Document,
     theirs: &Document,
 ) -> Result<WorkspaceMergeOutcome, WorkspaceError> {
-    if base.id != ours.id || base.id != theirs.id {
+    if [ours, theirs].iter().any(|doc| doc.id != base.id) {
         return Err(WorkspaceError::DifferentMergeDocument {
             base: base.id.clone(),
             left: ours.id.clone(),
@@ -1399,6 +1400,7 @@ pub fn merge_documents(
         MergeOutcome::UnsupportedFieldOrder => Err(WorkspaceError::UnsupportedFieldOrderMerge),
         MergeOutcome::UnsupportedHeaderless => Err(WorkspaceError::UnsupportedHeaderlessMerge),
         MergeOutcome::UnsupportedRowRank => Err(WorkspaceError::UnsupportedRowRankMerge),
+        MergeOutcome::UnsupportedRetainedExcel => Err(WorkspaceError::UnsupportedRetainedExcel),
         MergeOutcome::UnsupportedAutoField => Err(WorkspaceError::UnsupportedAutoFieldMerge),
         MergeOutcome::UnsupportedDisplayName => {
             Err(WorkspaceError::UnsupportedDisplayNameRepresentation)
@@ -1470,6 +1472,7 @@ pub fn merge_documents_v2(
             })))
         }
         MergeOutcomeV2::Conflicted(conflicts) => Ok(WorkspaceMergeOutcomeV2::Conflicted(conflicts)),
+        MergeOutcomeV2::UnsupportedRetainedExcel => Err(WorkspaceError::UnsupportedRetainedExcel),
         MergeOutcomeV2::UnsupportedNumberFormat => {
             Err(WorkspaceError::UnsupportedNumberFormatMerge)
         }
@@ -1487,13 +1490,13 @@ fn require_merge_keyed_definitions(
         .map_err(|source| WorkspaceError::InvalidMergeKeyedGroupedSumDefinitions { role, source })
 }
 
-/// Build the current deterministic runtime projection after shared validation
-/// and calculation.
-///
+/// Build the validated runtime projection.
 /// # Errors
-///
-/// Returns a semantic lookup or calculation failure.
+/// Refuses unsupported document facets, lookup or calculation failures.
 pub fn runtime_export(document: &Document) -> Result<RuntimeExport, WorkspaceError> {
+    if !document.retained_excel_formulas.is_empty() {
+        return Err(WorkspaceError::UnsupportedRetainedExcel);
+    }
     if document.has_headerless_schemas() {
         return Err(WorkspaceError::UnsupportedHeaderlessRepresentation);
     }
@@ -3549,12 +3552,9 @@ fn game_balance_document(
     let entities = game_balance_entities(&schema_ids, &field_ids, &entity_ids);
 
     Ok(Document {
-        id,
-        title,
         schemas,
         entities,
-        authored_formulas: BTreeMap::new(),
-        keyed_grouped_sum_definitions: BTreeMap::new(),
+        ..Document::empty(id, title)
     })
 }
 

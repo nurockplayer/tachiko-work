@@ -46,6 +46,10 @@ pub fn publish_portable_package(
     tree: &CanonicalRoProjectV3,
 ) -> Result<(), FormatError> {
     let path = path.as_ref();
+    // File publication has no disclosure and consent step yet.
+    if tree.has_retained_excel_formulas()? {
+        return Err(FormatError::UnsupportedRetainedExcelFormula);
+    }
     let bytes = encode(tree)?;
     require_destination_absent(path)?;
     let (staging, mut file) = create_staging_file(path)?;

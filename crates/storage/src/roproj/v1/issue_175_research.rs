@@ -505,6 +505,7 @@ fn admit_one_pass_host_controlled(
         schemas,
         entities,
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     };
     check_cancel(cancel)?;
@@ -2285,6 +2286,7 @@ fn mixed_document(entity_count: usize, text_char_count: usize) -> Document {
         )]),
         entities,
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -2344,6 +2346,7 @@ fn dependency_chain_document(entity_count: usize, cycle: bool) -> Document {
         )]),
         entities,
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -2669,6 +2672,7 @@ fn single_schema_document(
         )]),
         entities,
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -2755,6 +2759,7 @@ fn late_invalid_pressure_document(entity_count: usize) -> Document {
         schemas,
         entities,
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -3611,6 +3616,7 @@ fn issue_175_host_validation_cancels_at_formula_node_checkpoint() {
             },
         )]),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     };
     let temp = ResearchTempDirectory::new();

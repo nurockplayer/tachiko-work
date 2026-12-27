@@ -89,6 +89,7 @@ fn document_with_order(reverse: bool) -> Document {
             },
         )]),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -263,6 +264,7 @@ fn invalid_v2_relationship_cannot_be_serialized() {
         )]),
         entities: BTreeMap::new(),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     };
 
