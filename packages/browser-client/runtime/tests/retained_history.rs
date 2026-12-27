@@ -148,3 +148,80 @@ fn working_101() {
 fn working_300() {
     working_sources(include_bytes!("fixtures/retained-excel/many.xlsx"), 300);
 }
+
+// Replace D2 only. Keep all surrounding workbook data identical to the positive control.
+fn workbook_with_cell(cell: &str) -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+    let bytes = include_bytes!("fixtures/retained-excel/orders.xlsx");
+    let mut input = ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
+    let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..input.len() {
+        let mut file = input.by_index(i).unwrap();
+        if file.name() == "xl/worksheets/sheet1.xml" {
+            let mut xml = String::new();
+            file.read_to_string(&mut xml).unwrap();
+            let start = xml.find(r#"<c r="D2""#).unwrap();
+            let end = start + xml[start..].find("</c>").unwrap() + 4;
+            xml.replace_range(start..end, cell);
+            output
+                .start_file(file.name(), SimpleFileOptions::default())
+                .unwrap();
+            output.write_all(xml.as_bytes()).unwrap();
+        } else {
+            output.raw_copy_file(file).unwrap();
+        }
+    }
+    output.finish().unwrap().into_inner()
+}
+
+#[test]
+fn blocked_inputs_never_acquire_a_retained_result() {
+    for (cell, reason) in [
+        (
+            r#"<c r="D2"><f t="shared" si="0"/><v>10</v></c>"#,
+            "shared_array_dynamic_formula",
+        ),
+        (
+            r#"<c r="D2"><f/><v>10</v></c>"#,
+            "shared_array_dynamic_formula",
+        ),
+        (
+            r#"<c r="D2"><f>[1]Orders!C2</f><v>10</v></c>"#,
+            "external_or_dde_formula",
+        ),
+        (
+            r#"<c r="D2"><f>UNSUPPORTED(B2)</f></c>"#,
+            "unsupported_formula_function",
+        ),
+        (
+            r#"<c r="D2" t="str"><f>UNSUPPORTED(B2)</f><v></v></c>"#,
+            "unsupported_formula_function",
+        ),
+    ] {
+        let book = import_xlsx(&workbook_with_cell(cell)).unwrap();
+        assert!(
+            book.ledger.iter().any(|f| f.blocking && f.code == reason),
+            "{cell}: {:?}",
+            book.ledger
+        );
+        assert!(
+            !book
+                .ledger
+                .iter()
+                .any(|f| f.code == "unsupported_formula_kept_value")
+        );
+        let selection = ImportSelection {
+            column_types: vec![vec![
+                ImportFieldType::Text,
+                ImportFieldType::Number,
+                ImportFieldType::Number,
+                ImportFieldType::Number,
+            ]],
+            extra_columns: vec![vec![]],
+        };
+        assert!(
+            import_workbook(&book, &selection, "00000000-0000-4000-8000-000000001431").is_err()
+        );
+    }
+}
