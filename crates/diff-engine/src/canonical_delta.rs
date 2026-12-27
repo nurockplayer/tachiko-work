@@ -14,6 +14,9 @@ use thiserror::Error;
 
 use crate::DiffScope;
 
+mod entity;
+use entity::compare_entity_pair;
+
 /// The only canonical delta contract admitted by this implementation slice.
 pub const CANONICAL_SEMANTIC_DELTA_V2: &str = "tachiko.semantic-delta/v2";
 
@@ -29,7 +32,7 @@ pub enum DeltaInputSide {
 pub enum CanonicalDeltaError {
     #[error("unsupported canonical semantic delta contract: {contract}")]
     UnsupportedContract { contract: String },
-    #[error("canonical delta cannot represent retained Excel formulas")]
+    #[error("invalid retained Excel formula source")]
     UnsupportedRetainedExcel,
     #[error("canonical revision delta requires equal DocumentId values ({before} != {after})")]
     DocumentIdMismatch {
@@ -104,6 +107,8 @@ impl From<&KeyedGroupedSumDefinition> for KeyedGroupedSumDefinitionPayload {
 /// Closed v2 vocabulary of direct semantic facts.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CanonicalDirectFact {
+    /// One existing cell or parent fact with private retained-source evidence.
+    WithRetainedExcel(Box<entity::RetainedExcelFact>),
     DocumentTitleChanged {
         document: DocumentId,
         before: String,
@@ -248,9 +253,18 @@ pub enum CanonicalDirectFact {
 }
 
 impl CanonicalDirectFact {
+    fn parent_key(&self) -> (u8, Vec<&str>, u8) {
+        match self {
+            Self::EntityCreated { entity, .. } => (3, vec![entity.as_str()], 0),
+            Self::EntityDeleted { entity, .. } => (3, vec![entity.as_str()], 1),
+            _ => unreachable!("only whole entity facts have a parent key"),
+        }
+    }
+
     fn ordering_key(&self) -> (u8, Vec<&str>, u8) {
         use CanonicalDirectFact as F;
         match self {
+            F::WithRetainedExcel(marked) => marked.fact.ordering_key(),
             F::KeyedGroupedSumDefinitionCreated { definition, .. } => {
                 (5, vec![definition.as_str()], 0)
             }
@@ -294,8 +308,7 @@ impl CanonicalDirectFact {
             F::SchemaFieldDateFormatChanged { schema, field, .. } => {
                 (2, vec![schema.as_str(), field.as_str()], 8)
             }
-            F::EntityCreated { entity, .. } => (3, vec![entity.as_str()], 0),
-            F::EntityDeleted { entity, .. } => (3, vec![entity.as_str()], 1),
+            F::EntityCreated { .. } | F::EntityDeleted { .. } => self.parent_key(),
             F::EntityKeyChanged { entity, .. } => (3, vec![entity.as_str()], 2),
             F::EntitySchemaChanged { entity, .. } => (3, vec![entity.as_str()], 3),
             F::EntityRankChanged { entity, .. } => (3, vec![entity.as_str()], 4),
@@ -388,24 +401,35 @@ pub fn canonical_delta_with_calculations(
 ///
 /// Callers must have admitted both documents, including formula constraints
 /// and saved definitions. The supplied calculations keep the full entry's
-/// call shape and are not read here.
+/// call shape. Marked inputs use the full calculated comparison.
 ///
 /// The document title and every saved keyed grouped-sum definition are compared
 /// in full because [`DiffScope`] names neither. A scoped id that neither
 /// document has is not a change.
 ///
 /// # Errors
-/// Refuses unsupported contracts, retained Excel formulas and mismatched
+/// Refuses unsupported contracts, invalid retained Excel sources and mismatched
 /// document IDs on the same pairs as [`canonical_delta_with_calculations`].
 /// These checks also apply when the supplied scope is empty.
 pub fn canonical_delta_scoped(
     contract: &str,
     before: &Document,
     after: &Document,
-    _before_calculation: &Calculation,
-    _after_calculation: &Calculation,
+    before_calculation: &Calculation,
+    after_calculation: &Calculation,
     scope: &DiffScope,
 ) -> Result<CanonicalSemanticDelta, CanonicalDeltaError> {
+    // A caller's scope may omit source-only edits. Admit and compare both
+    // snapshots in full whenever either has retained sources.
+    if !before.retained_excel_formulas.is_empty() || !after.retained_excel_formulas.is_empty() {
+        return canonical_delta_with_calculations(
+            contract,
+            before,
+            after,
+            before_calculation,
+            after_calculation,
+        );
+    }
     admit_delta_selector(contract, before, after)?;
     let mut facts = Vec::new();
     compare_title(before, after, &mut facts);
@@ -418,12 +442,7 @@ pub fn canonical_delta_scoped(
         );
     }
     for entity_id in &scope.entities {
-        compare_entity_pair(
-            entity_id,
-            before.entities.get(entity_id),
-            after.entities.get(entity_id),
-            &mut facts,
-        );
+        compare_entity_pair(entity_id, before, after, &mut facts);
     }
     compare_saved_definitions(before, after, &mut facts);
     facts.sort_by(|left, right| left.ordering_key().cmp(&right.ordering_key()));
@@ -454,9 +473,6 @@ fn admit_delta_selector(
         return Err(CanonicalDeltaError::UnsupportedContract {
             contract: contract.to_owned(),
         });
-    }
-    if !before.retained_excel_formulas.is_empty() || !after.retained_excel_formulas.is_empty() {
-        return Err(CanonicalDeltaError::UnsupportedRetainedExcel);
     }
     if before.id != after.id {
         return Err(CanonicalDeltaError::DocumentIdMismatch {
@@ -506,6 +522,14 @@ fn compare_admitted_documents(
 }
 
 fn admit_input(document: &Document, side: DeltaInputSide) -> Result<(), CanonicalDeltaError> {
+    if !document.retained_excel_sources_have_scalars()
+        || document
+            .retained_excel_formulas
+            .keys()
+            .any(|cell| document.authored_formula(cell).is_some())
+    {
+        return Err(CanonicalDeltaError::UnsupportedRetainedExcel);
+    }
     let diagnostics = validate_document_core(document);
     if diagnostics.is_empty() {
         Ok(())
@@ -540,15 +564,6 @@ fn field_payload(field: &FieldDefinition) -> FieldDefinitionPayload {
     }
 }
 
-fn entity_payload(entity: &tachiko_semantic_core::Entity) -> EntityDefinitionPayload {
-    EntityDefinitionPayload {
-        key: entity.key.clone(),
-        schema: entity.schema.clone(),
-        rank: entity.rank.clone(),
-        fields: entity.fields.clone(),
-    }
-}
-
 fn compare_direct_state(before: &Document, after: &Document, facts: &mut Vec<CanonicalDirectFact>) {
     compare_title(before, after, facts);
     let schemas = before
@@ -570,12 +585,7 @@ fn compare_direct_state(before: &Document, after: &Document, facts: &mut Vec<Can
         .chain(after.entities.keys())
         .collect::<std::collections::BTreeSet<_>>();
     for entity_id in entities {
-        compare_entity_pair(
-            entity_id,
-            before.entities.get(entity_id),
-            after.entities.get(entity_id),
-            facts,
-        );
+        compare_entity_pair(entity_id, before, after, facts);
     }
 }
 
@@ -608,29 +618,6 @@ fn compare_schema_pair(
             definition: schema_payload(schema),
         }),
         (Some(old), Some(new)) => compare_schema(id, old, new, facts),
-        (None, None) => {}
-    }
-}
-
-/// Compare one entity id, present on neither side when a scope names it and
-/// both documents lack it.
-fn compare_entity_pair(
-    id: &EntityId,
-    before: Option<&tachiko_semantic_core::Entity>,
-    after: Option<&tachiko_semantic_core::Entity>,
-    facts: &mut Vec<CanonicalDirectFact>,
-) {
-    use CanonicalDirectFact as F;
-    match (before, after) {
-        (None, Some(entity)) => facts.push(F::EntityCreated {
-            entity: id.clone(),
-            definition: entity_payload(entity),
-        }),
-        (Some(entity), None) => facts.push(F::EntityDeleted {
-            entity: id.clone(),
-            definition: entity_payload(entity),
-        }),
-        (Some(old), Some(new)) => compare_entity(id, old, new, facts),
         (None, None) => {}
     }
 }
@@ -783,84 +770,6 @@ fn compare_schema(
                 }
             }
             (None, None) => unreachable!(),
-        }
-    }
-}
-
-fn compare_entity(
-    id: &EntityId,
-    before: &tachiko_semantic_core::Entity,
-    after: &tachiko_semantic_core::Entity,
-    facts: &mut Vec<CanonicalDirectFact>,
-) {
-    use CanonicalDirectFact as F;
-    if before.rank != after.rank {
-        facts.push(F::EntityRankChanged {
-            entity: id.clone(),
-            schema: after.schema.clone(),
-            before: before.rank.clone(),
-            after: after.rank.clone(),
-        });
-    }
-    if before.key != after.key {
-        facts.push(F::EntityKeyChanged {
-            entity: id.clone(),
-            before: before.key.clone(),
-            after: after.key.clone(),
-        });
-    }
-    if before.schema != after.schema {
-        facts.push(F::EntitySchemaChanged {
-            entity: id.clone(),
-            before: before.schema.clone(),
-            after: after.schema.clone(),
-        });
-    }
-    let fields = before
-        .fields
-        .keys()
-        .chain(after.fields.keys())
-        .collect::<std::collections::BTreeSet<_>>();
-    for field_id in fields {
-        let before_value = before.fields.get(field_id);
-        let after_value = after.fields.get(field_id);
-        match (before_value, after_value) {
-            (None, Some(value)) => facts.push(F::EntityFieldValueCreated {
-                entity: id.clone(),
-                schema: after.schema.clone(),
-                field: field_id.clone(),
-                after: value.clone(),
-            }),
-            (Some(value), None) => facts.push(F::EntityFieldValueCleared {
-                entity: id.clone(),
-                schema: before.schema.clone(),
-                field: field_id.clone(),
-                before: value.clone(),
-            }),
-            (Some(old), Some(new)) if old != new && before.schema == after.schema => {
-                facts.push(F::EntityFieldValueChanged {
-                    entity: id.clone(),
-                    schema: before.schema.clone(),
-                    field: field_id.clone(),
-                    before: old.clone(),
-                    after: new.clone(),
-                });
-            }
-            (Some(old), Some(new)) if before.schema != after.schema => {
-                facts.push(F::EntityFieldValueCleared {
-                    entity: id.clone(),
-                    schema: before.schema.clone(),
-                    field: field_id.clone(),
-                    before: old.clone(),
-                });
-                facts.push(F::EntityFieldValueCreated {
-                    entity: id.clone(),
-                    schema: after.schema.clone(),
-                    field: field_id.clone(),
-                    after: new.clone(),
-                });
-            }
-            _ => {}
         }
     }
 }
