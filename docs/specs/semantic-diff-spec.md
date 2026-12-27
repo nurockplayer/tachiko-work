@@ -22,6 +22,9 @@ for the constraint extension, as amended by
 for names and [ADR-0044](../decisions/ADR-0044-saved-definition-facts-in-semantic-delta-conflict-v2.md)
 for saved-definition facts, realized in-process by [#533](https://github.com/nurockplayer/tachiko-work/issues/533).
 Frozen v1 continues to refuse definition-changing deltas.
+[ADR-0051](../decisions/ADR-0051-retained-excel-source-evidence.md)
+amends v2 stored-value evidence for [#1433](https://github.com/nurockplayer/tachiko-work/issues/1433)
+as authority only.
 
 Decision issues: [#45](https://github.com/nurockplayer/tachiko-work/issues/45)
 for v1 and [#391](https://github.com/nurockplayer/tachiko-work/issues/391) for
@@ -403,3 +406,72 @@ Human-facing v2 projections group changed row ranks by table, with a row count
 per table. Expansion uses the existing complete `CanonicalSemanticDelta::facts()`
 API. No new public rendering API or CLI flag is introduced. Canonical facts are
 never collapsed; grouping is presentation only.
+
+## Retained Excel sources in v2
+
+Under [ADR-0051](../decisions/ADR-0051-retained-excel-source-evidence.md),
+`tachiko.semantic-delta/v2` compares the union of stored targets
+`(EntityId, SchemaId, FieldId)` within one continuing DocumentId. Resolve each
+entry against its own state's entity schema. The closed internal cell facts are
+
+- **absent** when the qualified entry does not exist, including membership
+  under another schema,
+- **present** with the existing typed stored value and no source, or
+- **present** with an admitted Number, Text, Boolean or Date scalar (including
+  those tags in Auto) and its exact nonempty decoded retained Excel body.
+
+Use [v4 admission](roproj-format-v4.md#retained-excel-formulas) on every
+input. Reject orphan, duplicate, wrong-schema, bound Formula, Reference and
+authored-formula overlaps. Never infer a source from an equal value, address
+or finding. Value equality is unchanged. Source presence and the entire
+Unicode scalar sequence must match, including case and whitespace, without
+normalization or a display prefix. Never parse, evaluate or rebase the body.
+
+For continuing entities use exactly these subject-rank 4 facts. Each present
+payload is the complete cell above. Equal states emit nothing.
+
+| Before | After | Change rank and kind | Payload |
+| --- | --- | --- | --- |
+| absent | present | 0 `entity_field_value_created` | after |
+| present | unequal present | 1 `entity_field_value_changed` | before and after |
+| present | absent | 2 `entity_field_value_cleared` | before |
+
+Emit one fact even if both components change. No independent source fact
+exists. Preserve identity by contract, DocumentId, target, kind and exact
+before/after facts. Sort by `(4, EntityId, SchemaId, FieldId, change rank)`
+in the existing Unicode scalar ID order. Schema reassignment clears the old
+target and creates the new one even for identical FieldId text. Entity
+create/delete instead embeds all complete entries in FieldId order alongside
+key, schema and optional rank, suppressing child facts. Schema definitions
+never own cell sources. All other ranks and suppression rules stand.
+
+Scoped comparison must include every differing owner, including source-only
+changes and both sides of membership changes. It must agree with full
+comparison for complete scope. If completeness is unknown, compare in full
+or refuse. Empty scope cannot bypass admission. Frozen v1 and consumers
+unable to preserve marked facts must refuse the entire marked comparison,
+even for unchanged sources. Never downgrade to scalar-only or partial evidence.
+Apply [status-only disclosure](../decisions/ADR-0051-retained-excel-source-evidence.md#disclosure-boundary)
+before any ordinary review.
+
+### Lifecycle examples
+
+For `(row_1, orders, total)`, let A be `B2*C2` and B be `B2 * C2`.
+A dash means a present unmarked value's absent source.
+
+| Before | Event and after | Required evidence and authorized source status |
+| --- | --- | --- |
+| absent | import (10, A) into a continuing row | created, added |
+| (10, A) | compare to (10, B) | changed, changed |
+| (10, A) | type or paste 10 → (10, –) | changed, removed |
+| (10, –) | Undo that write → (10, A) | changed, added. Redo restores (10, –) |
+| (10, A) | convert to Text → ("10", –) | changed, removed alongside field type change |
+| (10, A) | clear optional value → absent | cleared, removed |
+| (10, A) | delete row | one complete entity deletion, removed |
+
+Manual 10 → 55 → 10 stays unmarked after the first write. Copying the
+scalar never transfers A. Inserting a different row, moving or filtering
+preserves A on its original IDs. Failed or cancelled commands change neither
+component. Recovery restores only the last confirmed pair, never a source
+matched by scalar equality. Undo and Redo restore complete revision state,
+including deleted rows and sources, without executing the body.

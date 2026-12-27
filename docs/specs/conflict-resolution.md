@@ -14,7 +14,10 @@ adoption remains separately owned by Issue #454.
 
 Authority: [ADR-0031](../decisions/ADR-0031-semantic-merge-conflict-protocol.md)
 and [ADR-0041](../decisions/ADR-0041-bounded-durable-field-constraints.md)
-for the v2 constraint facet extension
+for the v2 constraint facet extension.
+[ADR-0051](../decisions/ADR-0051-retained-excel-source-evidence.md)
+amends v2 stored-value evidence for [#1433](https://github.com/nurockplayer/tachiko-work/issues/1433)
+as authority only.
 
 Decision issues: [#46](https://github.com/nurockplayer/tachiko-work/issues/46) for
 v1 and [#391](https://github.com/nurockplayer/tachiko-work/issues/391) for the
@@ -537,3 +540,52 @@ V2 reports `positional_order_change` on the formula's stored value when one
 branch inserts, deletes or changes a row rank for a table and the other branch
 introduces or changes a positional span in that table. The conflict retains
 the three stored value facts and leaves the bounds as authored.
+
+## Retained Excel sources in v2
+
+[ADR-0051](../decisions/ADR-0051-retained-excel-source-evidence.md) requires
+`tachiko.semantic-conflict/v2` to use the [complete cell facts and equality](semantic-diff-spec.md#retained-excel-sources-in-v2)
+for base, left and right. Admit all three finalized states of the same
+DocumentId before comparison. Frozen v1 and consumers unable to preserve
+marked evidence must refuse any marked input, even if identical. Unsupported
+facts, invalid inputs or unsupported combinations yield no partial conflict
+set or candidate. Existing definition-change refusals remain.
+
+Compare the union of schema-qualified targets on continuing entities.
+Take the equal sides or, if one equals base, the entire other side, including
+absence. Merge unrelated targets independently. Otherwise emit one
+`stored_value` conflict with exact ordered base/left/right facts. Keep the
+v2 composite identity and sort by
+`(4, EntityId, SchemaId, FieldId, 0, conflict-kind rank)`. There is no
+source facet or new kind. Existing positional conflicts remain unchanged.
+
+For the same target let A and B denote distinct inert bodies, and – no
+source. The numbers are typed Number values.
+
+| Base | Left | Right | Required result |
+| --- | --- | --- | --- |
+| (10, A) | (10, –) | (10, A) | (10, –) |
+| (10, A) | (10, B) | (10, B) | (10, B) |
+| absent | (10, A) | (10, B) | 0 `concurrent_addition` |
+| (10, A) | absent | (10, –) | 1 `delete_modify` |
+| (10, A) | (10, B) | (55, –) | 2 `concurrent_change`, never (55, B) |
+| (10, –) | (10, A) | (10, B) | 2 `concurrent_change` |
+
+Deleting the entity against a source-only edit gives one entity `subject`
+`delete_modify`. Unequal concurrent entity additions differing only in source
+give one `subject` `concurrent_addition`. Carry complete entity facts with
+all sources in FieldId order and suppress child conflicts. Moving the entity
+to another schema against a source edit conflicts on the old qualified cell
+as deletion versus modification. Never transfer its source to a namesake.
+
+Resolution must bind to the exact current conflict and select a complete
+observed outcome, including absence where applicable. Selecting the right
+side of the 55 example yields unmarked 55. Reject stale choices and attempts
+to splice components. A separate manual replacement follows ordinary edit
+rules and clears the source. Recheck authorization and finalize the whole
+candidate, including schema membership, source eligibility, validation,
+calculation and delta. If a field deletion or conversion would strand a
+selected source, refuse publication without dropping or reattaching it.
+Finalization failure creates no new conflict kind. Apply the
+[disclosure boundary](../decisions/ADR-0051-retained-excel-source-evidence.md#disclosure-boundary)
+to conflicts and resolution previews. No resolver API is defined here.

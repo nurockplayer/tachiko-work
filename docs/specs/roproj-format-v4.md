@@ -218,6 +218,8 @@ unit. A source-only change is observable. Take a one-sided change intact.
 Identical outcomes coalesce. Divergent changes conflict, including deletion
 versus modification. Merge unrelated cells independently. Never attach one
 side's source to the other side's replacement.
+See [ADR-0051](../decisions/ADR-0051-retained-excel-source-evidence.md)
+for the logical v2 evidence and review disclosure rules.
 
 ### Client projection and qualification
 
