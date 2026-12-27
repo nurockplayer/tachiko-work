@@ -3526,3 +3526,143 @@ fn invalid_st_xstring_cannot_hide_in_formula_caches_or_capacity_errors() {
     assert!(error.contains("!A2"), "{error}");
     assert!(error.contains("Invalid ST_Xstring Text"), "{error}");
 }
+
+#[test]
+fn kept_power_quotes_the_original_defined_name() {
+    let bytes = reviewed_names_fixture(
+        &[
+            ("Data", b"Service,Subtotal,Tax\nSupport,200,100\n"),
+            ("Rates", b"Rate plan,Value\nStandard,10\n"),
+        ],
+        &[(0, 0, 2, "TaxRate^2")],
+        r#"<definedName name="TaxRate">Rates!$B$2</definedName>"#,
+    );
+    let source = import_xlsx(&bytes).unwrap();
+    let (runtime, imported) = import_workbook(
+        &source,
+        &corpus23_selection(),
+        "00000000-0000-4000-8000-000000001418",
+    )
+    .unwrap();
+    for ledger in [&source.ledger, &imported.ledger] {
+        let kept: Vec<_> = ledger
+            .iter()
+            .filter(|f| f.code == "unsupported_formula_kept_value")
+            .collect();
+        assert_eq!(kept.len(), 1, "{ledger:?}");
+        assert_eq!(kept[0].location, "Data!C2");
+        assert!(
+            !kept[0].blocking && kept[0].message.contains("=TaxRate^2;"),
+            "{kept:?}"
+        );
+    }
+    let out = runtime
+        .export_workbook("resident/0", &imported.metadata)
+        .unwrap();
+    assert_eq!(out.sheets[0].rows[0][2].formula, None);
+    assert_eq!(
+        out.sheets[0].rows[0][2].value,
+        SourceValue::Number { value: 100.0 }
+    );
+}
+
+const UNRESOLVED_RATES: [&str; 2] = ["10", "OFFSET(Rates!$B$2,0,0)"];
+const NAMED_OPERATOR_ID: &str = "00000000-0000-4000-8000-000000001418";
+
+fn named_operator_book(target: &str, formula: &str, kind: &str, cache: &str) -> SourceWorkbook {
+    let bytes = reviewed_names_fixture(
+        &[
+            ("Data", b"Service,Subtotal,Tax\nSupport,200,100\n"),
+            ("Rates", b"Rate plan,Value\nStandard,10\n"),
+        ],
+        &[(0, 0, 2, formula)],
+        &format!(r#"<definedName name="TaxRate">{target}</definedName>"#),
+    );
+    let bytes = mutate(&bytes, "xl/worksheets/sheet1.xml", |xml| {
+        let original = r#"t="n"><f>"#;
+        assert!(
+            xml.contains(original) && xml.contains("<v>100</v>"),
+            "{xml}"
+        );
+        xml.replace(original, &format!(r#"t="{kind}"><f>"#))
+            .replace("<v>100</v>", cache)
+    });
+    import_xlsx(&bytes).unwrap()
+}
+
+#[test]
+fn unresolved_name_operators_keep_typed_results() {
+    for target in UNRESOLVED_RATES {
+        for (formula, kind, cache, field, expected) in [
+            (
+                "TaxRate^2",
+                "n",
+                "<v>100</v>",
+                ImportFieldType::Number,
+                SourceValue::Number { value: 100.0 },
+            ),
+            (
+                "A2&TaxRate",
+                "str",
+                "<v>Support10</v>",
+                ImportFieldType::Text,
+                SourceValue::Text {
+                    value: "Support10".into(),
+                },
+            ),
+        ] {
+            let source = named_operator_book(target, formula, kind, cache);
+            let mut selection = corpus23_selection();
+            selection.column_types[0][2] = field;
+            let (runtime, imported) =
+                import_workbook(&source, &selection, NAMED_OPERATOR_ID).unwrap();
+            for ledger in [&source.ledger, &imported.ledger] {
+                let findings: Vec<_> = ledger.iter().filter(|f| f.location == "Data!C2").collect();
+                assert_eq!(findings.len(), 1, "{ledger:?}");
+                let finding = findings[0];
+                assert_eq!(finding.code, "unsupported_formula_kept_value");
+                assert_eq!(finding.category, FidelityCategory::LossyOnExport);
+                assert!(!finding.blocking);
+                assert!(finding.message.contains(&format!("={formula};")));
+                assert!(finding.message.contains("will not recalculate"));
+                assert!(finding.message.contains("export writes the value"));
+            }
+            let out = runtime
+                .export_workbook("resident/0", &imported.metadata)
+                .unwrap();
+            for book in [&source, &out] {
+                let cell = &book.sheets[0].rows[0][2];
+                assert_eq!(cell.value, expected);
+                assert_eq!(cell.formula, None);
+            }
+        }
+    }
+}
+
+#[test]
+fn unresolved_name_operators_require_usable_results() {
+    for target in UNRESOLVED_RATES {
+        for (formula, kind) in [("TaxRate^2", "n"), ("A2&TaxRate", "str")] {
+            for (carrier, cache) in [(kind, ""), (kind, "<v/>"), ("e", "<v>#VALUE!</v>")] {
+                let source = named_operator_book(target, formula, carrier, cache);
+                let findings: Vec<_> = source
+                    .ledger
+                    .iter()
+                    .filter(|f| f.location == "Data!C2")
+                    .map(|f| (f.code.as_str(), f.blocking))
+                    .collect();
+                let refusal = ("unsupported_formula_function", true);
+                if carrier == "e" {
+                    assert_eq!(findings, [("formula_cache_ignored", false), refusal]);
+                } else {
+                    assert_eq!(findings, [refusal]);
+                }
+                let mut selection = corpus23_selection();
+                if kind == "str" {
+                    selection.column_types[0][2] = ImportFieldType::Text;
+                }
+                assert!(import_workbook(&source, &selection, NAMED_OPERATOR_ID).is_err());
+            }
+        }
+    }
+}

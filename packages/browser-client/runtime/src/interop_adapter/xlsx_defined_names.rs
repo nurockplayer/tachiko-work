@@ -5,6 +5,7 @@ use crate::interop_document::quoted_sheet_name;
 use super::{
     FidelityCategory, FidelityFinding, SourceCell, SourceSheet, SourceValue, Xml, column_name,
     coordinate, finding, is_decimal, refuse_foreign_aggregates,
+    xlsx_cells::{keep_serial_dates, keep_unsupported_operators, unsupported_operator},
 };
 
 type NameKey = (Option<usize>, String);
@@ -40,6 +41,7 @@ impl DefinedNames {
         mut self,
         sheets: &mut [SourceSheet],
         ledger: &mut Vec<FidelityFinding>,
+        serial_dates: Vec<super::xlsx_cells::SerialDate>,
     ) {
         if !self.definitions.is_empty() {
             self.sheet_scopes = sheets
@@ -66,6 +68,8 @@ impl DefinedNames {
                 )
             }));
         }
+        keep_unsupported_operators(sheets, ledger);
+        keep_serial_dates(sheets, ledger, serial_dates);
         refuse_foreign_aggregates(sheets, ledger);
     }
 
@@ -188,7 +192,13 @@ fn resolve_cell(
     location: impl FnOnce() -> String,
 ) -> Option<FidelityFinding> {
     let source = cell.formula.as_deref()?;
-    match resolve_formula(source, sheet, names) {
+    let resolved = resolve_formula(source, sheet, names);
+    // Keep the original expression for cache admission even if a name failed.
+    // Percent refusals on names retain their own finding.
+    if unsupported_operator(source, resolved.is_ok()) {
+        return None;
+    }
+    match resolved {
         Ok(formula) => {
             cell.formula = Some(formula);
             None
@@ -271,7 +281,7 @@ fn percent_applies(rest: &str) -> bool {
     rest.trim_start().starts_with('%')
 }
 
-fn token_length(source: &str) -> usize {
+pub(super) fn token_length(source: &str) -> usize {
     let first = source.chars().next().expect("source has a token");
     let mut cursor = 0;
     if first == '\'' && quoted_sheet_name(source, &mut cursor).is_ok() {

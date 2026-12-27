@@ -9,19 +9,204 @@ use tachiko_workspace_engine::FieldType;
 use super::{
     CellStyle, FidelityCategory, FidelityFinding, InteropError, MAIN, NativeTablesCheck,
     NumberFormatKind, OutputProfile, REL, Result, SourceCell, SourceSheet, SourceValue,
-    SourceWorkbook, Xml, cell_reference, column_name, escape, escape_xstring, fail, finding,
-    future_ooxml_formula, grid_visibility, is_general_format, keep_cached_value, lookup_call,
-    named_call, native_tables_compatibility, output_style, same_plain_tree, top_level_colon,
-    unsupported_formula_function, worksheet_path, xml_part,
+    SourceWorkbook, Xml, cell_reference, checked_number_format, column_name, escape,
+    escape_xstring, fail, finding, future_ooxml_formula, grid_visibility, is_general_format,
+    keep_cached_value, lookup_call, named_call, native_tables_compatibility, output_style,
+    same_plain_tree, top_level_colon, unsupported_formula_function, worksheet_path, xml_part,
 };
-use crate::interop_document::{qualified_a1_range, vertical_a1_range};
+use crate::interop_document::{
+    formula_string_length, qualified_a1_range, quoted_sheet_name, vertical_a1_range,
+};
 
-fn external_reference(formula: &str) -> bool {
-    formula.contains('[') && !local_table_sum(formula)
+fn external_or_dde(formula: &str) -> bool {
+    contains_dde(formula) || (!local_table_sum(formula) && external_reference(formula))
 }
 
-fn formula_needs_cache(raw: &str, source: &str) -> bool {
-    local_table_sum(raw) || unsupported_formula_function(source, true)
+pub(super) fn contains_dde(formula: &str) -> bool {
+    formula
+        .as_bytes()
+        .windows(4)
+        .any(|part| part.eq_ignore_ascii_case(b"DDE("))
+}
+
+pub(super) fn external_reference(formula: &str) -> bool {
+    formula.contains('[') && bracket_outside_text(formula)
+}
+
+/// Only text literals can hide a bracket. A quoted sheet name can contain a
+/// double quote, so consume it as one reference and check the path itself.
+fn bracket_outside_text(mut formula: &str) -> bool {
+    while let Some(index) = formula.find(['[', '\'', '"']) {
+        formula = &formula[index..];
+        let mut cursor = 0;
+        match formula.as_bytes()[0] {
+            b'"' => {
+                let Some(length) = formula_string_length(formula) else {
+                    return true;
+                };
+                cursor = length;
+            }
+            b'\'' => {
+                if !quoted_sheet_name(formula, &mut cursor).is_ok_and(|name| !name.contains('[')) {
+                    return true;
+                }
+            }
+            _ => return true,
+        }
+        formula = &formula[cursor..];
+    }
+    false
+}
+
+/// Only live formulas need function-name normalization. Keep the source
+/// spelling through defined-name validation for operator disclosures.
+pub(super) fn import_formula(raw: &str) -> String {
+    if unsupported_operator(raw, true) {
+        raw.to_owned()
+    } else {
+        future_ooxml_formula(raw, false)
+    }
+}
+
+pub(super) struct SerialDate {
+    sheet: usize,
+    row: usize,
+    column: usize,
+    original: String,
+}
+
+pub(super) struct FormulaInspection {
+    lookup_metadata: bool,
+    pub(super) serial_dates: Vec<SerialDate>,
+}
+
+impl FormulaInspection {
+    pub(super) fn new(lookup_metadata: bool) -> Self {
+        Self {
+            lookup_metadata,
+            serial_dates: Vec::new(),
+        }
+    }
+
+    pub(super) fn inspect(
+        &mut self,
+        cell: &Xml,
+        source: &mut SourceCell,
+        (location, sheet, row, column): (&str, usize, usize, usize),
+        ledger: &mut Vec<FidelityFinding>,
+    ) -> bool {
+        let used = inspect_formula(cell, source, location, ledger, self.lookup_metadata);
+        if source.formula.is_some() && calculated_date_value(cell, source) {
+            self.serial_dates.push(SerialDate {
+                sheet,
+                row,
+                column,
+                original: cell.child("f").expect("inspected formula").text.to_string(),
+            });
+        }
+        used
+    }
+}
+
+/// Defer serial dates until sheet bounds, headers and defined names are known.
+pub(super) fn keep_serial_dates(
+    sheets: &mut [SourceSheet],
+    ledger: &mut Vec<FidelityFinding>,
+    dates: Vec<SerialDate>,
+) {
+    if dates.is_empty() {
+        return;
+    }
+    let inspection = crate::interop_document::serial_dates::Inspection::new(sheets);
+    for SerialDate {
+        sheet: index,
+        row,
+        column,
+        original,
+    } in dates
+    {
+        let sheet = &sheets[index];
+        let Some(data_row) = data_row(sheet, row) else {
+            continue;
+        };
+        let Some(formula) = sheet.rows[data_row][column].formula.as_deref() else {
+            continue;
+        };
+        if inspection.needs_cache(formula, sheets, index, data_row) {
+            let location = format!("{}!{}{}", sheet.name, column_name(column), row + 1);
+            let cell = &mut sheets[index].rows[data_row][column];
+            cell.formula = Some(original);
+            keep_cached_value(&mut cell.value, &mut cell.formula, &location, ledger, None);
+        }
+    }
+}
+
+fn data_row(sheet: &SourceSheet, row: usize) -> Option<usize> {
+    row.checked_sub(sheet.layout.rows_above_header as usize + usize::from(sheet.has_header))
+        .filter(|&index| index < sheet.rows.len())
+}
+
+/// Keeps Excel's value for formulas whose operators the grammar cannot read.
+/// Runs after defined names resolve, which report their own percent refusals.
+pub(super) fn keep_unsupported_operators(
+    sheets: &mut [SourceSheet],
+    ledger: &mut Vec<FidelityFinding>,
+) {
+    for sheet in sheets {
+        let first_row = sheet.layout.rows_above_header as usize + usize::from(sheet.has_header) + 1;
+        for (row, cells) in sheet.rows.iter_mut().enumerate() {
+            let unsupported = cells.iter_mut().enumerate().filter(|(_, cell)| {
+                cell.formula
+                    .as_deref()
+                    .is_some_and(|formula| unsupported_operator(formula, true))
+            });
+            for (column, cell) in unsupported {
+                let location = format!("{}!{}{}", sheet.name, column_name(column), first_row + row);
+                keep_cached_value(&mut cell.value, &mut cell.formula, &location, ledger, None);
+            }
+        }
+    }
+}
+
+/// Whether the formula uses `&`, `^` or a percent sign the grammar cannot read.
+/// Quoted text and sheet names are skipped.
+pub(super) fn unsupported_operator(source: &str, check_percent: bool) -> bool {
+    let mut quoted = None;
+    source.char_indices().any(|(index, character)| {
+        if let Some(open) = quoted {
+            quoted = (character != open).then_some(open);
+            return false;
+        }
+        match character {
+            '\'' | '"' => quoted = Some(character),
+            '&' | '^' => return true,
+            '%' if check_percent => return !ends_with_number(&source[..index]),
+            _ => {}
+        }
+        false
+    })
+}
+
+/// `5%` is a literal the grammar reads; `A2%` and `(A2)%` are not.
+fn ends_with_number(source: &str) -> bool {
+    let operand = source
+        .rsplit(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.' | '$')))
+        .next()
+        .unwrap_or_default();
+    operand.starts_with(|c: char| c == '.' || c.is_ascii_digit())
+}
+
+/// Whether Excel calculated a value for a date-formatted cell. Tachiko does not
+/// calculate dates, so the value is kept.
+fn calculated_date(cell: &Xml, format: NumberFormatKind) -> bool {
+    format == NumberFormatKind::Date
+        && cell.attr("t") != Some("d")
+        && cell.child("v").is_some_and(|value| !value.text.is_empty())
+}
+
+fn calculated_date_value(cell: &Xml, source: &SourceCell) -> bool {
+    !matches!(source.value, SourceValue::Empty)
+        && checked_number_format(&source.style).is_ok_and(|format| calculated_date(cell, format))
 }
 
 // A simple local table column can be retained as a cache without executing the formula.
@@ -49,18 +234,12 @@ fn formula_format_supported(format: NumberFormatKind, date_cache: bool) -> bool 
 }
 
 pub(super) fn source_formula_format_supported(cell: &Xml, format: NumberFormatKind) -> bool {
-    let date_cache = cell.attr("t") == Some("d")
-        || format == NumberFormatKind::Date
-            && matches!(cell.attr("t"), None | Some("n"))
-            && cell.child("v").is_some_and(|value| !value.text.is_empty())
-            && cell
-                .child("f")
-                .is_some_and(|formula| named_call(&formula.text, "DATE").is_some());
+    let date_cache = cell.attr("t") == Some("d") || calculated_date(cell, format);
     formula_format_supported(format, date_cache)
 }
 
 /// Inspect the formula element and report whether it used the mapped array metadata.
-pub(super) fn inspect_formula(
+fn inspect_formula(
     cell: &Xml,
     source: &mut SourceCell,
     location: &str,
@@ -93,13 +272,7 @@ pub(super) fn inspect_formula(
             "TRUE()/FALSE() converted to Boolean",
             false,
         ));
-    } else if external_reference(&formula.text)
-        || formula
-            .text
-            .as_bytes()
-            .windows(4)
-            .any(|part| part.eq_ignore_ascii_case(b"DDE("))
-    {
+    } else if external_or_dde(&formula.text) {
         ledger.push(finding(
             FidelityCategory::UnsupportedSafeDisabled,
             "external_or_dde_formula",
@@ -108,10 +281,9 @@ pub(super) fn inspect_formula(
             true,
         ));
         source.value = SourceValue::Empty;
-    } else if formula_needs_cache(
-        &formula.text,
-        source.formula.as_deref().unwrap_or(&formula.text),
-    ) {
+    } else if local_table_sum(&formula.text)
+        || unsupported_formula_function(source.formula.as_deref().unwrap_or(&formula.text), true)
+    {
         keep_cached_value(
             &mut source.value,
             &mut source.formula,

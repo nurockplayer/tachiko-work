@@ -440,7 +440,15 @@ pub(super) fn import_positional_aggregate(
         crate::interop_adapter::positional_range_argument(argument, current, geometry.sources)
             .ok_or_else(|| tracker_error("aggregate requires a supported vertical data range"))?;
     let source = &geometry.sources[current];
-    let sheet = &geometry.metadata.sheets[current];
+    if matches!(geometry.phase, super::A1Phase::Inspect { .. }) {
+        let address = format!("sheet_{}.column_{}", current + 1, column + 1);
+        return Ok(positional_aggregate_source(
+            &address,
+            aggregate,
+            (first, last),
+        ));
+    }
+    let sheet = &geometry.phase.metadata()?.sheets[current];
     let schema = &document.schemas[sheet.schema_id.as_str()];
     let field = &schema.fields[sheet.columns[column].field_id.as_str()];
     // The import ordering pass only needs dependencies that are themselves formulas.

@@ -94,7 +94,7 @@ pub(super) fn import_lookup_range(
     }
     geometry.conditional_span = Some(span);
     let source = &geometry.sources[sheet];
-    let sheet = &geometry.metadata.sheets[sheet];
+    let sheet = &geometry.phase.metadata()?.sheets[sheet];
     let schema = &document.schemas[sheet.schema_id.as_str()];
     let field = &schema.fields[sheet.columns[column].field_id.as_str()];
     for (row, cells) in sheet

@@ -4,6 +4,7 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- When importing XLSX, keep Excel’s cached results for unsupported concatenation, exponentiation, postfix percentages and date arithmetic. These cells export as values and do not recalculate (#1418).
 - Keep mixed XLSX imports within the reply limit when an Auto promotion finding would make the fallback too large (#1385).
 - Keep empty table totals consistent after XLSX recalculation (#1151).
 - Disclose in Prepare XLSX, in one finding, negative elapsed times that Excel

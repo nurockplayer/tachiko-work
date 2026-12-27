@@ -9,6 +9,7 @@ use crate::interop_adapter::xlsx_cells::CachedErrors;
 use crate::{capacity::SessionProfile, interop_number_format::negative_elapsed_findings};
 mod added_xlsx;
 mod formula_cells;
+pub(crate) mod serial_dates;
 mod source_cells;
 mod working_import;
 pub(crate) use formula_cells::render_expression;
@@ -2527,19 +2528,39 @@ pub(super) trait A1Geometry {
     }
 }
 
+/// Inspection has source coordinates only. Stable identities and selected
+/// column types become available when the user confirms the import.
+enum A1Phase<'a> {
+    Inspect {
+        sheet: usize,
+        row: usize,
+    },
+    Typed {
+        metadata: &'a InteropMetadata,
+        owner: &'a FieldRef,
+    },
+}
+
+impl A1Phase<'_> {
+    fn metadata(&self) -> Result<&InteropMetadata, DesignerError> {
+        match self {
+            Self::Typed { metadata, .. } => Ok(metadata),
+            Self::Inspect { .. } => Err(tracker_error("formula requires typed import metadata")),
+        }
+    }
+}
+
 struct ImportA1Geometry<'a> {
-    metadata: &'a InteropMetadata,
+    phase: A1Phase<'a>,
     sources: &'a [SourceSheet],
     numeric_columns: &'a [Vec<bool>],
-    owner: &'a FieldRef,
     /// The first conditional column's sheet and row span, for the same-rows rule.
     conditional_span: Option<(usize, usize, usize)>,
 }
 
 impl A1Geometry for ImportA1Geometry<'_> {
     fn sheet(&self, name: &str) -> Result<usize, DesignerError> {
-        self.metadata
-            .sheets
+        self.sources
             .iter()
             .position(|sheet| sheet.name.eq_ignore_ascii_case(name))
             .ok_or_else(|| tracker_error("formula worksheet name is unavailable"))
@@ -2562,7 +2583,21 @@ impl A1Geometry for ImportA1Geometry<'_> {
                 } else {
                     aggregate.suffix()
                 };
-                return column_source(suffix, column, sheet, self.metadata, document, references);
+                if matches!(self.phase, A1Phase::Inspect { .. }) {
+                    return Ok(format!(
+                        "[sheet_{}.column_{}:{suffix}]",
+                        sheet + 1,
+                        column + 1
+                    ));
+                }
+                return column_source(
+                    suffix,
+                    column,
+                    sheet,
+                    self.phase.metadata()?,
+                    document,
+                    references,
+                );
             }
         }
         formula_cells::import_positional_aggregate(
@@ -2598,7 +2633,14 @@ impl A1Geometry for ImportA1Geometry<'_> {
             ));
         }
         self.conditional_span = Some(span);
-        column_source("column", column, sheet, self.metadata, document, references)
+        column_source(
+            "column",
+            column,
+            sheet,
+            self.phase.metadata()?,
+            document,
+            references,
+        )
     }
     fn begin_conditional(&mut self) {
         self.conditional_span = None;
@@ -2610,48 +2652,7 @@ impl A1Geometry for ImportA1Geometry<'_> {
         document: &Document,
         references: &mut FormulaReferences,
     ) -> Result<String, DesignerError> {
-        let metadata = self.metadata;
-        let sources = self.sources;
-        let (column, sheet_row) = parse_a1_address(address)?;
-        let layout = &sources
-            .get(sheet_index)
-            .ok_or_else(|| tracker_error("formula worksheet is unavailable"))?
-            .layout;
-        if let Some(summary) = layout
-            .summary_row
-            .as_ref()
-            .filter(|summary| usize::try_from(summary.row).is_ok_and(|row| row == sheet_row + 1))
-        {
-            return column_source(
-                summary_cell_aggregate(summary, column)?.suffix(),
-                column,
-                sheet_index,
-                metadata,
-                document,
-                references,
-            );
-        }
-        let above = usize::try_from(layout.rows_above_header)
-            .map_err(|_| tracker_error("header offset exceeds the row bound"))?;
-        let row = sheet_row
-            .checked_sub(above + usize::from(metadata.sheets[sheet_index].has_header))
-            .ok_or_else(|| tracker_error("formula cannot bind a header or title cell"))?;
-        let reference = metadata_target(metadata, sheet_index, row, column)?;
-        // A row-relative reference to the owner's own row keeps Excel's
-        // fill-down meaning as a same-row Tachiko reference.
-        let same_row = reference.entity == self.owner.entity && !row_is_absolute(address);
-        // The shared binder checks numeric uses after translation, when it
-        // can distinguish an ISBLANK presence probe from a numeric operand.
-        declared_type(document, &reference)?;
-        let entity = &document.entities[&reference.entity];
-        let field = &document.schemas[&entity.schema].fields[&reference.field];
-        references.cells.insert(reference);
-        Ok(format!(
-            "[{}.{}{}]",
-            if same_row { "" } else { entity.key.as_str() },
-            if address.starts_with('$') { "$" } else { "" },
-            field.key.as_str()
-        ))
+        self.resolve_cell(sheet_index, address, document, references)
     }
 }
 
@@ -2673,10 +2674,9 @@ fn translate_a1(
     translate_a1_with(
         source.strip_prefix('=').unwrap_or(source),
         &mut ImportA1Geometry {
-            metadata,
+            phase: A1Phase::Typed { metadata, owner },
             sources,
             numeric_columns,
-            owner,
             conditional_span: None,
         },
         current_sheet,
