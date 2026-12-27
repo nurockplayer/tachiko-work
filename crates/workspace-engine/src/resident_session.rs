@@ -114,9 +114,7 @@ pub struct ResidentWorkspaceSession {
 }
 
 /// A validated open document whose derived state moves into its occurrence.
-///
-/// Owning the document keeps the calculation bound to the exact snapshot
-/// while the host checks its profile and chooses the occurrence scope.
+/// Ownership binds the calculation to the snapshot during host admission.
 pub struct ValidatedResidentDocument {
     document: Document,
     retained: ResidentDerivedState,
@@ -124,12 +122,13 @@ pub struct ValidatedResidentDocument {
 }
 
 impl ValidatedResidentDocument {
-    /// Validate with the same gates and diagnostic ordering as [`super::validate`].
-    ///
+    /// Validate a document for interactive editing.
     /// # Errors
-    ///
-    /// Returns the existing definition or semantic validation failure.
+    /// Refuses retained Excel sources until edits can invalidate them safely.
     pub fn new(document: Document) -> Result<Self, WorkspaceError> {
+        if !document.retained_excel_formulas.is_empty() {
+            return Err(WorkspaceError::UnsupportedRetainedExcel);
+        }
         super::validate_keyed_grouped_sum_definitions(&document)?;
         let (retained, calculation_work) = ResidentDerivedState::rebuild(&document);
         if !retained.report().is_valid() {
@@ -188,6 +187,12 @@ impl ResidentWorkspaceSession {
             measurements: ResidentRuntimeMeasurements::initial(calculation_work),
             preflight: OnceLock::from(preflight_succeeded),
         }
+    }
+
+    fn can_publish(&self, candidate: &Document) -> bool {
+        candidate.id == self.document.id
+            && self.document.retained_excel_formulas.is_empty()
+            && candidate.retained_excel_formulas.is_empty()
     }
 
     /// Return the current opaque semantic revision token.
@@ -1265,7 +1270,7 @@ where
         if expected_revision != &self.session.revision {
             return Err(SemanticPublicationError::Stale);
         }
-        if installation.candidate.id != self.session.document.id {
+        if !self.session.can_publish(&installation.candidate) {
             return Err(SemanticPublicationError::Conflict);
         }
         if installation.is_unchanged_from(&self.session.document) {
@@ -1316,8 +1321,7 @@ where
         (DocumentScopeId, &Document, SemanticRevision, Authorization),
         SemanticPublicationError,
     > {
-        // Any installation belongs to this one attempt: it is used or dropped,
-        // and never carried into a later compare-and-publish call.
+        // Installations belong to a single publication attempt.
         let prepared = self.prepared.take();
         self.projection_invalidation = None;
         if expected_document_scope != &self.session.document_scope {
@@ -1328,7 +1332,7 @@ where
         if expected_revision != &self.session.revision {
             return Err(SemanticPublicationError::Stale);
         }
-        if candidate.id != self.session.document.id {
+        if !self.session.can_publish(candidate) {
             return Err(SemanticPublicationError::Conflict);
         }
         if same_publication_document(candidate, &self.session.document) {
@@ -1341,11 +1345,7 @@ where
             .ok_or(SemanticPublicationError::Conflict)?;
         let resulting_revision = revision_for(next_generation);
         let (projection_invalidation, transition_work) = match prepared {
-            // The installation is exactly this publication: prepared by this
-            // occurrence, from the same base revision and for the same candidate
-            // document. Revisions repeat across sessions, so the occurrence is
-            // part of the identity. Installing its derived state gives what the
-            // unassisted path derives below, without deriving it twice.
+            // Match occurrence as well as revision and candidate before reusing derived state.
             Some(installation)
                 if installation.base_occurrence == self.session.occurrence.0
                     && installation.base_revision == *expected_revision

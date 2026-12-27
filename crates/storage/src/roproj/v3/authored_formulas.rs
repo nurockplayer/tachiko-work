@@ -6,19 +6,19 @@ use super::{Document, Entity, EntityId, FieldId, FormatError, Value, invalid_rep
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct AuthoredFormulaRecord {
-    entity: EntityId,
-    field: FieldId,
-    text: String,
+pub(super) struct FormulaRecord {
+    pub(super) entity: EntityId,
+    pub(super) field: FieldId,
+    pub(super) text: String,
 }
 
-pub(super) fn encode(document: &Document) -> Option<Vec<AuthoredFormulaRecord>> {
+pub(super) fn encode(document: &Document) -> Option<Vec<FormulaRecord>> {
     (!document.authored_formulas.is_empty()).then(|| {
         document
             .authored_formulas
             .iter()
             .flat_map(|(entity, formulas)| {
-                formulas.iter().map(|(field, text)| AuthoredFormulaRecord {
+                formulas.iter().map(|(field, text)| FormulaRecord {
                     entity: entity.clone(),
                     field: field.clone(),
                     text: text.clone(),
@@ -29,7 +29,7 @@ pub(super) fn encode(document: &Document) -> Option<Vec<AuthoredFormulaRecord>> 
 }
 
 pub(super) fn decode(
-    records: Option<Vec<AuthoredFormulaRecord>>,
+    records: Option<Vec<FormulaRecord>>,
     entities: &BTreeMap<EntityId, Entity>,
 ) -> Result<BTreeMap<EntityId, BTreeMap<FieldId, String>>, FormatError> {
     let mut formulas = BTreeMap::<_, BTreeMap<_, _>>::new();

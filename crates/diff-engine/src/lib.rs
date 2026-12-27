@@ -196,6 +196,8 @@ pub enum DiffError {
     UnsupportedRowRank,
     #[error("frozen v1 diff does not support Auto fields; use canonical delta v2")]
     UnsupportedAutoField,
+    #[error("semantic diff cannot represent retained Excel formulas")]
+    UnsupportedRetainedExcel,
     #[error("could not calculate the original document: {0}")]
     BeforeCalculation(#[source] CalculationError),
     #[error("could not calculate the changed document: {0}")]
@@ -431,6 +433,9 @@ fn push_changed_formula_impacts(
 /// Returns the first unsupported [`DiffError`] for the pair.
 pub fn require_diff_supported(before: &Document, after: &Document) -> Result<(), DiffError> {
     let either = |has: fn(&Document) -> bool| has(before) || has(after);
+    if either(|doc| !doc.retained_excel_formulas.is_empty()) {
+        return Err(DiffError::UnsupportedRetainedExcel);
+    }
     if either(Document::has_auto_fields) {
         return Err(DiffError::UnsupportedAutoField);
     }

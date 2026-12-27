@@ -77,7 +77,8 @@ fn presentation_uses_time(store: &PresentationStore) -> bool {
 /// Lowest project format that can preserve the document without presentation.
 #[must_use]
 pub fn document_version(document: &Document) -> u32 {
-    if !document.authored_formulas.is_empty()
+    if !document.retained_excel_formulas.is_empty()
+        || !document.authored_formulas.is_empty()
         || document_uses_time(document)
         || uses_v4_expressions(document)
     {
@@ -121,9 +122,9 @@ fn expression_uses_v4(expression: &Expression) -> bool {
 }
 pub(super) fn check_document_version(document: &Document, version: u32) -> Result<(), FormatError> {
     if version >= ROPROJ_V4_FORMAT_VERSION {
-        return Ok(());
+        return super::retained_excel::validate(document);
     }
-    crate::reject_authored_formulas(document)?;
+    crate::reject_formula_sources(document)?;
     if document_uses_time(document) {
         return Err(FormatError::UnsupportedTimeFormat);
     }

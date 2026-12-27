@@ -36,6 +36,7 @@ fn product_gap_document_without_formulas() -> Document {
         schemas: product_gap_schemas_without_formulas(),
         entities: product_gap_entities_without_formulas(),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }
@@ -254,6 +255,7 @@ fn date_document() -> Document {
             },
         )]),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

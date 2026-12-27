@@ -7085,9 +7085,9 @@ mod tests {
             schemas: BTreeMap::new(),
             entities: BTreeMap::new(),
             authored_formulas: BTreeMap::new(),
+            retained_excel_formulas: BTreeMap::new(),
             keyed_grouped_sum_definitions: BTreeMap::new(),
         };
-
         let error = lifecycle
             .entity_scope(&document, &EntityId::from("missing"))
             .unwrap_err();

@@ -88,6 +88,7 @@ fn document() -> Document {
         schemas: BTreeMap::from([(SchemaId::from("schema"), schema)]),
         entities: BTreeMap::from([(EntityId::from("row"), entity)]),
         authored_formulas: BTreeMap::new(),
+        retained_excel_formulas: BTreeMap::new(),
         keyed_grouped_sum_definitions: BTreeMap::new(),
     }
 }

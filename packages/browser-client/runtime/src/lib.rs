@@ -7910,15 +7910,15 @@ impl DesignerRuntime {
             display_name: Some(name.to_owned()),
             fields,
         };
-        let document = Document {
+        Ok(Document {
             id: document_id.into(),
             title: name.to_owned(),
             schemas: BTreeMap::from([(schema_id, schema)]),
             entities: BTreeMap::new(),
             authored_formulas: BTreeMap::new(),
+            retained_excel_formulas: BTreeMap::new(),
             keyed_grouped_sum_definitions: BTreeMap::new(),
-        };
-        Ok(document)
+        })
     }
 
     /// Create a small two-collection monthly budget for the bounded Driver slice.
