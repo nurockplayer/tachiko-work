@@ -126,3 +126,34 @@ fn unchanged_definition_map_is_revalidated_after_each_side_schema_edit() {
         ));
     }
 }
+
+#[test]
+fn retained_excel_structural_merge_stays_out_of_workspace_publication() {
+    let mut doc = document_with_keyed_sum();
+    let row = Entity {
+        id: "row".into(),
+        key: "row".into(),
+        schema: "orders".into(),
+        rank: None,
+        fields: BTreeMap::from([("quantity".into(), Value::Number(Number::new(42.0).unwrap()))]),
+    };
+    doc.entities.insert(row.id.clone(), row);
+    let mut marked = doc.clone();
+    marked
+        .retained_excel_formulas
+        .insert(FieldRef::new("row", "quantity"), "PRIVATE_BODY()".into());
+    assert!(matches!(
+        merge_v2(&doc, &marked, &doc),
+        MergeOutcomeV2::Merged(_)
+    ));
+    for (base, left, right) in [
+        (&marked, &doc, &doc),
+        (&doc, &marked, &doc),
+        (&doc, &doc, &marked),
+    ] {
+        assert!(matches!(
+            merge_documents_v2(SEMANTIC_CONFLICT_V2, base, left, right),
+            Err(WorkspaceError::UnsupportedRetainedExcel)
+        ));
+    }
+}

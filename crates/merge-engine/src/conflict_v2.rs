@@ -21,6 +21,7 @@ mod field_order_selection;
 mod field_subject;
 mod positional_order;
 mod profile_admission;
+mod retained_excel;
 mod selected_constraints;
 
 use display_name::add_name_conflicts;
@@ -192,6 +193,7 @@ pub enum MergeValueV2 {
     FieldType(FieldType),
     Required(bool),
     FieldValue(Value),
+    WithRetainedExcel(Box<retained_excel::CompleteFact>),
     Constraint(FieldConstraint),
     DisplayName(Option<String>),
     FieldOrder(Option<Vec<FieldId>>),
@@ -277,8 +279,8 @@ pub enum MergeOutcomeV2 {
 
 /// Reconcile model facts under the constraint-aware v2 conflict profile.
 ///
-/// This is model-level structural reconciliation. Workspace-engine owns input
-/// admission, complete candidate validation, projection, and canonical delta.
+/// Marked comparisons admit all three inputs before structural selection.
+/// Workspace-engine owns publication, candidate validation, projection, and delta.
 ///
 /// # Panics
 ///
@@ -706,17 +708,21 @@ fn add_entity_subject_conflicts(
             left.entities.get(id),
             right.entities.get(id),
         );
-        if subject_presence_conflicts(b, l, r) {
-            let subject =
-                |entity: &Entity| MergeValueV2::EntitySubject(EntitySubjectV2::from(entity));
+        if b.is_some() && l.is_some() && r.is_some() {
+            continue;
+        }
+        let b = b.map(|row| retained_excel::subject(base, row));
+        let l = l.map(|row| retained_excel::subject(left, row));
+        let r = r.map(|row| retained_excel::subject(right, row));
+        if subject_presence_conflicts(b.as_ref(), l.as_ref(), r.as_ref()) {
             conflicts.push(MergeConflictV2::new(
                 &base.id,
                 ConflictTarget::Entity(id.clone()),
                 ConflictFacetV2::Subject,
                 ConflictFactsV2 {
-                    base: b.map(subject),
-                    left: l.map(subject),
-                    right: r.map(subject),
+                    base: b,
+                    left: l,
+                    right: r,
                 },
             ));
         }

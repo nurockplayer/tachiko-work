@@ -44,19 +44,28 @@ pub(super) fn add_conflicts(
     let mut fields = conflicting_fields(documents, 0, &lookup_rows);
     fields.extend(conflicting_fields(documents, 1, &lookup_rows));
     for (field, schema) in fields {
-        let fact = |value: Option<&Value>| value.cloned().map(MergeValueV2::FieldValue).into();
+        let fact = |doc: &Document| {
+            if doc.retained_excel_formulas.contains_key(&field) {
+                super::retained_excel::stored(doc, &schema, &field).into()
+            } else {
+                value_at(doc, &field)
+                    .cloned()
+                    .map(MergeValueV2::FieldValue)
+                    .into()
+            }
+        };
         conflicts.push(MergeConflictV2 {
             document: base.id.clone(),
             target: ConflictTarget::StoredEntityField {
                 entity: field.entity.clone(),
-                schema,
+                schema: schema.clone(),
                 field: field.field.clone(),
             },
             facet: ConflictFacetV2::StoredValue,
             kind: ConflictKind::PositionalOrderChange,
-            base: fact(value_at(base, &field)),
-            left: fact(value_at(left, &field)),
-            right: fact(value_at(right, &field)),
+            base: fact(base),
+            left: fact(left),
+            right: fact(right),
         });
     }
 }
