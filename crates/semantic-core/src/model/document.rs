@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, btree_map::Entry};
 
 use serde::{Deserialize, Serialize};
 
-use super::{DocumentId, Entity, EntityId, FieldId, FieldRef, Schema, SchemaId};
+use super::{DocumentId, Entity, EntityId, FieldId, FieldRef, Schema, SchemaId, Value};
 use crate::{KeyedGroupedSumDefinition, KeyedGroupedSumDefinitionId};
 
-#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Document {
     pub id: DocumentId,
@@ -21,6 +21,29 @@ pub struct Document {
     #[serde(default)]
     pub keyed_grouped_sum_definitions:
         BTreeMap<KeyedGroupedSumDefinitionId, KeyedGroupedSumDefinition>,
+}
+
+impl std::fmt::Debug for Document {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("Document");
+        debug
+            .field("id", &self.id)
+            .field("title", &self.title)
+            .field("schemas", &self.schemas)
+            .field("entities", &self.entities)
+            .field("authored_formulas", &self.authored_formulas);
+        if self.retained_excel_formulas.is_empty() {
+            debug.field("retained_excel_formulas", &self.retained_excel_formulas);
+        } else {
+            debug.field("retained_excel_formulas", &"[redacted]");
+        }
+        debug
+            .field(
+                "keyed_grouped_sum_definitions",
+                &self.keyed_grouped_sum_definitions,
+            )
+            .finish()
+    }
 }
 
 impl Document {
@@ -57,6 +80,21 @@ impl Clone for Document {
 }
 
 impl Document {
+    /// Check the v4 retained-body and stored-scalar requirement. Full document
+    /// validation checks schema membership and the declared field type.
+    #[must_use]
+    pub fn retained_excel_sources_have_scalars(&self) -> bool {
+        self.retained_excel_formulas.iter().all(|(cell, text)| {
+            !text.is_empty()
+                && matches!(
+                    self.entities
+                        .get(&cell.entity)
+                        .and_then(|row| row.fields.get(&cell.field)),
+                    Some(Value::Number(_) | Value::Text(_) | Value::Boolean(_) | Value::Date(_))
+                )
+        })
+    }
+
     /// Return the editable A1 body, without its leading equals sign.
     #[must_use]
     pub fn authored_formula(&self, field: &FieldRef) -> Option<&str> {

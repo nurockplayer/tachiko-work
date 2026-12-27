@@ -1,6 +1,4 @@
-use super::{
-    BTreeMap, Document, FieldRef, FormatError, FormulaRecord, Value, invalid_representation,
-};
+use super::{BTreeMap, Document, FieldRef, FormatError, FormulaRecord, invalid_representation};
 
 pub(super) fn encode(document: &Document) -> Option<Vec<FormulaRecord>> {
     let sources = &document.retained_excel_formulas;
@@ -34,22 +32,10 @@ pub(super) fn decode(
 }
 
 pub(super) fn validate(document: &Document) -> Result<(), FormatError> {
-    // Full document validation checks the owning schema and declared type.
-    for (cell, text) in &document.retained_excel_formulas {
-        let value = document
-            .entities
-            .get(&cell.entity)
-            .and_then(|row| row.fields.get(&cell.field));
-        if text.is_empty()
-            || !matches!(
-                value,
-                Some(Value::Number(_) | Value::Text(_) | Value::Boolean(_) | Value::Date(_))
-            )
-        {
-            return invalid_representation(
-                "retained Excel source requires nonempty text and a stored scalar".into(),
-            );
-        }
+    if !document.retained_excel_sources_have_scalars() {
+        return invalid_representation(
+            "retained Excel source requires nonempty text and a stored scalar".into(),
+        );
     }
     Ok(())
 }
