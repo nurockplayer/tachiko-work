@@ -79,7 +79,7 @@ fn divergent_edits_do_not_splice_or_disclose_source_bodies() {
     let mut changed = row(None);
     changed
         .entities
-        .get_mut(&"row".into())
+        .get_mut("row")
         .unwrap()
         .fields
         .insert("amount".into(), Value::Number(Number::new(55.0).unwrap()));
