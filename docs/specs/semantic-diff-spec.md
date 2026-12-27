@@ -439,11 +439,21 @@ payload is the complete cell above. Equal states emit nothing.
 Emit one fact even if both components change. No independent source fact
 exists. Preserve identity by contract, DocumentId, target, kind and exact
 before/after facts. Sort by `(4, EntityId, SchemaId, FieldId, change rank)`
-in the existing Unicode scalar ID order. Schema reassignment clears the old
-target and creates the new one even for identical FieldId text. Entity
+in the existing Unicode scalar ID order. A continuing entity changing schema
+emits `entity_schema_changed`, clears the old qualified entries and creates
+the new ones even for identical FieldId text. Entity
 create/delete instead embeds all complete entries in FieldId order alongside
 key, schema and optional rank, suppressing child facts. Schema definitions
 never own cell sources. All other ranks and suppression rules stand.
+
+The [reassignment command](roproj-format-v4.md#capture-edits-and-history)
+must create unmarked entries. Moving `row_1` from `orders` to `archive`
+with the same `total` clears (10, A) under `orders` and creates unmarked
+10 under `archive`. Authorized Undo clears the archive entry and creates
+(10, A) under `orders`. Redo repeats the forward facts. Full and scoped
+comparison report the exact entries in each admitted snapshot, including a
+marked destination if present. Never infer command provenance, reject an
+inverse or manufacture source removal from the schema difference alone.
 
 Scoped comparison must include every differing owner, including source-only
 changes and both sides of membership changes. It must agree with full
@@ -470,8 +480,9 @@ A dash means a present unmarked value's absent source.
 | (10, A) | delete row | one complete entity deletion, removed |
 
 Manual 10 → 55 → 10 stays unmarked after the first write. Copying the
-scalar never transfers A. Inserting a different row, moving or filtering
-preserves A on its original IDs. Failed or cancelled commands change neither
+scalar never transfers A. Inserting a different row, reordering within the
+schema or filtering preserves A on its original qualified target.
+Failed or cancelled commands change neither
 component. Recovery restores only the last confirmed pair, never a source
 matched by scalar equality. Undo and Redo restore complete revision state,
 including deleted rows and sources, without executing the body.

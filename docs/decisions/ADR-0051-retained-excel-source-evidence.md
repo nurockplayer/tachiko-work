@@ -71,11 +71,15 @@ includes every current source, including hidden cells, with no history.
 
 ### Required privacy walkthrough
 
-Replace a unique body `OLD_SENTINEL()` with `NEW_SENTINEL()`, then Undo.
-Ordinary authorized review reports changed in each direction. A reviewer
-limited to a different cell gets neither status nor body. A stale approval
-cannot select another edit with the same status. Inspect review payloads,
-parent facts as rendered, errors and logs for both sentinels and their
-derived identifiers or lengths. None may escape. A confirmed export after
-Undo contains only the old body of this pair. Redo invalidates that consent.
+Compare independent admitted snapshots of the same cell with scalar 10
+and respective bodies A (`OLD_SENTINEL()`) and B (`NEW_SENTINEL()`).
+Authorized review reports changed in either direction. A reviewer limited
+to a different cell gets neither status nor body. A stale approval cannot
+select another edit with the same status.
+
+Starting from A alone, type 10 over 10. Review reports removed. Authorized
+Undo restores A and reports added. A confirmed export after Undo contains
+only A of this pair. Redo removes A again and invalidates that consent.
 After clearing the cell, neither body may occur in any exported entry.
+Inspect review payloads, parent facts as rendered, errors and logs in both
+examples for either sentinel and derived identifiers or lengths. None may escape.

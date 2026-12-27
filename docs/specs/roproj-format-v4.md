@@ -207,11 +207,17 @@ This leaves [#1425 on HOLD](https://github.com/nurockplayer/tachiko-work/pull/14
 
 | Event | Required state in the resulting revision |
 | --- | --- |
-| Sort, filter, hide, insert, reorder, move or edit unrelated cells | Keep the same surviving ID pairs and exact bodies. Never rebase historical addresses. |
+| Sort, filter, hide, insert, reorder, move or edit unrelated cells while preserving (EntityId, SchemaId, FieldId) | Keep surviving sources and exact bodies. Never rebase historical addresses. |
+| Reassign an entity to another schema | Atomically remove all former sources. Delete the old qualified entries and create the new entries unmarked, even for identical FieldId and scalar. |
 | Commit a replacement, paste, clear, target field conversion or deletion of a cell, row, field or sheet | Remove affected records atomically with the command, even for equal-value writes. Copying a scalar confers no source on the destination. |
 | Cancelled or failed command | Leave scalar and source unchanged. |
-| Undo or Redo | Restore exactly the selected revision's scalars and sources. |
+| Authorized Undo or Redo | Restore the selected revision's exact schema membership, scalars and sources, including across reassignment. |
 | Recovery after lost confirmation | Load only the last confirmed state. |
+
+Validate reassignment when applying the command. Reject implicit carryover
+even though the manifest pair alone cannot show a schema change. The storage
+encoding is unchanged. Independently admitted snapshots establish state only.
+Do not infer a reassignment command or strip a restored source from them.
 
 Diff and three-way merge treat a cell's scalar and optional source as one
 unit. A source-only change is observable. Take a one-sided change intact.

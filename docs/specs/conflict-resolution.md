@@ -574,9 +574,19 @@ source. The numbers are typed Number values.
 Deleting the entity against a source-only edit gives one entity `subject`
 `delete_modify`. Unequal concurrent entity additions differing only in source
 give one `subject` `concurrent_addition`. Carry complete entity facts with
-all sources in FieldId order and suppress child conflicts. Moving the entity
-to another schema against a source edit conflicts on the old qualified cell
-as deletion versus modification. Never transfer its source to a namesake.
+all sources in FieldId order and suppress child conflicts.
+
+Validate [reassignment commands](roproj-format-v4.md#capture-edits-and-history)
+before admitting their results. Merge compares complete snapshots without
+inferring commands. For `row_1.total` at (10, A) in `orders`, a left
+reassignment to `archive` with unchanged right takes the left schema, old
+cell deletion and unmarked 10 intact. If right instead changes A to B in
+`orders`, emit `delete_modify` on the old qualified cell. Never attach B to
+the archive entry. Equal moves coalesce. Moves to different schemas conflict
+on the entity's `schema` facet. For a one-sided authorized Undo from the
+archive state, take the restored (10, A) in `orders` intact. A marked
+destination in an independently admitted side is compared as supplied,
+never rejected or stripped solely because schema membership differs.
 
 Resolution must bind to the exact current conflict and select a complete
 observed outcome, including absence where applicable. Selecting the right
