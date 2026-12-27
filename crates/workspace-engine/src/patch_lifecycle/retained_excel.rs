@@ -3,10 +3,11 @@
 use std::collections::BTreeSet;
 
 use super::{
-    AssociatedWriteRequirement, DisclosureRequirement, Document, EvaluatedPatch, EvidenceProfile,
-    ExecutionReceiptV2, FieldEditPlanning, FieldRef, PatchEvidence, PatchLifecycle,
-    PatchLifecycleError, ProposalRecord, SemanticCommand, SemanticPatch, SemanticScope,
-    TrustedInstant, V2ReceiptEvidence, Value, WorkspaceError, authored_formula,
+    AssociatedWriteRequirement, AuthorizationAction, DisclosureRequirement, Document,
+    EvaluatedPatch, EvidenceProfile, ExecutionReceiptV2, FieldEditPlanning, FieldRef,
+    PatchEvidence, PatchLifecycle, PatchLifecycleError, ProposalRecord, SemanticCommand,
+    SemanticPatch, SemanticScope, TrustedInstant, V2ReceiptEvidence, Value, WorkspaceError,
+    authored_formula,
 };
 use crate::{apply_field_value_candidate_with_planning, unset_field_candidate_in_place};
 
@@ -97,6 +98,31 @@ impl PatchLifecycle {
             self.plan_commands(&unmarked, body)?;
         }
         Ok(planned)
+    }
+
+    /// Refuse a failed plan whose reason the originator may not read.
+    ///
+    /// A marked document can fail where an unmarked one goes on to the grant
+    /// check. Make that check here, so a missing grant is reported alike.
+    pub(super) fn undisclosed_plan_failure(
+        &self,
+        document: &Document,
+        record: &ProposalRecord,
+        now: TrustedInstant,
+    ) -> PatchLifecycleError {
+        if document.retained_excel_formulas.is_empty() {
+            return PatchLifecycleError::DisclosureDenied;
+        }
+        let mut unmarked = document.clone();
+        unmarked.retained_excel_formulas.clear();
+        self.plan_commands(&unmarked, record.patch.exact_change.body())
+            .ok()
+            .and_then(|(_, writes)| {
+                let action = AuthorizationAction::Propose;
+                self.authorize_mutation(&record.originator, action, &writes, now)
+                    .err()
+            })
+            .unwrap_or(PatchLifecycleError::DisclosureDenied)
     }
 
     /// Written cells whose source the originator has no Query to learn about.

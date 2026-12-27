@@ -2236,7 +2236,7 @@ impl PatchLifecycle {
                     .authorize_query(&record.originator, &conservative_disclosure, now)
                     .is_err()
                 {
-                    return Err(PatchLifecycleError::DisclosureDenied);
+                    return Err(self.undisclosed_plan_failure(document, &record, now));
                 }
                 return Err(PatchLifecycleError::CommandRejected {
                     source: Box::new(source),

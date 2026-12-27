@@ -344,3 +344,97 @@ fn direct_and_resident_paths_still_refuse_marked_documents() {
     assert_eq!(session.revision(), &r);
     assert_eq!(session.document().retained_excel_formulas.len(), 2);
 }
+
+fn headerless() -> SemanticCommand {
+    SemanticCommand::SetSchemaHeaderless {
+        schema: "weapons".into(),
+        headerless: true,
+    }
+}
+
+fn unmarked() -> Document {
+    let mut document = marked("PRIVATE_A()");
+    document.retained_excel_formulas.clear();
+    document
+}
+
+fn propose_with(
+    v2: bool,
+    grants: &[GrantRequirement],
+    document: &Document,
+    commands: &[SemanticCommand],
+) -> Result<ProposalId, PatchLifecycleError> {
+    let mut engine = lifecycle(v2);
+    if !grants.is_empty() {
+        grant(&mut engine, "restricted", "editor", grants.to_vec());
+    }
+    let body = SemanticPatchBody::atomic_batch(commands.to_vec()).unwrap();
+    propose_body(&mut engine, document, "edit", body)
+}
+
+#[test]
+fn a_denied_proposal_does_not_depend_on_hidden_sources() {
+    let schema = |id: &str| SemanticScope::Schema(id.into());
+    let mutation = OperationFamily::SchemaFieldMutation;
+    let propose = AuthorizationAction::Propose;
+    let restricted = [
+        vec![],
+        vec![write(
+            propose,
+            mutation,
+            MutationClass::Schema,
+            schema("items"),
+        )],
+        writes(propose).to_vec(),
+        vec![GrantRequirement::query(
+            mutation,
+            subject(schema("weapons")),
+        )],
+        vec![query(FAMILY)],
+    ];
+    let rank = SemanticCommand::SetEntityRank {
+        entity: "shop".into(),
+        rank: None,
+    };
+    let changed = SemanticCommand::set_field_value(cell("damage"), number(45.0));
+    let requests = [
+        vec![headerless()],
+        vec![rank],
+        vec![changed, headerless()],
+        vec![same_value(), headerless()],
+    ];
+    for v2 in [true, false] {
+        for grants in &restricted {
+            for commands in &requests {
+                let [with, without] = [marked("PRIVATE_A()"), unmarked()].map(|document| {
+                    let result = propose_with(v2, grants, &document, commands);
+                    format!("{:?}", result.unwrap_err())
+                });
+                assert_eq!(with, without, "v2={v2} {grants:?} {commands:?}");
+            }
+        }
+        assert!(matches!(
+            propose_with(v2, &[], &marked("PRIVATE_A()"), &[headerless()]),
+            Err(PatchLifecycleError::InsufficientCapability {
+                action: AuthorizationAction::Propose
+            })
+        ));
+    }
+}
+
+/// The unsupported-command guard wins over a sufficient Propose grant. This
+/// outcome still differs from an unmarked document; see #1440.
+#[test]
+fn an_authorized_unsupported_write_without_query_keeps_its_guard_and_unmarked_right() {
+    let grants = [write(
+        AuthorizationAction::Propose,
+        OperationFamily::SchemaFieldMutation,
+        MutationClass::Schema,
+        SemanticScope::Schema("weapons".into()),
+    )];
+    propose_with(true, &grants, &unmarked(), &[headerless()]).unwrap();
+    assert!(matches!(
+        propose_with(true, &grants, &marked("PRIVATE_A()"), &[headerless()]),
+        Err(PatchLifecycleError::DisclosureDenied)
+    ));
+}
