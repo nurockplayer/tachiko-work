@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::{
     AssociatedWriteRequirement, AuthorizationAction, DisclosureRequirement, Document,
-    EvaluatedPatch, EvidenceProfile, ExecutionReceiptV2, FieldEditPlanning, FieldRef,
+    EvaluatedPatch, EvidenceProfile, ExecutionReceiptV2, FieldEditPlanning, FieldRef, GrantId,
     PatchEvidence, PatchLifecycle, PatchLifecycleError, ProposalRecord, SemanticCommand,
     SemanticPatch, SemanticScope, TrustedInstant, V2ReceiptEvidence, Value, WorkspaceError,
     authored_formula,
@@ -61,17 +61,46 @@ impl PatchLifecycle {
         candidate: &mut Document,
         commands: &[SemanticCommand],
     ) -> Result<(), WorkspaceError> {
-        let supported = self.evidence_profile == EvidenceProfile::V2
+        if !base.retained_excel_formulas.is_empty() && !self.supports_sources(commands) {
+            return Err(WorkspaceError::UnsupportedRetainedExcel);
+        }
+        authored_formula::finish_batch(base, candidate, commands)
+    }
+
+    /// Whether this request is allowed on a document with Excel sources.
+    fn supports_sources(&self, commands: &[SemanticCommand]) -> bool {
+        self.evidence_profile == EvidenceProfile::V2
             && commands.iter().all(|command| {
                 matches!(
                     command,
                     SemanticCommand::SetFieldValue { .. } | SemanticCommand::UnsetField { .. }
                 )
-            });
-        if !base.retained_excel_formulas.is_empty() && !supported {
-            return Err(WorkspaceError::UnsupportedRetainedExcel);
+            })
+    }
+
+    /// Prove the originator's Propose authority before issuing a proposal.
+    ///
+    /// Refusing a request only on a marked document would reveal that it has
+    /// sources. A request that marked documents do not support therefore needs
+    /// document-wide Query for each of its families on every document (#1438).
+    pub(super) fn authorize_proposal(
+        &self,
+        record: &ProposalRecord,
+        writes: &BTreeSet<AssociatedWriteRequirement>,
+        document_query: &BTreeSet<DisclosureRequirement>,
+        now: TrustedInstant,
+    ) -> Result<BTreeSet<GrantId>, PatchLifecycleError> {
+        let originator = &record.originator;
+        let action = AuthorizationAction::Propose;
+        let grants = self.authorize_mutation(originator, action, writes, now)?;
+        if !self.supports_sources(record.patch.exact_change.body().commands())
+            && self
+                .authorize_query(originator, document_query, now)
+                .is_err()
+        {
+            return Err(PatchLifecycleError::DisclosureDenied);
         }
-        authored_formula::finish_batch(base, candidate, commands)
+        Ok(grants)
     }
 
     /// Plan a new proposal without letting its acceptance reveal a source.
@@ -191,3 +220,6 @@ impl ExecutionReceiptV2 {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -794,8 +794,16 @@ allow iff:
   AND trusted authority derives associated operation-family + write-scope +
       mutation requirements under that policy
   AND live Propose Grants cover the complete requirement
+  AND if documents with retained Excel sources do not support the request,
+      live Query Grants cover the whole document for each of its families
   AND command/base are admissible under the Semantic API
 ```
+
+The Query condition is a narrow exception to blind Propose. It applies whether
+or not the document has such sources, so that a refusal cannot reveal them.
+[ADR-0051](../decisions/ADR-0051-retained-excel-source-evidence.md#disclosure-boundary)
+defines which requests it covers, under the Owner decision on
+[#1438](https://github.com/nurockplayer/tachiko-work/issues/1438#issuecomment-8168033665).
 
 On success, the trusted boundary records that selected effective policy version
 with the proposal provenance together with the Propose Grant references and
@@ -1104,7 +1112,7 @@ disclosure scope.
 
 1. Query-only principal cannot Propose, Approve, or Execute.
 2. Propose-only principal can issue an inert covered proposal but cannot
-   Execute.
+   Execute. Requests under the retained-source Query condition are refused.
 3. Preview evidence outside Query scope is denied or safely reduced.
 4. Fine-grained scope does not match a same-spelled subordinate ID in another
    DocumentId.

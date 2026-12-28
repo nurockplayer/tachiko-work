@@ -2247,10 +2247,10 @@ impl PatchLifecycle {
             disclosure_requirements: BTreeSet::new(),
             associated_write_requirements: writes,
         };
-        let propose_grants = self.authorize_mutation(
-            &record.originator,
-            AuthorizationAction::Propose,
+        let propose_grants = self.authorize_proposal(
+            &record,
             &provisional_footprint.associated_write_requirements,
+            &conservative_disclosure,
             now,
         )?;
         record.propose_grants = propose_grants;
@@ -7388,14 +7388,8 @@ mod tests {
     fn keyed_grouped_sum_delete_requires_structure_and_destructive_command_authority() {
         let document = keyed_grouped_sum_document();
         let (mut lifecycle, editor) = keyed_grouped_sum_lifecycle(&document);
-        let query = GrantRequirement::query(
-            OperationFamily::KeyedGroupedSumDefinition,
-            ScopedSemanticSubject::new(
-                DocumentScopeId::from("document-occurrence"),
-                document.id.clone(),
-                SemanticScope::Document,
-            ),
-        );
+        let query = keyed_grouped_sum_query_requirement(SemanticScope::Document);
+        let query = GrantRequirement::query(query.family, query.scope);
         lifecycle
             .provision_grant(Grant::new(
                 GrantId::from("structure-only"),
@@ -7554,16 +7548,20 @@ mod tests {
         };
 
         let (mut lifecycle, editor) = keyed_grouped_sum_lifecycle(&document);
+        let query = keyed_grouped_sum_query_requirement(SemanticScope::Document);
         lifecycle
             .provision_grant(Grant::new(
                 GrantId::from("structure-only"),
                 PrincipalId::from("authority"),
                 editor.clone(),
-                vec![keyed_grouped_sum_requirement(
-                    AuthorizationAction::Propose,
-                    MutationClass::Structure,
-                    &document,
-                )],
+                vec![
+                    GrantRequirement::query(query.family, query.scope),
+                    keyed_grouped_sum_requirement(
+                        AuthorizationAction::Propose,
+                        MutationClass::Structure,
+                        &document,
+                    ),
+                ],
                 None,
             ))
             .unwrap();
