@@ -627,18 +627,8 @@ fn duplicate_stale_and_missing_query_or_schema_authority_refuse_without_publicat
                 })
             ));
         } else {
-            let id = result.expect("covered Propose without Query issues an inert proposal");
-            assert!(matches!(
-                lifecycle.preview_v2(
-                    &scope(),
-                    &original,
-                    &rev("r1"),
-                    &id,
-                    &"editor".into(),
-                    TrustedInstant::new(10),
-                ),
-                Err(PatchLifecycleError::DisclosureDenied)
-            ));
+            assert!(matches!(result, Err(PatchLifecycleError::DisclosureDenied)));
+            assert!(lifecycle.proposal_history(&expected.into()).is_err());
         }
     }
     let host = Host::new(original.clone());

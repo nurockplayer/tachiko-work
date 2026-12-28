@@ -1201,7 +1201,7 @@ fn final_validation_failure_records_failure_without_publication() {
 #[test]
 fn validation_failure_details_require_independent_query_authority() {
     let document = game_balance_document("game", "Game");
-    let mut lifecycle = lifecycle();
+    let mut lifecycle = lifecycle().fork_for_v2_request();
     grant(
         &mut lifecycle,
         "agent-propose-without-query",
@@ -1258,7 +1258,7 @@ fn finalization_error_details_require_independent_query_authority() {
         "matches_for_sword".into(),
         Value::Formula(Expression::Reference(FieldRef::new("iron_sword", "dps"))),
     );
-    let mut lifecycle = lifecycle();
+    let mut lifecycle = lifecycle().fork_for_v2_request();
     grant(
         &mut lifecycle,
         "agent-repair-without-query",
@@ -1921,7 +1921,7 @@ fn unauthorized_failed_attempts_do_not_reserve_proposal_ids() {
 #[test]
 fn propose_only_authority_issues_inert_patch_but_reveals_no_preview() {
     let document = game_balance_document("game", "Game");
-    let mut lifecycle = lifecycle();
+    let mut lifecycle = lifecycle().fork_for_v2_request();
     grant(
         &mut lifecycle,
         "agent-propose-only",
@@ -1940,7 +1940,7 @@ fn propose_only_authority_issues_inert_patch_but_reveals_no_preview() {
     );
 
     let error = lifecycle
-        .preview(
+        .preview_v2(
             &document_scope_id(),
             &document,
             &revision("r1"),
@@ -1971,7 +1971,7 @@ fn intermediate_batch_reference_still_derives_disclosure_from_the_exact_command_
         weapon.key = id.into();
         document.entities.insert(weapon.id.clone(), weapon);
     }
-    let mut lifecycle = lifecycle();
+    let mut lifecycle = lifecycle().fork_for_v2_request();
     grant(
         &mut lifecycle,
         "agent-intermediate-reference",
@@ -2005,7 +2005,7 @@ fn intermediate_batch_reference_still_derives_disclosure_from_the_exact_command_
     );
 
     let error = lifecycle
-        .preview(
+        .preview_v2(
             &document_scope_id(),
             &document,
             &revision("r1"),
@@ -2044,6 +2044,12 @@ fn executor_without_query_publishes_but_receives_no_semantic_projection() {
             mutation_requirement(AuthorizationAction::Approve, MutationClass::Value),
         ],
     );
+    grant(
+        &mut lifecycle,
+        "proposal-read",
+        "agent",
+        vec![query_requirement()],
+    );
     let proposal = propose(
         &mut lifecycle,
         &document,
@@ -2051,6 +2057,9 @@ fn executor_without_query_publishes_but_receives_no_semantic_projection() {
         SemanticPatchBody::command(field_command("iron_sword", "damage", number(45.0))),
         "agent",
     );
+    lifecycle
+        .revoke_grant(&GrantId::from("proposal-read"))
+        .unwrap();
     let approval = preview_and_approve(
         &mut lifecycle,
         &document,
@@ -3543,6 +3552,12 @@ fn write_only_executor_cannot_observe_verification_failure() {
             mutation_requirement(AuthorizationAction::Approve, MutationClass::Value),
         ],
     );
+    grant(
+        &mut lifecycle,
+        "proposal-read",
+        "agent",
+        vec![query_requirement()],
+    );
     let proposal = propose(
         &mut lifecycle,
         &document,
@@ -3550,6 +3565,9 @@ fn write_only_executor_cannot_observe_verification_failure() {
         SemanticPatchBody::command(field_command("iron_sword", "damage", number(45.0))),
         "agent",
     );
+    lifecycle
+        .revoke_grant(&GrantId::from("proposal-read"))
+        .unwrap();
     let approval = preview_and_approve(
         &mut lifecycle,
         &document,
@@ -4156,7 +4174,16 @@ fn no_change_disclosure_requires_full_query_authority_at_guard_time_and_is_retry
         } else {
             regression_damage_body(true)
         };
+        grant(
+            &mut lifecycle,
+            "proposal-read",
+            "agent",
+            vec![query_requirement()],
+        );
         let proposal = propose(&mut lifecycle, &document, "hidden-net-zero", body, "agent");
+        lifecycle
+            .revoke_grant(&GrantId::from("proposal-read"))
+            .unwrap();
         let approval = preview_and_approve(
             &mut lifecycle,
             &document,

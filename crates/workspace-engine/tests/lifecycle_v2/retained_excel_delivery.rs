@@ -422,19 +422,83 @@ fn a_denied_proposal_does_not_depend_on_hidden_sources() {
     }
 }
 
-/// The unsupported-command guard wins over a sufficient Propose grant. This
-/// outcome still differs from an unmarked document; see #1440.
 #[test]
-fn an_authorized_unsupported_write_without_query_keeps_its_guard_and_unmarked_right() {
-    let grants = [write(
-        AuthorizationAction::Propose,
-        OperationFamily::SchemaFieldMutation,
-        MutationClass::Schema,
-        SemanticScope::Schema("weapons".into()),
-    )];
-    propose_with(true, &grants, &unmarked(), &[headerless()]).unwrap();
-    assert!(matches!(
-        propose_with(true, &grants, &marked("PRIVATE_A()"), &[headerless()]),
-        Err(PatchLifecycleError::DisclosureDenied)
-    ));
+fn unsupported_proposals_require_document_query_before_issuance() {
+    let schema = OperationFamily::SchemaFieldMutation;
+    let propose = AuthorizationAction::Propose;
+    let value = SemanticCommand::set_field_value(cell("damage"), number(45.0));
+    for v2 in [false, true] {
+        let mut requests = vec![vec![headerless()], vec![value.clone(), headerless()]];
+        if !v2 {
+            requests.push(vec![value.clone()]);
+        }
+        for commands in requests {
+            let mut rights = writes(propose).to_vec();
+            rights.push(write(
+                propose,
+                schema,
+                MutationClass::Schema,
+                SemanticScope::Document,
+            ));
+            let mut incomplete = vec![
+                vec![],
+                vec![GrantRequirement::query(
+                    schema,
+                    subject(SemanticScope::Schema("weapons".into())),
+                )],
+            ];
+            if commands.len() > 1 {
+                incomplete.extend([vec![query(FAMILY)], vec![query(schema)]]);
+            }
+            for document in [unmarked(), marked("PRIVATE_A()")] {
+                for queries in &incomplete {
+                    let mut engine = lifecycle(v2);
+                    let mut grants = rights.clone();
+                    grants.extend(queries.clone());
+                    grant(&mut engine, "restricted", "editor", grants);
+                    let body = SemanticPatchBody::atomic_batch(commands.clone()).unwrap();
+                    assert!(
+                        matches!(
+                            propose_body(&mut engine, &document, "edit", body.clone()),
+                            Err(PatchLifecycleError::DisclosureDenied)
+                        ),
+                        "v2={v2} {commands:?} {queries:?}"
+                    );
+                    assert!(engine.proposal_history(&"edit".into()).is_err());
+                    grant(
+                        &mut engine,
+                        "full",
+                        "editor",
+                        vec![query(FAMILY), query(schema)],
+                    );
+                    let retry = propose_body(&mut engine, &document, "edit", body);
+                    if document.retained_excel_formulas.is_empty() {
+                        retry.unwrap();
+                    } else {
+                        assert!(
+                            matches!(retry, Err(PatchLifecycleError::CommandRejected { source })
+                            if matches!(*source, WorkspaceError::UnsupportedRetainedExcel))
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn v2_cell_proposals_still_work_without_query() {
+    for document in [unmarked(), marked("PRIVATE_A()")] {
+        let commands = [
+            SemanticCommand::set_field_value(cell("damage"), number(45.0)),
+            SemanticCommand::UnsetField {
+                field: cell("price"),
+            },
+        ];
+        let grants = writes(AuthorizationAction::Propose);
+        for command in &commands {
+            propose_with(true, &grants, &document, std::slice::from_ref(command)).unwrap();
+        }
+        propose_with(true, &grants, &document, &commands).unwrap();
+    }
 }
