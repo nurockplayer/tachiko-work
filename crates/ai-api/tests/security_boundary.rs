@@ -482,7 +482,7 @@ fn human_session_principal_cannot_execute_through_the_ai_adapter() {
 #[test]
 fn unauthorized_reused_proposal_identity_does_not_disclose_registry_state() {
     let document = security_document("ordinary data");
-    let mut lifecycle = lifecycle();
+    let mut lifecycle = lifecycle().fork_for_v2_request();
     grant(
         &mut lifecycle,
         "agent-propose",

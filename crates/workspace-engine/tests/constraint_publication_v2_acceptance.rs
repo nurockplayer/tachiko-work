@@ -826,6 +826,21 @@ fn constraint_review_shows_every_affected_value_before_review_credit() {
     );
 }
 
+fn grant_constraint_proposal_read(lifecycle: &mut PatchLifecycle) {
+    lifecycle
+        .provision_grant(Grant::new(
+            "proposal-read".into(),
+            "authority".into(),
+            "editor".into(),
+            vec![GrantRequirement::query(
+                OperationFamily::SchemaFieldMutation,
+                subject(SemanticScope::Document),
+            )],
+            None,
+        ))
+        .unwrap();
+}
+
 #[test]
 fn constraint_review_requires_query_for_stored_formula_dependencies() {
     let mut original = document(7.0);
@@ -878,6 +893,7 @@ fn constraint_review_requires_query_for_stored_formula_dependencies() {
             None,
         ))
         .unwrap();
+    grant_constraint_proposal_read(&mut lifecycle);
     let id = propose(
         &mut lifecycle,
         &original,
@@ -886,6 +902,9 @@ fn constraint_review_requires_query_for_stored_formula_dependencies() {
         SemanticPatchBody::command(constraint(range(0.0, 10.0))),
     )
     .unwrap();
+    lifecycle
+        .revoke_grant(&GrantId::from("proposal-read"))
+        .unwrap();
     assert!(matches!(
         lifecycle.preview_v2(
             &scope(),
@@ -931,6 +950,7 @@ fn constraint_review_requires_query_for_transitive_formula_dependencies() {
     let original = transitive_formula_dependency_document();
     let mut lifecycle = setup(true, false, true);
     grant_target_and_intermediate_query(&mut lifecycle);
+    grant_constraint_proposal_read(&mut lifecycle);
     let id = propose(
         &mut lifecycle,
         &original,
@@ -939,6 +959,9 @@ fn constraint_review_requires_query_for_transitive_formula_dependencies() {
         SemanticPatchBody::command(constraint(range(0.0, 50.0))),
     )
     .unwrap();
+    lifecycle
+        .revoke_grant(&GrantId::from("proposal-read"))
+        .unwrap();
     assert!(matches!(
         lifecycle.preview_v2(
             &scope(),
