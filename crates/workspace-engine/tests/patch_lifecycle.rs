@@ -275,7 +275,7 @@ fn formula_restore_authority(scope: ScopedSemanticSubject) -> PatchLifecycle {
         "human-editor",
         vec![
             query_requirement(),
-            GrantRequirement::query(OperationFamily::FormulaUpdate, scope.clone()),
+            GrantRequirement::query(OperationFamily::FormulaUpdate, document_scope()),
             GrantRequirement::mutation(
                 AuthorizationAction::Propose,
                 OperationFamily::FormulaUpdate,
@@ -2115,10 +2115,10 @@ fn approve_authority_alone_neither_discloses_nor_completes_review() {
         &mut lifecycle,
         "agent-propose",
         "agent",
-        vec![mutation_requirement(
-            AuthorizationAction::Propose,
-            MutationClass::Value,
-        )],
+        vec![
+            query_requirement(),
+            mutation_requirement(AuthorizationAction::Propose, MutationClass::Value),
+        ],
     );
     grant(
         &mut lifecycle,
@@ -2244,6 +2244,12 @@ fn schema_scope_covers_its_entity_instances_and_fields() {
             mutation_requirement(AuthorizationAction::Propose, MutationClass::Value),
         ],
     );
+    grant(
+        &mut lifecycle,
+        "proposal-read",
+        "agent",
+        vec![query_requirement()],
+    );
     let proposal = propose(
         &mut lifecycle,
         &document,
@@ -2256,6 +2262,9 @@ fn schema_scope_covers_its_entity_instances_and_fields() {
         "agent",
     );
 
+    lifecycle
+        .revoke_grant(&GrantId::from("proposal-read"))
+        .unwrap();
     let preview = lifecycle
         .preview(
             &document_scope_id(),
