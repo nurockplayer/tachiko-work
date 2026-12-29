@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use super::{
-    AssociatedWriteRequirement, AuthorizationAction, DisclosureRequirement, Document,
-    EvaluatedPatch, EvidenceProfile, ExecutionReceiptV2, FieldEditPlanning, FieldRef, GrantId,
-    PatchEvidence, PatchLifecycle, PatchLifecycleError, ProposalRecord, SemanticCommand,
-    SemanticPatch, SemanticScope, TrustedInstant, V2ReceiptEvidence, Value, WorkspaceError,
-    authored_formula,
+    AssociatedWriteRequirement, AuthorizationAction, CandidatePlan, DisclosureRequirement,
+    Document, EvaluatedPatch, EvidenceProfile, ExecutionReceiptV2, FieldEditPlanning, FieldRef,
+    GrantId, OperationFamily, PatchEvidence, PatchLifecycle, PatchLifecycleError, PrincipalId,
+    ProposalRecord, SemanticCommand, SemanticPatch, SemanticPatchBody, SemanticScope,
+    TrustedInstant, V2ReceiptEvidence, Value, WorkspaceError,
 };
 use crate::{apply_field_value_candidate_with_planning, unset_field_candidate_in_place};
 
@@ -17,12 +17,16 @@ pub(super) fn set_field_value(
     field: &FieldRef,
     value: &Value,
     planning: &mut FieldEditPlanning,
+    same_value: &mut BTreeSet<FieldRef>,
 ) -> Result<(), WorkspaceError> {
     let marked = candidate.retained_excel_formulas.remove(field).is_some();
     match apply_field_value_candidate_with_planning(candidate, field, value, planning) {
         // The stored scalar already holds this value. Losing its source is
         // the change.
-        Err(WorkspaceError::NoChange { .. }) if marked => Ok(()),
+        Err(WorkspaceError::NoChange { .. }) if marked => {
+            same_value.insert(field.clone());
+            Ok(())
+        }
         result => result,
     }
 }
@@ -36,6 +40,40 @@ pub(super) fn unset_field(
     unset_field_candidate_in_place(candidate, field, planning)?;
     candidate.retained_excel_formulas.remove(field);
     Ok(())
+}
+
+/// The part of one cell that publication compares, without its source.
+fn visible_cell<'a>(
+    document: &'a Document,
+    cell: &FieldRef,
+) -> (Option<&'a Value>, Option<&'a str>) {
+    let entity = document.entities.get(&cell.entity);
+    let value = entity.and_then(|entity| entity.fields.get(&cell.field));
+    (value, document.authored_formula(cell))
+}
+
+/// Query for each source a batch removes, if it has no other net effect.
+fn source_only_writes(
+    document: &Document,
+    plan: &CandidatePlan,
+) -> BTreeSet<DisclosureRequirement> {
+    let mut sources = BTreeSet::new();
+    for write in &plan.writes {
+        let SemanticScope::EntityField { entity, field, .. } = write.scope.subject() else {
+            return BTreeSet::new();
+        };
+        let cell = FieldRef::new(entity.clone(), field.clone());
+        if visible_cell(document, &cell) != visible_cell(&plan.candidate, &cell) {
+            return BTreeSet::new();
+        }
+        if document.retained_excel_formulas.contains_key(&cell) {
+            sources.insert(DisclosureRequirement {
+                family: write.family,
+                scope: write.scope.clone(),
+            });
+        }
+    }
+    sources
 }
 
 /// The exact evidence a proposal on a marked document stays bound to.
@@ -54,17 +92,16 @@ impl ProposalRecord {
 }
 
 impl PatchLifecycle {
-    /// Finish a batch, refusing marked documents outside v2 value edits.
-    pub(super) fn finish_batch(
+    /// Refuse marked documents outside v2 value edits.
+    pub(super) fn require_supported_sources(
         &self,
-        base: &Document,
-        candidate: &mut Document,
-        commands: &[SemanticCommand],
+        document: &Document,
+        body: &SemanticPatchBody,
     ) -> Result<(), WorkspaceError> {
-        if !base.retained_excel_formulas.is_empty() && !self.supports_sources(commands) {
-            return Err(WorkspaceError::UnsupportedRetainedExcel);
+        if document.retained_excel_formulas.is_empty() || self.supports_sources(body.commands()) {
+            return Ok(());
         }
-        authored_formula::finish_batch(base, candidate, commands)
+        Err(WorkspaceError::UnsupportedRetainedExcel)
     }
 
     /// Whether this request is allowed on a document with Excel sources.
@@ -103,83 +140,87 @@ impl PatchLifecycle {
         Ok(grants)
     }
 
-    /// Plan a new proposal without letting its acceptance reveal a source.
+    /// Plan a new proposal without letting its outcome reveal a source.
     ///
-    /// Only a source turns a same-value write into a change. An originator
-    /// without Query on that cell gets the outcome of an unmarked cell.
+    /// Only a source turns a same-value write into a change. An originator who
+    /// may not read about it gets the outcome of an unmarked cell. Every
+    /// document takes this one planning pass, with or without sources.
     pub(super) fn plan_proposal(
         &self,
         document: &Document,
-        record: &ProposalRecord,
+        record: &mut ProposalRecord,
+        document_query: &BTreeSet<DisclosureRequirement>,
         now: TrustedInstant,
-    ) -> Result<(Document, BTreeSet<AssociatedWriteRequirement>), WorkspaceError> {
+    ) -> Result<(Document, BTreeSet<AssociatedWriteRequirement>), PatchLifecycleError> {
+        let originator = &record.originator;
         let body = record.patch.exact_change.body();
-        let planned = self.plan_commands(document, body)?;
-        if document.retained_excel_formulas.is_empty() {
-            return Ok(planned);
+        let reads_document = self
+            .authorize_query(originator, document_query, now)
+            .is_ok();
+        let reject = |source| {
+            if reads_document {
+                PatchLifecycleError::CommandRejected {
+                    source: Box::new(source),
+                }
+            } else {
+                PatchLifecycleError::DisclosureDenied
+            }
+        };
+        #[cfg(test)]
+        crate::planning_counters::record_document_clone();
+        let plan = self
+            .plan_candidate(document, body, FieldEditPlanning::new())
+            .map_err(reject)?;
+        if reads_document {
+            self.require_supported_sources(document, body)
+                .map_err(reject)?;
+        } else if !plan.same_value.is_empty()
+            && (!self.supports_sources(body.commands())
+                || !self.reads_cells(document, originator, &plan.same_value, now))
+        {
+            return Err(PatchLifecycleError::DisclosureDenied);
         }
-        let hidden = self.hidden_sources(document, record, &planned.1, now);
-        if !hidden.is_empty() {
-            let mut unmarked = document.clone();
-            unmarked
-                .retained_excel_formulas
-                .retain(|cell, _| !hidden.contains(cell));
-            self.plan_commands(&unmarked, body)?;
+        // A same-value write was issued knowing of its source. Any other batch
+        // could be issued on an unmarked document too and must publish alike.
+        if plan.same_value.is_empty() {
+            record.source_only = source_only_writes(document, &plan);
         }
-        Ok(planned)
+        Ok((plan.candidate, plan.writes))
     }
 
-    /// Refuse a failed plan whose reason the originator may not read.
+    fn reads_cells(
+        &self,
+        document: &Document,
+        principal: &PrincipalId,
+        cells: &BTreeSet<FieldRef>,
+        now: TrustedInstant,
+    ) -> bool {
+        cells.iter().all(|cell| {
+            self.field_scope(document, cell).is_ok_and(|scope| {
+                let family = OperationFamily::SetFieldValue;
+                let required = BTreeSet::from([DisclosureRequirement { family, scope }]);
+                self.authorize_query(principal, &required, now).is_ok()
+            })
+        })
+    }
+
+    /// Whether a publication would tell its executor only what they may read.
     ///
-    /// A marked document can fail where an unmarked one goes on to the grant
-    /// check. Make that check here, so a missing grant is reported alike.
-    pub(super) fn undisclosed_plan_failure(
+    /// Without its sources, a source-only batch changes nothing and cannot be
+    /// published. An executor who may read none of them gets that outcome.
+    /// Call this inside the publication guard, once execution is authorized.
+    pub(super) fn may_observe_publication(
         &self,
-        document: &Document,
-        record: &ProposalRecord,
+        proposal: &ProposalRecord,
+        executor: &PrincipalId,
         now: TrustedInstant,
-    ) -> PatchLifecycleError {
-        if document.retained_excel_formulas.is_empty() {
-            return PatchLifecycleError::DisclosureDenied;
-        }
-        let mut unmarked = document.clone();
-        unmarked.retained_excel_formulas.clear();
-        self.plan_commands(&unmarked, record.patch.exact_change.body())
-            .ok()
-            .and_then(|(_, writes)| {
-                let action = AuthorizationAction::Propose;
-                self.authorize_mutation(&record.originator, action, &writes, now)
-                    .err()
+    ) -> bool {
+        let hidden = &proposal.source_only;
+        hidden.is_empty()
+            || hidden.iter().any(|required| {
+                let required = BTreeSet::from([required.clone()]);
+                self.authorize_query(executor, &required, now).is_ok()
             })
-            .unwrap_or(PatchLifecycleError::DisclosureDenied)
-    }
-
-    /// Written cells whose source the originator has no Query to learn about.
-    fn hidden_sources(
-        &self,
-        document: &Document,
-        record: &ProposalRecord,
-        writes: &BTreeSet<AssociatedWriteRequirement>,
-        now: TrustedInstant,
-    ) -> BTreeSet<FieldRef> {
-        writes
-            .iter()
-            .filter_map(|write| {
-                let SemanticScope::EntityField { entity, field, .. } = write.scope.subject() else {
-                    return None;
-                };
-                let cell = FieldRef::new(entity.clone(), field.clone());
-                let required = BTreeSet::from([DisclosureRequirement {
-                    family: write.family,
-                    scope: write.scope.clone(),
-                }]);
-                let hidden = document.retained_excel_formulas.contains_key(&cell)
-                    && self
-                        .authorize_query(&record.originator, &required, now)
-                        .is_err();
-                hidden.then_some(cell)
-            })
-            .collect()
     }
 
     /// Evaluate a patch afresh. On a marked document the result must equal the

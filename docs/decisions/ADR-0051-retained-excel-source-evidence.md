@@ -63,6 +63,14 @@ return the same refusal and issue no proposal. With it, a marked document
 still refuses the request as unsupported. v2 requests made up only of those
 two commands keep their Propose rules, and execution authority is unchanged.
 
+Publication must not reveal a source either. A v2 batch may restore every
+value it writes, so that removing sources is its only net effect. Without
+sources that batch publishes nothing. The publication guard therefore refuses
+it, as for an unmarked document, unless the executor then has live Query on at
+least one cell whose source it removes. This does not apply to a proposal with
+an explicit same-value write, which is issued only to an originator who may
+read about that source.
+
 Ordinary review may expose only **added**, **changed** or **removed** about
 the source, relative to the prior state (base to each side for conflicts).
 Emit no source status for exact equality. Existing permissions still govern

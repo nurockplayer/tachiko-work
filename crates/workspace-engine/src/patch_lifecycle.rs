@@ -1469,6 +1469,8 @@ struct ProposalRecord {
     footprint: Option<AuthorizationFootprint>,
     /// Exact private evidence, kept only for a document with Excel sources.
     source_evidence: Option<PatchEvidence>,
+    /// Query for each cell of a batch whose only net effect is on sources.
+    source_only: BTreeSet<DisclosureRequirement>,
     propose_grants: BTreeSet<GrantId>,
     policy_version: AuthorizationPolicyVersion,
     history: Vec<PatchLifecycleState>,
@@ -1539,6 +1541,8 @@ impl EvaluationDetails {
 struct CandidatePlan {
     candidate: Document,
     writes: BTreeSet<AssociatedWriteRequirement>,
+    /// Same-value writes that only a retained source made a change.
+    same_value: BTreeSet<FieldRef>,
     entity_scope: Option<BTreeSet<EntityId>>,
 }
 
@@ -2184,6 +2188,7 @@ impl PatchLifecycle {
             originator: request.originator,
             footprint: None,
             source_evidence: None,
+            source_only: BTreeSet::new(),
             propose_grants: BTreeSet::new(),
             policy_version: self.effective_policy.clone(),
             history: vec![PatchLifecycleState::Draft, PatchLifecycleState::Planned],
@@ -2223,25 +2228,12 @@ impl PatchLifecycle {
                     && planned.document == self.document
                     && planned.body == *patch.exact_change.body()
             });
-        let plan = if let Some(planned) = planned {
-            Ok((None, planned.writes.clone()))
+        let (candidate, writes) = if let Some(planned) = planned {
+            (None, planned.writes.clone())
         } else {
-            self.plan_proposal(document, &record, now)
-                .map(|(candidate, writes)| (Some(candidate), writes))
-        };
-        let (candidate, writes) = match plan {
-            Ok(planned) => planned,
-            Err(source) => {
-                if self
-                    .authorize_query(&record.originator, &conservative_disclosure, now)
-                    .is_err()
-                {
-                    return Err(self.undisclosed_plan_failure(document, &record, now));
-                }
-                return Err(PatchLifecycleError::CommandRejected {
-                    source: Box::new(source),
-                });
-            }
+            let (candidate, writes) =
+                self.plan_proposal(document, &mut record, &conservative_disclosure, now)?;
+            (Some(candidate), writes)
         };
         let provisional_footprint = AuthorizationFootprint {
             disclosure_requirements: BTreeSet::new(),
@@ -3279,14 +3271,13 @@ impl PatchLifecycle {
             current_revision,
             candidate,
         } = attempt;
-        let mut reserved = if let Some(stored) = approval {
-            let approval = self
-                .approvals
-                .remove(&stored.approval.id)
-                .ok_or(PatchLifecycleError::ApprovalNotFound)?;
-            Some(approval)
-        } else {
-            None
+        let mut reserved = match approval {
+            Some(stored) => Some(
+                self.approvals
+                    .remove(&stored.approval.id)
+                    .ok_or(PatchLifecycleError::ApprovalNotFound)?,
+            ),
+            None => None,
         };
 
         let mut boundary_error = None;
@@ -3303,7 +3294,8 @@ impl PatchLifecycle {
                     .authorize_query(executor, &footprint.disclosure_requirements, boundary_now)
                     .is_ok();
                 boundary_disclosure = Some(can_disclose);
-                Some(PublicationAuthorization {
+                let visible = self.may_observe_publication(proposal, executor, boundary_now);
+                visible.then_some(PublicationAuthorization {
                     approve_grants,
                     execute_grants,
                     can_disclose,
@@ -4268,6 +4260,7 @@ impl PatchLifecycle {
             candidate,
             writes,
             entity_scope,
+            ..
         } = self.plan_candidate(
             session.document(),
             body,
@@ -4303,6 +4296,7 @@ impl PatchLifecycle {
         #[cfg(test)]
         super::planning_counters::record_document_clone();
         let plan = self.plan_candidate(document, body, FieldEditPlanning::new())?;
+        self.require_supported_sources(document, body)?;
         Ok((plan.candidate, plan.writes))
     }
 
@@ -4316,6 +4310,7 @@ impl PatchLifecycle {
         admit_command_names(body)?;
         let mut candidate = document.clone();
         let mut writes = BTreeSet::new();
+        let mut same_value = BTreeSet::new();
         let mut append_entities = EntityAppendPlanning::default();
         let mut entity_scope = Some(BTreeSet::new());
         for command in body.commands() {
@@ -4673,14 +4668,9 @@ impl PatchLifecycle {
                     });
                 }
                 SemanticCommand::SetFieldValue { field, value } => {
-                    let entity = candidate.entities.get(&field.entity).ok_or_else(|| {
-                        WorkspaceError::MissingEntityId {
-                            entity: field.entity.clone(),
-                        }
-                    })?;
-                    let existing = entity.fields.get(&field.field);
-                    let mutation_classes = classify_field_transition(existing, value);
                     let scope = self.field_scope(&candidate, field)?;
+                    let existing = candidate.entities[&field.entity].fields.get(&field.field);
+                    let mutation_classes = classify_field_transition(existing, value);
                     for mutation_class in mutation_classes {
                         writes.insert(AssociatedWriteRequirement {
                             family: OperationFamily::SetFieldValue,
@@ -4693,6 +4683,7 @@ impl PatchLifecycle {
                         field,
                         value,
                         &mut field_edits,
+                        &mut same_value,
                     )?;
                 }
                 SemanticCommand::UnsetField { field } => {
@@ -4802,11 +4793,12 @@ impl PatchLifecycle {
                 }
             }
         }
-        self.finish_batch(document, &mut candidate, body.commands())?;
+        authored_formula::finish_batch(document, &mut candidate, body.commands())?;
         include_write_entities(&mut entity_scope, &writes);
         Ok(CandidatePlan {
             candidate,
             writes,
+            same_value,
             entity_scope,
         })
     }
