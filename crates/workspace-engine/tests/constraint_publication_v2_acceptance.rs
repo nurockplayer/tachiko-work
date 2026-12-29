@@ -629,6 +629,27 @@ fn duplicate_stale_and_missing_query_or_schema_authority_refuse_without_publicat
         } else {
             assert!(matches!(result, Err(PatchLifecycleError::DisclosureDenied)));
             assert!(lifecycle.proposal_history(&expected.into()).is_err());
+            grant_constraint_proposal_read(&mut lifecycle);
+            let id = propose(
+                &mut lifecycle,
+                &original,
+                "r1",
+                expected,
+                SemanticPatchBody::command(command.clone()),
+            )
+            .unwrap();
+            lifecycle.revoke_grant(&"proposal-read".into()).unwrap();
+            assert!(matches!(
+                lifecycle.preview_v2(
+                    &scope(),
+                    &original,
+                    &rev("r1"),
+                    &id,
+                    &"editor".into(),
+                    TrustedInstant::new(10)
+                ),
+                Err(PatchLifecycleError::DisclosureDenied)
+            ));
         }
     }
     let host = Host::new(original.clone());
