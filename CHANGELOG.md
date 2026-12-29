@@ -4,6 +4,12 @@ All notable changes to Tachiko Work are documented in this file.
 
 ## Unreleased
 
+- Require Query on the whole document, for every operation family in the
+  request, to propose any v1 change or any v2 change other than setting or
+  clearing cell values. This applies to all documents, so a refusal no longer
+  reveals that a document has retained Excel formulas (#1438).
+- Refuse to publish a batch whose only net effect is removing retained Excel
+  formulas when the executor may not read any of the affected cells (#1438).
 - Preserve original Excel formula text on stored scalar cells in native v4
   and portable package bytes. Refuse edits, merges and portable file export
   until those operations can preserve or disclose the text safely (#1428).

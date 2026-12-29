@@ -15,6 +15,7 @@ use thiserror::Error;
 use crate::DiffScope;
 
 mod entity;
+pub use entity::RetainedSourceStatus;
 use entity::compare_entity_pair;
 
 /// The only canonical delta contract admitted by this implementation slice.
@@ -355,6 +356,23 @@ impl CanonicalSemanticDelta {
     #[must_use]
     pub fn facts(&self) -> &[CanonicalDirectFact] {
         &self.facts
+    }
+
+    /// Replace exact retained Excel sources with their status alone.
+    ///
+    /// Two projections are equal whenever their visible transitions are, so
+    /// this value reviews a change but never binds or authorizes one.
+    #[must_use]
+    pub fn into_review(mut self) -> Self {
+        self.facts = self
+            .facts
+            .into_iter()
+            .map(|fact| match fact {
+                CanonicalDirectFact::WithRetainedExcel(marked) => marked.into_review(),
+                fact => fact,
+            })
+            .collect();
+        self
     }
 }
 

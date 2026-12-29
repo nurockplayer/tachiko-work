@@ -292,6 +292,21 @@ fn run(
     let snap = session.export_snapshot();
     let id = ProposalId::from("proposal");
     let actor = PrincipalId::from(if delegated { "agent" } else { "editor" });
+    // AC4 exercises narrow preview after a valid v1 proposal. Let the
+    // document read expire before preview, leaving the field grant intact.
+    if narrow && matches!(commands.as_slice(), [SemanticCommand::SetFieldValue { .. }]) {
+        l.provision_grant(Grant::new(
+            GrantId::from("proposal-read"),
+            PrincipalId::from("authority"),
+            actor.clone(),
+            vec![GrantRequirement::query(
+                OperationFamily::SetFieldValue,
+                scope(SemanticScope::Document),
+            )],
+            Some(TrustedInstant::new(2)),
+        ))
+        .unwrap();
+    }
     let body = SemanticPatchBody::atomic_batch(commands).unwrap();
     if let Err(error) = l.propose(
         snap.document_scope(),

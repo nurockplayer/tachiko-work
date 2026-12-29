@@ -786,6 +786,15 @@ fn repeated_target_formula_proposal()
             ),
         ],
     );
+    grant(
+        &mut lifecycle,
+        "proposal-read",
+        "agent",
+        vec![
+            query_requirement(OperationFamily::FormulaUpdate, document_scope()),
+            query_requirement(OperationFamily::SetFieldValue, document_scope()),
+        ],
+    );
     let admitted = lifecycle
         .propose_formula_update(
             &document_scope_id(),
@@ -827,6 +836,9 @@ fn repeated_target_formula_proposal()
         )
         .unwrap();
 
+    lifecycle
+        .revoke_grant(&GrantId::from("proposal-read"))
+        .unwrap();
     (document, lifecycle, proposal_id, dps_scope)
 }
 

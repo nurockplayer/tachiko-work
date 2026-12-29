@@ -35,14 +35,13 @@ use super::{
     EntityKey, Expression, FieldDefinition, FieldEditPlanning, FieldId, FieldKey, FieldRef,
     FieldType, Number, PreparedEvaluation, PreparedInstallation, PreparedVerdict, RowRank,
     SchemaId, SemanticChange, ValidationReport, Value, WorkspaceError,
-    apply_field_value_candidate_with_planning, finalize_edit_changes_with_validation,
-    formula_inverse_restore_candidate_in_place,
+    finalize_edit_changes_with_validation, formula_inverse_restore_candidate_in_place,
     resident_session::{DocumentWitness, ResidentWorkspaceSession},
-    unset_field_candidate_in_place,
 };
 
 mod append_collection_collision;
 mod authored_formula;
+mod retained_excel;
 
 /// What a run of `AppendEntity` commands has already proved about the candidate:
 /// its entity keys, once its whole structure has been checked.
@@ -1468,6 +1467,10 @@ struct ProposalRecord {
     patch: SemanticPatch,
     originator: PrincipalId,
     footprint: Option<AuthorizationFootprint>,
+    /// Exact private evidence, kept only for a document with Excel sources.
+    source_evidence: Option<PatchEvidence>,
+    /// Query for each cell of a batch whose only net effect is on sources.
+    source_only: BTreeSet<DisclosureRequirement>,
     propose_grants: BTreeSet<GrantId>,
     policy_version: AuthorizationPolicyVersion,
     history: Vec<PatchLifecycleState>,
@@ -2182,6 +2185,8 @@ impl PatchLifecycle {
             patch: patch.clone(),
             originator: request.originator,
             footprint: None,
+            source_evidence: None,
+            source_only: BTreeSet::new(),
             propose_grants: BTreeSet::new(),
             policy_version: self.effective_policy.clone(),
             history: vec![PatchLifecycleState::Draft, PatchLifecycleState::Planned],
@@ -2221,35 +2226,21 @@ impl PatchLifecycle {
                     && planned.document == self.document
                     && planned.body == *patch.exact_change.body()
             });
-        let plan = if let Some(planned) = planned {
-            Ok((None, planned.writes.clone()))
+        let (candidate, writes) = if let Some(planned) = planned {
+            (None, planned.writes.clone())
         } else {
-            self.plan_commands(document, patch.exact_change.body())
-                .map(|(candidate, writes)| (Some(candidate), writes))
-        };
-        let (candidate, writes) = match plan {
-            Ok(planned) => planned,
-            Err(source) => {
-                let originator = record.originator.clone();
-                if self
-                    .authorize_query(&originator, &conservative_disclosure, now)
-                    .is_err()
-                {
-                    return Err(PatchLifecycleError::DisclosureDenied);
-                }
-                return Err(PatchLifecycleError::CommandRejected {
-                    source: Box::new(source),
-                });
-            }
+            let (candidate, writes) =
+                self.plan_proposal(document, &mut record, &conservative_disclosure, now)?;
+            (Some(candidate), writes)
         };
         let provisional_footprint = AuthorizationFootprint {
             disclosure_requirements: BTreeSet::new(),
             associated_write_requirements: writes,
         };
-        let propose_grants = self.authorize_mutation(
-            &record.originator,
-            AuthorizationAction::Propose,
+        let propose_grants = self.authorize_proposal(
+            &record,
             &provisional_footprint.associated_write_requirements,
+            &conservative_disclosure,
             now,
         )?;
         record.propose_grants = propose_grants;
@@ -2318,7 +2309,7 @@ impl PatchLifecycle {
                 return Err(error);
             }
         };
-        record.footprint = Some(evaluated.footprint.clone());
+        record.bind(document, &evaluated);
         self.proposals.insert(patch.id.clone(), record);
         let base = if let Some(witness) = witness {
             MemoBase::Witnessed {
@@ -2606,7 +2597,7 @@ impl PatchLifecycle {
                 }
                 PatchEvidence::V2(delta) => Ok(Some(ProfiledPreview::V2(PatchPreviewV2 {
                     proposal: patch.clone(),
-                    delta: delta.clone(),
+                    delta: delta.clone().into_review(),
                     constraint_reviews,
                     formula_impacts: evaluated.formula_impacts.clone(),
                     validation_report: evaluated.validation_report.clone(),
@@ -2992,12 +2983,7 @@ impl PatchLifecycle {
                 if let Some(stored) = self.execution_receipts_v2.last_mut() {
                     *stored = receipt.clone();
                 }
-                if !can_disclose {
-                    receipt.authorization_footprint = None;
-                    receipt.formula_impacts.clear();
-                    receipt.validation_report = None;
-                    receipt.evidence = V2ReceiptEvidence::Redacted;
-                }
+                receipt.reduce(can_disclose);
             }
         }
         Ok(receipt)
@@ -3283,14 +3269,13 @@ impl PatchLifecycle {
             current_revision,
             candidate,
         } = attempt;
-        let mut reserved = if let Some(stored) = approval {
-            let approval = self
-                .approvals
-                .remove(&stored.approval.id)
-                .ok_or(PatchLifecycleError::ApprovalNotFound)?;
-            Some(approval)
-        } else {
-            None
+        let mut reserved = match approval {
+            Some(stored) => Some(
+                self.approvals
+                    .remove(&stored.approval.id)
+                    .ok_or(PatchLifecycleError::ApprovalNotFound)?,
+            ),
+            None => None,
         };
 
         let mut boundary_error = None;
@@ -3307,7 +3292,8 @@ impl PatchLifecycle {
                     .authorize_query(executor, &footprint.disclosure_requirements, boundary_now)
                     .is_ok();
                 boundary_disclosure = Some(can_disclose);
-                Some(PublicationAuthorization {
+                let visible = self.may_observe_publication(proposal, executor, boundary_now);
+                visible.then_some(PublicationAuthorization {
                     approve_grants,
                     execute_grants,
                     can_disclose,
@@ -4279,7 +4265,11 @@ impl PatchLifecycle {
                 structures_checked: session.formula_preflight_passed(),
                 ..FieldEditPlanning::default()
             },
+            &mut retained_excel::SourceAccess::new(&|_| true),
         )?;
+        if !session.document().retained_excel_formulas.is_empty() {
+            return Err(WorkspaceError::UnsupportedRetainedExcel);
+        }
         #[cfg(test)]
         super::planning_counters::cross_check(|| {
             let (old_candidate, old_writes) = self.plan_commands(session.document(), body).unwrap();
@@ -4303,7 +4293,9 @@ impl PatchLifecycle {
     ) -> Result<(Document, BTreeSet<AssociatedWriteRequirement>), WorkspaceError> {
         #[cfg(test)]
         super::planning_counters::record_document_clone();
-        let plan = self.plan_candidate(document, body, FieldEditPlanning::new())?;
+        let mut sources = retained_excel::SourceAccess::new(&|_| true);
+        let plan = self.plan_candidate(document, body, FieldEditPlanning::new(), &mut sources)?;
+        self.require_supported_sources(document, body)?;
         Ok((plan.candidate, plan.writes))
     }
 
@@ -4313,6 +4305,7 @@ impl PatchLifecycle {
         document: &Document,
         body: &SemanticPatchBody,
         mut field_edits: FieldEditPlanning,
+        sources: &mut retained_excel::SourceAccess<'_>,
     ) -> Result<CandidatePlan, WorkspaceError> {
         admit_command_names(body)?;
         let mut candidate = document.clone();
@@ -4674,14 +4667,9 @@ impl PatchLifecycle {
                     });
                 }
                 SemanticCommand::SetFieldValue { field, value } => {
-                    let entity = candidate.entities.get(&field.entity).ok_or_else(|| {
-                        WorkspaceError::MissingEntityId {
-                            entity: field.entity.clone(),
-                        }
-                    })?;
-                    let existing = entity.fields.get(&field.field);
-                    let mutation_classes = classify_field_transition(existing, value);
                     let scope = self.field_scope(&candidate, field)?;
+                    let existing = candidate.entities[&field.entity].fields.get(&field.field);
+                    let mutation_classes = classify_field_transition(existing, value);
                     for mutation_class in mutation_classes {
                         writes.insert(AssociatedWriteRequirement {
                             family: OperationFamily::SetFieldValue,
@@ -4689,11 +4677,12 @@ impl PatchLifecycle {
                             scope: scope.clone(),
                         });
                     }
-                    apply_field_value_candidate_with_planning(
+                    retained_excel::set_field_value(
                         &mut candidate,
                         field,
                         value,
                         &mut field_edits,
+                        sources,
                     )?;
                 }
                 SemanticCommand::UnsetField { field } => {
@@ -4718,7 +4707,7 @@ impl PatchLifecycle {
                             scope,
                         });
                     }
-                    unset_field_candidate_in_place(&mut candidate, field, &mut field_edits)?;
+                    retained_excel::unset_field(&mut candidate, field, &mut field_edits)?;
                 }
                 SemanticCommand::FormulaUpdate(command) => {
                     let field = command.target();
@@ -5095,19 +5084,6 @@ impl PatchLifecycle {
             });
         });
         self.evaluations.set(evaluations);
-    }
-
-    fn evaluate_patch(
-        &self,
-        document: &Document,
-        patch: &SemanticPatch,
-    ) -> Result<EvaluatedPatch, PatchLifecycleError> {
-        let (candidate, writes) = self
-            .plan_commands(document, patch.exact_change.body())
-            .map_err(|source| PatchLifecycleError::CommandRejected {
-                source: Box::new(source),
-            })?;
-        self.finalize_evaluation(document, candidate, patch.exact_change.body(), writes, None)
     }
 
     /// Run one read-only step over the retained evaluation for this exact base
@@ -7402,14 +7378,8 @@ mod tests {
     fn keyed_grouped_sum_delete_requires_structure_and_destructive_command_authority() {
         let document = keyed_grouped_sum_document();
         let (mut lifecycle, editor) = keyed_grouped_sum_lifecycle(&document);
-        let query = GrantRequirement::query(
-            OperationFamily::KeyedGroupedSumDefinition,
-            ScopedSemanticSubject::new(
-                DocumentScopeId::from("document-occurrence"),
-                document.id.clone(),
-                SemanticScope::Document,
-            ),
-        );
+        let query = keyed_grouped_sum_query_requirement(SemanticScope::Document);
+        let query = GrantRequirement::query(query.family, query.scope);
         lifecycle
             .provision_grant(Grant::new(
                 GrantId::from("structure-only"),
@@ -7568,16 +7538,20 @@ mod tests {
         };
 
         let (mut lifecycle, editor) = keyed_grouped_sum_lifecycle(&document);
+        let query = keyed_grouped_sum_query_requirement(SemanticScope::Document);
         lifecycle
             .provision_grant(Grant::new(
                 GrantId::from("structure-only"),
                 PrincipalId::from("authority"),
                 editor.clone(),
-                vec![keyed_grouped_sum_requirement(
-                    AuthorizationAction::Propose,
-                    MutationClass::Structure,
-                    &document,
-                )],
+                vec![
+                    GrantRequirement::query(query.family, query.scope),
+                    keyed_grouped_sum_requirement(
+                        AuthorizationAction::Propose,
+                        MutationClass::Structure,
+                        &document,
+                    ),
+                ],
                 None,
             ))
             .unwrap();

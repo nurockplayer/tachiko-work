@@ -321,10 +321,7 @@ fn execute_without_query_returns_redacted_receipt_but_keeps_full_trusted_evidenc
         "editor-grant",
         "editor",
         vec![
-            GrantRequirement::query(
-                OperationFamily::SchemaFieldMutation,
-                subject(damage_scope.clone()),
-            ),
+            query(OperationFamily::SchemaFieldMutation),
             write(
                 AuthorizationAction::Propose,
                 OperationFamily::SchemaFieldMutation,
@@ -1360,6 +1357,12 @@ fn constraint_review_requires_transitive_formula_dependency_query() {
             ),
         ],
     );
+    grant(
+        &mut lifecycle,
+        "proposal-read",
+        "editor",
+        vec![query(OperationFamily::SchemaFieldMutation)],
+    );
     let proposal_id = propose_body(
         &mut lifecycle,
         &document,
@@ -1375,6 +1378,9 @@ fn constraint_review_requires_transitive_formula_dependency_query() {
     )
     .unwrap();
 
+    lifecycle
+        .revoke_grant(&GrantId::from("proposal-read"))
+        .unwrap();
     assert!(matches!(
         lifecycle.preview_v2(
             &scope(),
@@ -1897,3 +1903,9 @@ fn v2_batch_removing_one_field_and_appending_another_keeps_its_existing_admissio
         Value::Text("sword".into())
     );
 }
+
+#[path = "lifecycle_v2/retained_excel.rs"]
+mod retained_excel;
+
+#[path = "lifecycle_v2/retained_excel_delivery.rs"]
+mod retained_excel_delivery;

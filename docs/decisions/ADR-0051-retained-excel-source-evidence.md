@@ -52,6 +52,25 @@ withhold even status. Deny review or approval if required evidence cannot
 be supplied safely. Recheck access on disclosure. Revocation or a different
 occurrence with matching IDs cannot reuse earlier access.
 
+A refusal must not reveal that a source exists. By the
+[Owner decision on #1438](https://github.com/nurockplayer/tachiko-work/issues/1438#issuecomment-8168033665),
+issuing a proposal that marked documents do not support requires live Query
+on the whole document for every operation family in the request, in addition
+to Propose. This applies to every document, marked or not, and covers all
+frozen v1 proposals and every v2 request that is not made up only of
+`SetFieldValue` and `UnsetField`. Without that Query, both kinds of document
+return the same refusal and issue no proposal. With it, a marked document
+still refuses the request as unsupported. v2 requests made up only of those
+two commands keep their Propose rules, and execution authority is unchanged.
+
+Publication must not reveal a source either. A v2 batch may restore every
+value it writes, so that removing sources is its only net effect. Without
+sources that batch publishes nothing. The publication guard therefore refuses
+it, as for an unmarked document, unless the executor then has live Query on at
+least one cell whose source it removes. This does not apply to a proposal with
+an explicit same-value write, which is issued only to an originator who may
+read about that source.
+
 Ordinary review may expose only **added**, **changed** or **removed** about
 the source, relative to the prior state (base to each side for conflicts).
 Emit no source status for exact equality. Existing permissions still govern
