@@ -1258,7 +1258,7 @@ fn finalization_error_details_require_independent_query_authority() {
         "matches_for_sword".into(),
         Value::Formula(Expression::Reference(FieldRef::new("iron_sword", "dps"))),
     );
-    let mut lifecycle = lifecycle().fork_for_v2_request();
+    let mut lifecycle = lifecycle();
     grant(
         &mut lifecycle,
         "agent-repair-without-query",
@@ -1291,10 +1291,10 @@ fn finalization_error_details_require_independent_query_authority() {
         .unwrap_err();
 
     assert!(matches!(error, PatchLifecycleError::DisclosureDenied));
-    assert_eq!(
-        lifecycle.proposal_history(&proposal).unwrap().last(),
-        Some(&PatchLifecycleState::Rejected)
-    );
+    assert!(matches!(
+        lifecycle.proposal_history(&proposal),
+        Err(PatchLifecycleError::ProposalNotFound)
+    ));
     assert!(matches!(
         lifecycle.proposal_provenance(&proposal, &principal("agent"), NOW),
         Err(PatchLifecycleError::DisclosureDenied)
@@ -1311,12 +1311,7 @@ fn finalization_error_details_require_independent_query_authority() {
             &document_scope_id(),
             &document,
             &revision("r1"),
-            ProposalRequest::new(
-                proposal_id("proposal-disclosed-finalization-error"),
-                revision("r1"),
-                repair,
-                principal("agent"),
-            ),
+            ProposalRequest::new(proposal.clone(), revision("r1"), repair, principal("agent")),
             NOW,
         )
         .unwrap_err();
@@ -1324,6 +1319,10 @@ fn finalization_error_details_require_independent_query_authority() {
         disclosed,
         PatchLifecycleError::CommandRejected { .. }
     ));
+    assert_eq!(
+        lifecycle.proposal_history(&proposal).unwrap().last(),
+        Some(&PatchLifecycleState::Rejected)
+    );
 }
 
 #[test]

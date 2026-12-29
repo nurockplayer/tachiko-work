@@ -472,13 +472,16 @@ fn unsupported_proposals_require_document_query_before_issuance() {
                         vec![query(FAMILY), query(schema)],
                     );
                     let retry = propose_body(&mut engine, &document, "edit", body);
-                    if document.retained_excel_formulas.is_empty() {
-                        retry.unwrap();
-                    } else {
+                    if !document.retained_excel_formulas.is_empty() {
+                        assert!(unsupported(retry));
+                    } else if !v2 && commands.contains(&headerless()) {
+                        // Query cannot add headerless support to the frozen v1 diff.
                         assert!(
                             matches!(retry, Err(PatchLifecycleError::CommandRejected { source })
-                            if matches!(*source, WorkspaceError::UnsupportedRetainedExcel))
+                            if matches!(*source, WorkspaceError::Diff(tachiko_diff_engine::DiffError::UnsupportedHeaderless)))
                         );
+                    } else {
+                        retry.unwrap();
                     }
                 }
             }
