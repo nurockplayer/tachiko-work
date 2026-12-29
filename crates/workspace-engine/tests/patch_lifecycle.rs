@@ -1958,7 +1958,7 @@ fn propose_only_authority_issues_inert_patch_but_reveals_no_preview() {
         lifecycle.proposal_history(&proposal).unwrap(),
         [PatchLifecycleState::Draft, PatchLifecycleState::Planned]
     );
-    assert!(lifecycle.execution_receipts_v2().is_empty());
+    assert_eq!(lifecycle.execution_receipts_v2(), []);
     assert_eq!(lifecycle.execution_receipts(), []);
 }
 

@@ -200,7 +200,7 @@ fn a_blind_net_zero_batch_cannot_publish_a_hidden_source_removal() {
             );
             assert_eq!(host.revision, revision("r1"));
             assert_eq!(host.document, document);
-            assert!(engine.execution_receipts_v2().is_empty());
+            assert_eq!(engine.execution_receipts_v2(), []);
         }
     }
 }
