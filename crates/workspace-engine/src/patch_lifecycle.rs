@@ -1541,8 +1541,6 @@ impl EvaluationDetails {
 struct CandidatePlan {
     candidate: Document,
     writes: BTreeSet<AssociatedWriteRequirement>,
-    /// Same-value writes that only a retained source made a change.
-    same_value: BTreeSet<FieldRef>,
     entity_scope: Option<BTreeSet<EntityId>>,
 }
 
@@ -4260,7 +4258,6 @@ impl PatchLifecycle {
             candidate,
             writes,
             entity_scope,
-            ..
         } = self.plan_candidate(
             session.document(),
             body,
@@ -4268,6 +4265,7 @@ impl PatchLifecycle {
                 structures_checked: session.formula_preflight_passed(),
                 ..FieldEditPlanning::default()
             },
+            &mut retained_excel::SourceAccess::new(&|_| true),
         )?;
         if !session.document().retained_excel_formulas.is_empty() {
             return Err(WorkspaceError::UnsupportedRetainedExcel);
@@ -4295,7 +4293,8 @@ impl PatchLifecycle {
     ) -> Result<(Document, BTreeSet<AssociatedWriteRequirement>), WorkspaceError> {
         #[cfg(test)]
         super::planning_counters::record_document_clone();
-        let plan = self.plan_candidate(document, body, FieldEditPlanning::new())?;
+        let mut sources = retained_excel::SourceAccess::new(&|_| true);
+        let plan = self.plan_candidate(document, body, FieldEditPlanning::new(), &mut sources)?;
         self.require_supported_sources(document, body)?;
         Ok((plan.candidate, plan.writes))
     }
@@ -4306,11 +4305,11 @@ impl PatchLifecycle {
         document: &Document,
         body: &SemanticPatchBody,
         mut field_edits: FieldEditPlanning,
+        sources: &mut retained_excel::SourceAccess<'_>,
     ) -> Result<CandidatePlan, WorkspaceError> {
         admit_command_names(body)?;
         let mut candidate = document.clone();
         let mut writes = BTreeSet::new();
-        let mut same_value = BTreeSet::new();
         let mut append_entities = EntityAppendPlanning::default();
         let mut entity_scope = Some(BTreeSet::new());
         for command in body.commands() {
@@ -4683,7 +4682,7 @@ impl PatchLifecycle {
                         field,
                         value,
                         &mut field_edits,
-                        &mut same_value,
+                        sources,
                     )?;
                 }
                 SemanticCommand::UnsetField { field } => {
@@ -4798,7 +4797,6 @@ impl PatchLifecycle {
         Ok(CandidatePlan {
             candidate,
             writes,
-            same_value,
             entity_scope,
         })
     }

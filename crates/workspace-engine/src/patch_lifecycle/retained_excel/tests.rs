@@ -415,9 +415,63 @@ fn a_denied_unsupported_request_plans_the_same_way_with_or_without_sources() {
             let document = sheet(sources);
             planning_counters::reset();
             let error = issue(&mut lifecycle, &document, &commands).unwrap_err();
-            (format!("{error:?}"), planning_counters::counts().0)
+            (format!("{error:?}"), planning_counters::counts())
         });
         assert_eq!(plain, marked);
-        assert_eq!(plain.1, 1);
+        assert_eq!(plain.1.0, 1);
     }
+}
+
+#[test]
+fn a_hidden_same_value_write_stops_planning_where_it_stands() {
+    let headerless = SemanticCommand::SetSchemaHeaderless {
+        schema: "s".into(),
+        headerless: true,
+    };
+    // A changed value needs the structure preflight; a formula also the index.
+    let same = text("f", "old");
+    let changed = text("g", "new");
+    let indexed = set("h", formula(4.0));
+    let first = vec![same.clone(), changed.clone(), indexed.clone()];
+    let mixed = vec![same.clone(), indexed.clone(), headerless.clone()];
+    let last = vec![changed, same, indexed, headerless];
+    // Clones, structure preflights and address-index builds.
+    for (queries, commands, counts) in [
+        (vec![], &first, (1, 0, 0)),
+        (vec![read("g")], &first, (1, 0, 0)),
+        (vec![read("g"), read("h")], &first, (1, 0, 0)),
+        (vec![], &mixed, (1, 0, 0)),
+        (vec![read("f")], &mixed, (1, 0, 0)),
+        (vec![read("g")], &last, (1, 1, 0)),
+    ] {
+        for sources in [&[][..], &["f"], &["f", "g"]] {
+            let mut lifecycle = blind_lifecycle();
+            if !queries.is_empty() {
+                give(&mut lifecycle, "editor-read", queries.clone(), None);
+            }
+            let document = sheet(sources);
+            planning_counters::reset();
+            assert!(matches!(
+                issue(&mut lifecycle, &document, commands),
+                Err(PatchLifecycleError::DisclosureDenied)
+            ));
+            assert_eq!(
+                planning_counters::counts(),
+                counts,
+                "{sources:?} {queries:?} {commands:?}"
+            );
+            assert!(lifecycle.proposal_history(&"edit".into()).is_err());
+        }
+    }
+}
+
+#[test]
+fn query_on_the_equal_cell_lets_the_rest_of_the_batch_continue() {
+    let mut lifecycle = blind_lifecycle();
+    give(&mut lifecycle, "editor-read", vec![read("f")], None);
+    let mut host = Host::new(sheet(&["f"]));
+    let commands = [text("f", "old"), text("g", "new"), set("h", formula(4.0))];
+    issue(&mut lifecycle, &host.document, &commands).unwrap();
+    host.run(&mut lifecycle).unwrap();
+    assert!(host.document.retained_excel_formulas.is_empty());
 }

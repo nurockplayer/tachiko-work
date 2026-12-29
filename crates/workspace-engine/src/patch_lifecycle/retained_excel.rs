@@ -11,20 +11,38 @@ use super::{
 };
 use crate::{apply_field_value_candidate_with_planning, unset_field_candidate_in_place};
 
+/// Whether planning may continue past a same-value write.
+pub(super) struct SourceAccess<'a> {
+    /// Whether the caller may learn that this cell has a source.
+    reads: &'a dyn Fn(&FieldRef) -> bool,
+    /// A source alone made at least one same-value write a change.
+    used: bool,
+}
+
+impl<'a> SourceAccess<'a> {
+    pub(super) fn new(reads: &'a dyn Fn(&FieldRef) -> bool) -> Self {
+        Self { reads, used: false }
+    }
+}
+
 /// Write one value and drop the source it replaces.
+///
+/// A same-value write ends planning here unless the caller may read about the
+/// source that makes it a change. Access is checked before the source is, so
+/// no later command runs, and no work differs, because of a hidden source.
 pub(super) fn set_field_value(
     candidate: &mut Document,
     field: &FieldRef,
     value: &Value,
     planning: &mut FieldEditPlanning,
-    same_value: &mut BTreeSet<FieldRef>,
+    sources: &mut SourceAccess<'_>,
 ) -> Result<(), WorkspaceError> {
     let marked = candidate.retained_excel_formulas.remove(field).is_some();
     match apply_field_value_candidate_with_planning(candidate, field, value, planning) {
         // The stored scalar already holds this value. Losing its source is
         // the change.
-        Err(WorkspaceError::NoChange { .. }) if marked => {
-            same_value.insert(field.clone());
+        Err(WorkspaceError::NoChange { .. }) if (sources.reads)(field) && marked => {
+            sources.used = true;
             Ok(())
         }
         result => result,
@@ -166,41 +184,39 @@ impl PatchLifecycle {
                 PatchLifecycleError::DisclosureDenied
             }
         };
+        let supported = self.supports_sources(body.commands());
+        let reads_source = |cell: &FieldRef| {
+            reads_document || (supported && self.reads_cell(document, originator, cell, now))
+        };
+        let mut sources = SourceAccess::new(&reads_source);
         #[cfg(test)]
         crate::planning_counters::record_document_clone();
         let plan = self
-            .plan_candidate(document, body, FieldEditPlanning::new())
+            .plan_candidate(document, body, FieldEditPlanning::new(), &mut sources)
             .map_err(reject)?;
         if reads_document {
             self.require_supported_sources(document, body)
                 .map_err(reject)?;
-        } else if !plan.same_value.is_empty()
-            && (!self.supports_sources(body.commands())
-                || !self.reads_cells(document, originator, &plan.same_value, now))
-        {
-            return Err(PatchLifecycleError::DisclosureDenied);
         }
         // A same-value write was issued knowing of its source. Any other batch
         // could be issued on an unmarked document too and must publish alike.
-        if plan.same_value.is_empty() {
+        if !sources.used {
             record.source_only = source_only_writes(document, &plan);
         }
         Ok((plan.candidate, plan.writes))
     }
 
-    fn reads_cells(
+    fn reads_cell(
         &self,
         document: &Document,
         principal: &PrincipalId,
-        cells: &BTreeSet<FieldRef>,
+        cell: &FieldRef,
         now: TrustedInstant,
     ) -> bool {
-        cells.iter().all(|cell| {
-            self.field_scope(document, cell).is_ok_and(|scope| {
-                let family = OperationFamily::SetFieldValue;
-                let required = BTreeSet::from([DisclosureRequirement { family, scope }]);
-                self.authorize_query(principal, &required, now).is_ok()
-            })
+        self.field_scope(document, cell).is_ok_and(|scope| {
+            let family = OperationFamily::SetFieldValue;
+            let required = BTreeSet::from([DisclosureRequirement { family, scope }]);
+            self.authorize_query(principal, &required, now).is_ok()
         })
     }
 
